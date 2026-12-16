@@ -566,6 +566,28 @@ class KnowledgeTests(ScenarioCase):
 
 
 class RefutationTests(RefutedRootCase):
+    def test_a_link_must_keep_the_refutation_on_the_representative(self):
+        self.formally_refuted()
+        proof = 'intro h\n  exact absurd (h 2) (by decide)'
+        self.publish(self.candidate(
+            modules={'Small/Other.lean': module_text(theorem('other', self.NEGATION, proof=proof))},
+            records={'Small/other.md': record_text('A second proof.')}))
+        folder = self.candidate(replace={'Small.notRoot': theorem('notRoot', self.NEGATION, proof=proof)},
+                                records={'Small/notRoot.md': record_text('Same result.', proves='Small.other')},
+                                prepare=False)
+        self.assertIn('last refutes link', ' '.join(self.prepare(folder, expect_ok=False)['errors']))
+        self.publish(self.candidate(replace={'Small.other': theorem('other', self.NEGATION, proof=proof)},
+                                    records={'Small/other.md': record_text('Same result.', proves='Small.notRoot')}))
+        self.assertEqual(replay(self.instance)['root_state'], 'formal_refuted')
+        # Reverse the grouping while transferring the link in the same proposal.
+        self.publish(self.candidate(
+            replace={'Small.' + n: theorem(n, self.NEGATION, proof=proof) for n in ('other', 'notRoot')},
+            records={'Small/notRoot.md': record_text('Alternative.', proves='Small.other'),
+                     'Small/other.md': record_text('Negation.', refutes='Small.root')}))
+        model = replay(self.instance)
+        self.assertEqual(model['root_state'], 'formal_refuted')
+        self.assertEqual(model['elements']['Small.root']['refuted_by'], ['Small.other'])
+
     def test_a_settled_refutation_of_the_root_refutes_it_informally_then_formally(self):
         self.refuted()
         model = replay(self.instance)
@@ -3831,6 +3853,7 @@ class InitializeTests(unittest.TestCase):
         fixed = initialize(self.root / 'fixed', self.root / 'goal.md', self.root / 'open-canon',
                            'Small.root', self.root / 'settings.json')
         self.assertEqual(fixed, {'Small.Defs': ['Small.oddSum'], 'Small.Middle': [], 'Small.Facts': ['Small.gap']})
+        self.assertIn('Small.Middle', read_json(self.root / 'fixed/canon/index.json')['modules'])
 
     def test_a_canon_refused_after_the_folder_was_created_leaves_no_instance(self):
         # After creating the folder, init can still reject the library (operator/start.md). Change one thing

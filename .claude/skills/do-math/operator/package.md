@@ -207,7 +207,7 @@ Read the report and decisions alongside the package README, `paper/paper.tex`, t
 
 Tell the user whether the Lake build succeeded, whether the statement of the root matches the original and whether the original definition modules stayed intact. Give the axioms Lean reported for the root and main theorem.
 
-The file `Challenge.lean` combines the original definitions and root module from the instance’s first commit. It deliberately leaves the root proof open. If a different theorem leads the package, the command can append its statement with its proof left open too.
+The file `Challenge.lean` combines the original definitions and root module from the instance’s first commit. If the original modules use the same private name, the generator uses Lean’s locations for the declarations and their references to give them distinct names in the combined file. Check the renamed helpers against the original modules. If Lean cannot identify the references reliably, packaging stops before the writing sessions. The combined file deliberately leaves the root proof open. If a different theorem leads the package, the command can append its statement with its proof left open too.
 
 Check which statements the command actually compared with the frozen library. It may have compared only the root even if the file contains both statements. A successful build doesn’t show that anyone independently replayed the proofs, verified the package with the registry or ran the Lean comparator.
 

@@ -2317,7 +2317,8 @@ Read:
         # another search.
         def key(text):
             return search.key_of('s', {'text': text, 'folders': [], 'history': False, 'model': 'claude/sonnet',
-                                       'effort': 'low', 'own': None})
+                                       'effort': 'low', 'own': None,
+                                       'allowed_axioms': sorted(load_settings(self.instance)['lean']['allowed_axioms'])})
 
         self.assertEqual(folder.name, key(asked['text']) + '-r1')
         code, single = self.command(self.searcher(), '--file', one)
@@ -3271,6 +3272,20 @@ class ReuseTests(SearchCase):
         self.assertNotIn('These answers date from', text)
         # Each is a search of its own in the ledger, which counts the searches by their keys.
         self.assertEqual(search_usage(self.instance)['searches'], 2)
+
+    def test_a_new_axiom_policy_requires_a_new_reading_at_the_same_revision(self):
+        arguments = (self.searcher(), '--file', self.request())
+        self.assertEqual(self.command(*arguments)[0], 0)
+        settings = load_settings(self.instance)
+        settings['lean']['allowed_axioms'].reverse()
+        write_json(self.instance / 'settings.json', settings)
+        self.assertEqual(self.command(*arguments)[0], 0)
+        self.assertEqual(len(self.calls()), 1)
+        settings['lean']['allowed_axioms'].remove('propext')
+        write_json(self.instance / 'settings.json', settings)
+        self.assertEqual(self.command(*arguments)[0], 0)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(len(self.folders()), 2)
 
     def test_the_same_request_is_answered_from_its_search_until_a_publication_and_then_is_a_new_search(self):
         arguments = (self.searcher(), '--file', self.request())

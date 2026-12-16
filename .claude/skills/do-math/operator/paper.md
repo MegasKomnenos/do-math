@@ -266,7 +266,7 @@ If `in_text` is missing, there’s no observation to report. To identify a skipp
 
 Coverage includes the abstract and the text outside numbered statements and proofs. It also includes a displayed formula inside a proof when a passage outside that proof refers to it. It doesn’t verify every step of every proof.
 
-Trace each citation to its use in the argument. The `cited` field names a work the plan cites in place of a proof. For a numbered result the writers planned to prove by specializing a more general theorem, check `instance_of`. The separate `instances` list records proposed applications from the draft, limited to elements and bibliography keys in the materials.
+The command checks the final TeX log for unresolved citations and references. A key that resolves can still identify the wrong work. Trace each citation to its use in the argument. The `cited` field names a work the plan cites in place of a proof. For a numbered result the writers planned to prove by specializing a more general theorem, check `instance_of`. The separate `instances` list records proposed applications from the draft, limited to elements and bibliography keys in the materials.
 
 A citation key may appear in the right section because another passage cites the same work. Locate the relevant theorem in the source, compare the hypotheses and verify the specialization before reporting it as justified. If access to the source was limited, describe what you could check.
 

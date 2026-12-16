@@ -273,7 +273,7 @@ Restarting the runner can release pending work immediately. Check the user’s a
 
 ### Update an installation
 
-Coordinate updates with everyone using the installation. Even within a single session, different parts of an update can take effect at different times.
+Coordinate updates with everyone using the installation. An installation update leaves previously indexed declarations untouched. If an older index grouped a private helper with a definition or theorem solely because their names shared a prefix, check the caller’s actual premises in Lean before relying on its recorded settlement. Rebuilding the same sources in a separate copy can reveal differences. Preserve the original research and verdicts while you investigate. Even within a single session, different parts of an update can take effect at different times.
 
 * A live runner, host or broker keeps the code it has already loaded. Each separate command a session calls loads its installed script afresh.
 * New sessions receive updated guides. Existing sessions keep their launch pack, but the host rereads the guidance before each resumed turn. It inserts `resume/<role>.md` into `resume/output.md` for a reviewer or organizer and into `resume/common.md` for every other role. Missing or invalid guidance can end the host. Inspect `host.log`, correct the installation and verify the next resumption.

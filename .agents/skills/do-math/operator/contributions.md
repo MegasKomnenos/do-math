@@ -248,7 +248,7 @@ Set `$file` to the path of a UTF-8 JSON file with exactly these keys and nonempt
 }
 ```
 
-Use a nonempty array. Each ID must match `[A-Za-z0-9][A-Za-z0-9_-]*` and be unique within the file. Don’t use `q0` or the ID of an existing question or alias.
+Use a nonempty array. Each ID must match `[A-Za-z0-9][A-Za-z0-9_-]*` and be unique within the file. When checking for duplicates, ignore capitalization. This also applies to `q0`, existing questions and aliases, because their accounts use the IDs as filenames. Avoid Windows device names such as `aux`, `con` and `nul`.
 
 ```powershell
 python $runner questions $instance --file $file

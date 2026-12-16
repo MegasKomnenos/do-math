@@ -267,6 +267,8 @@ If a previous `init` failed or was interrupted, [check what it left behind](#if-
 python $runner init $instance --root "$prep/root.md" --canon "$prep/canon" --root-declaration OddSum.sum_eq_square --settings "$prep/settings.json"
 ```
 
+If the user plans to distribute a package, add `--check-challenge`. Lean will also compile the original definitions and problem together as `Challenge.lean` and the runner will compare the root’s type with the one in the library. Look for `challenge_checked: true` in the response. Resolve any failure before starting research intended for packaging. This check leaves the original modules unchanged. It cannot anticipate a later choice of main theorem or establish registry eligibility.
+
 Omit `--settings` to use the defaults. Allow several minutes for calibration and compilation. The command copies the sources and records, writes `settings.json`, compiles the library and creates `canon/index.json`. It then generates the views and makes the first Git commit. No research session starts.
 
 After a successful `init`, inspect the copied files and settings. Check `protected_modules` in the response. It lists each fixed module and its public declarations. If it includes work researchers will need to edit, change the layout and initialize at a new path.

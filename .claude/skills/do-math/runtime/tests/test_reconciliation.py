@@ -19,7 +19,7 @@ from knowledge import replay
 from coordination import board, question_availability, question_blocked, repair_round
 from runner import intake_chain
 from runtime_support import read_json
-from support import InstanceCase, RECORDS
+from support import InstanceCase, RECORDS, SUM_ZERO, module_text, theorem, record_text
 from canon_tool import log
 from test_publication import (APPROACH, FURTHER, INFORMAL, ORIGINAL, PAIRING, ROOT_RECORD, SKETCH, STEP, STEP_RECORD,
                               UNDERSTANDING, UNDERSTOOD, ZERO, ZERO_RECORD, PublicationCase, write)
@@ -155,13 +155,13 @@ class PartialPublicationTests(ReconciliationCase):
     def test_an_unrelated_record_edit_meanwhile_holds_back_that_record_and_its_evidence_alone(self):
         # The candidate adds an element and rewords the record of Small.oddSum, a definition whose proof it does not
         # replace, with a table beside it. Another publication rewords the same record and brings a table of the
-        # same name first. Only the record is held back: the element is published, the record and the table the
+        # same name and contents first. Only the record is held back: the element is published, the record and the table the
         # canon holds stay, and a file of evidence the canon does not have enters.
         reworded = RECORDS['Small/oddSum.md'] + '\n## Explanation\n\nThe sum of the first n odd numbers.\n'
         waiting = self.candidate(modules={'Small/Step.lean': STEP},
                                  records={'Small/oddSum_succ.md': STEP_RECORD, 'Small/oddSum.md': reworded},
                                  prepare=False)
-        write(waiting / 'evidence/Small/oddSum/table.csv', 'n,sum\n1,1\n')
+        write(waiting / 'evidence/Small/oddSum/table.csv', 'n,sum\n0,0\n')
         write(waiting / 'evidence/Small/oddSum/more.csv', 'n,sum\n2,4\n')
         self.prepare(waiting)
         first = self.note_candidate('Each term is odd.')
@@ -248,10 +248,11 @@ class PartialPublicationTests(ReconciliationCase):
         independent = {**proposed, 'id': 'speer-limit', 'statement': 'Does the limit exist?'}
         waiting = self.candidate(questions=[proposed, independent])
         change_check(waiting, replay(self.instance), 'speer')
-        self.questions('qops', [{**proposed, 'statement': 'Which examples are extremal?'}])
+        self.questions('qops', [{**proposed, 'id': 'speer-Scale', 'statement': 'Which examples are extremal?'}])
         cid, engine = self.publish(waiting)
         model = replay(self.instance)
-        self.assertEqual(model['questions']['speer-scale']['source'], 'qops')
+        self.assertEqual(model['questions']['speer-Scale']['source'], 'qops')
+        self.assertNotIn('speer-scale', model['questions'])
         self.assertEqual(model['questions']['speer-limit']['source'], cid)
         self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'change.json')['questions'],
                          [independent])
@@ -390,6 +391,49 @@ class CombinedAndRepairTests(ReconciliationCase):
 
 
 class WholeReconciliationTests(ReconciliationCase):
+    def test_opposite_links_prepared_together_need_reconciliation(self):
+        self.publish(self.candidate(
+            modules={'Small/Pair.lean': module_text('\n\n'.join(theorem(n, SUM_ZERO, proof='rfl')
+                                                                for n in ('east', 'west')))},
+            records={f'Small/{n}.md': record_text('Zero.') for n in ('east', 'west')}))
+
+        def link(name, other):
+            return self.candidate(replace={'Small.' + name: theorem(name, SUM_ZERO, proof='rfl')},
+                                  records={f'Small/{name}.md': record_text('Zero.', proves='Small.' + other)})
+        first, second = link('east', 'west'), link('west', 'east')
+        # Both reviewers finish against the unlinked canon. Publish in queue order.
+        with patch.object(InstanceCase, 'drain'):
+            _, engine = self.publish(first, expect=False)
+            self.publish(second, engine=engine, expect=False)
+        self.drain(engine)
+        self.assertIsNone(self.parent(engine, second)['record'])
+        _, output, _ = self.one_reconciliation(engine, second)
+        self.assertIn('Cycle in proves', (output / 'report.md').read_text(encoding='utf-8'))
+        self.assertEqual(engine.model['elements']['Small.west']['proofs'], ['Small.west', 'Small.east'])
+        self.assertIn('Cycle in proves', ' '.join(self.prepare(second, expect_ok=False)['errors']))
+
+
+    def test_publications_cannot_redirect_an_earlier_approach_to_different_evidence_or_sources(self):
+        for kind, path, contents in (
+                ('evidence', 'evidence/Small/root/values.csv', ['lower', 'upper']),
+                ('citation', 'bibliography.bib', ['@book{Sum, title={East}}', '@book{Sum, title={West}}'])):
+            with self.subTest(kind=kind):
+                candidates = []
+                for i, text in enumerate(contents):
+                    key = f'Small/root/{kind}{i}.md'
+                    folder = self.candidate(approaches={key: APPROACH + '\nSee ' + path + ' and [Sum].\n'}, prepare=False)
+                    write(folder / path, text)
+                    self.prepare(folder)
+                    candidates.append(folder)
+                _, engine = self.publish(candidates[0])
+                cid, engine = self.publish(candidates[1], engine=engine, expect=False)
+                self.assertIsNone(cid)
+                self.one_reconciliation(engine, candidates[1])
+                self.assertIn(contents[0], (self.canon().root / path).read_text(encoding='utf-8'))
+                self.assertFalse((self.canon().approaches / f'Small/root/{kind}1.md').exists())
+                self.assertFalse(self.prepare(candidates[1], expect_ok=False)['ok'])
+
+
     def assert_whole(self, engine, folder, reason, canon_before, events_before):
         """Nothing of the candidate was published, and the whole of it goes to one peer with the review."""
         self.assertEqual(self.canon_bytes(), canon_before)

@@ -4832,15 +4832,9 @@ class TakeStepTests(FinalizeCase):
         self.assertIn('    private theorem hidden_three : oddSum 3 = 9 := by', decisions)
 
     def test_an_open_proof_under_the_name_of_an_element_is_deleted_at_the_take(self):
-        # The index counts to an element the open proof of a private lemma whose name extends the element's name, and
-        # holds no line for the lemma (canon.update_index). The research left two such lemmas. One stands beside a
-        # theorem without a proof that the root does not rest on. The take removes that theorem by its span, so the
-        # lemma stays in the module, which builds, and in the library that the take left it belongs to no element: the
-        # check of the merged library would stop the run for its open proof, at the merge and at every new start. The
-        # other stands under `helper_zero`, which the take keeps, and no proof names it: the Lean proof of the element
-        # is `sorry` in the index although Lean reports no axiom for it. The record of that element carries a proof
-        # that review accepted, so the root, which rests on it, is proved formally all the same. The research is
-        # published through the real path, as the one of the other tests is (setUp).
+        # Each private helper is an independent source declaration. One shares the
+        # prefix of a removed theorem, the other that of a theorem the package needs.
+        # Both unfinished helpers must be identified for removal.
         nine = theorem('open_nine', ': oddSum 9 = 81')
         left = 'private theorem open_nine.first : oddSum 0 = 0 := by\n  sorry'
         under = 'private theorem helper_zero.first : oddSum 0 = 0 := by\n  sorry'
@@ -4853,12 +4847,11 @@ class TakeStepTests(FinalizeCase):
             'Small/helper_zero.md': record_text('The empty sum is zero.', proof='Both sides are the empty sum.')})
         index = read_json(self.instance / 'canon' / 'index.json')
         entry = index['entries']['Small.helper_zero']
-        self.assertEqual((entry['lean_proof'], entry['axioms']), ('sorry', []))
+        self.assertEqual((entry['lean_proof'], entry['axioms']), ('complete', []))
         self.assertEqual(index['entries']['Small.open_nine']['lean_proof'], 'sorry')
-        self.assertEqual([item for item in index['hidden'].values() if item['user'].endswith('.first')], [])
+        self.assertEqual(sorted(item['user'] for item in index['hidden'].values() if item['user'].endswith('.first')),
+                         ['Small.helper_zero.first', 'Small.open_nine.first'])
         self.assertEqual(replay(self.instance)['root_state'], 'formal_proved')
-        # The session of the take is told of the first lemma by its name and of the second by the element under which
-        # it stands: the first session returns the module as the take left it and is refused, the second deletes both.
         taken = helper.replace(UNUSED + '\n\n', '').replace(nine + '\n\n', '')
         without = taken.replace(under + '\n\n', '').replace(left + '\n\n', '')
         plan = script(restore=[{'output/lean/Small/Helper.lean': taken}, {'output/lean/Small/Helper.lean': without}])
@@ -4869,8 +4862,7 @@ class TakeStepTests(FinalizeCase):
         first, second = self.calls('restore')
         errors = (self.work / 'sessions' / first['folder'] / 'errors.txt').read_text(encoding='utf-8')
         for told in ('Small.Helper: Small.open_nine.first has an unfinished proof (`sorry`). It has no separate record.',
-                     'Small.Helper: the index groups a declaration under Small.helper_zero that contains `sorry` '
-                     'or depends on another such declaration.'):
+                     'Small.Helper: Small.helper_zero.first has an unfinished proof (`sorry`). It has no separate record.'):
             self.assertEqual(errors.count(told), 1)
             self.assertIn(told, second['prompt'])
         library = self.work / 'lib' / '1-taken'

@@ -562,8 +562,8 @@ class PublicationTests(PublicationCase):
     def test_a_replacement_that_review_declined_leaves_declaration_and_record_while_the_rest_is_published(self):
         # The root has a proof already, correct and held back; review is asked whether a new one takes its place.
         held, engine = self.held_sketch(), runtime.Runner(self.instance, self.skill)
-        # The canon holds a file of evidence for that proof, and the candidate brings one of the same name for its own.
-        write(self.canon().evidence / 'Small/root/squares.csv', 'n,sum\n1,1\n')
+        # The new evidence is filed separately, so either verdict preserves the old proof’s data.
+        write(self.canon().evidence / 'Small/root/earlier.csv', 'n,sum\n1,1\n')
         before = self.canon_bytes()
         folder = self.induction(extras=True,
                                 records={'Small/root.md': ROOT_RECORD.replace('By induction on $n$', 'By induction on $n$ again'),
@@ -2431,6 +2431,11 @@ theorem root_alt (n : Nat) : oddSum n = n * n := by
         job = self.finish(engine, sid)
         self.assertEqual(job['status'], 'done', job.get('last_error'))
         self.assertNotIn('Small.root_alt into Small.root', check_entries())
+        reuse = self.candidate(modules={'Small/Reused.lean': module_text(theorem('root_alt', SUM_ZERO, proof='rfl'))},
+                               records={'Small/root_alt.md': record_text('A different statement.')}, prepare=False)
+        refused = self.prepare(reuse, expect_ok=False)
+        self.assertIn('retired name Small.root_alt', ' '.join(refused['errors']))
+        check_entries()
 
     def test_unlinked_matches_arriving_during_review_remain_advisory(self):
         from canon_tool import proof_inventory

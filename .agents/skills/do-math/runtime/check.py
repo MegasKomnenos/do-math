@@ -13,7 +13,7 @@ import re
 
 from availability import no_research_outcome, reported_availability
 from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, load_candidate, load_change, name_path, relative_file,
-                   remove_derived, tree_hash)
+                   relationship_errors, remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
 from coordination import repair_round, submission_folder
 from examine import mandate_fault
@@ -65,7 +65,7 @@ def identifier(value):
 
 def taken_question_ids(model):
     """IDs a new question cannot take, whether a peer proposes it or the operator publishes it."""
-    return set(model['questions']) | set(model['question_aliases'])
+    return {key.casefold() for key in (*model['questions'], *model['question_aliases'])}
 
 
 def array(value, name):
@@ -396,6 +396,8 @@ def change_check(root, model, owner):
         text(change.get(key), f'"{key}" in change.json')  # An organizer gives these in organization.json.
     receipt = prepared_candidate(root)
     known = set(model['elements']) | set(receipt['added'])
+    faults = relationship_errors(model, records, receipt['added'], receipt['replaced'])
+    need(not faults, '; '.join(faults))
     for item in change['replace']:
         statement = model['elements'].get(item['declaration'], {}).get('statement_of')
         if statement and model['elements'][statement]['statement_settled']:
@@ -442,7 +444,10 @@ def change_check(root, model, owner):
     prefix = identifier(owner) + '-'
     need(all(q.startswith(prefix) and len(q) > len(prefix) for q in proposed),
          'Each new question ID needs a nonempty label after your peer session prefix — ' + prefix)
-    taken = sorted(proposed & taken_question_ids(model))
+    need(len({qid.casefold() for qid in proposed}) == len(proposed),
+         'Question IDs must be distinct even when capitalization is ignored.')
+    reserved = taken_question_ids(model)
+    taken = sorted(qid for qid in proposed if qid.casefold() in reserved)
     need(not taken, 'question proposal ID already names a question or a question alias: ' + ', '.join(taken))
     for question in questions:
         need(set(question) == {'id', 'statement', 'grounds'},

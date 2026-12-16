@@ -141,7 +141,7 @@ As a peer, follow the [proof replacement procedure](change-format.md) whenever y
 
 As an organizer, preserve the written proof and any `proves` or `refutes` field. When you [retire an alternative](organizer-output.md), transfer its argument intact and preserve the relationships in the destination’s header.
 
-For a computation, include the code, inputs and outputs as evidence. Give paths relative to the canon folder, such as `evidence/Tri/two_mul_tri/check.txt`. Choose fresh filenames so that publishing new evidence won’t overwrite files an earlier argument still needs.
+For a computation, include the code, inputs and outputs as evidence. Give paths relative to the canon folder, such as `evidence/Tri/two_mul_tri/check.txt`. If you correct a calculation, keep the earlier files and give the new evidence fresh filenames. Update the references in your record.
 
 For a result from a paper, follow [the literature guide](literature.md) for the proof and citation. A header key alone doesn’t explain why the theorem applies.
 

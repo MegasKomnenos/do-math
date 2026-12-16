@@ -143,8 +143,8 @@ LEAN_WORDS = re.compile(r'(?<![A-Za-z])(?:Lean|Mathlib)(?![A-Za-z])')
 FORBIDDEN = re.compile(r'\\(documentclass|usepackage|newcommand|renewcommand|providecommand|def|newtheorem|section|'
                        r'bibliography|bibliographystyle|maketitle|title|author|input|include|setcounter|numberwithin|'
                        r'newenvironment|renewenvironment|DeclareMathOperator|let)\b')
-CITE = re.compile(r'\\cite(?:\[[^\]]*\])?\{([^}]*)\}')
-REF = re.compile(r'\\(?:eq|page)?ref\{([^}]*)\}')
+CITE = re.compile(r'\\cite\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}')
+REF = re.compile(r'\\(?:eq|page)?ref\s*\{([^}]*)\}')
 LABEL = re.compile(r'\\label\{([^}]*)\}')
 SECTION_ID = re.compile(r'[a-z][a-z0-9-]*')
 from package import MSC as MSC_CODE  # a code of the MSC 2020, such as 05A15; the pipeline holds its selection to the same form
@@ -371,7 +371,8 @@ def settling_proof(model):
     if settlement is None:
         raise Stop(f"the root is {model['root_state']}. A paper requires a formal proof of the root or its "
                    'negation (formal_proved or formal_refuted).')
-    return model['root'] if model['root'] in settlement['proofs'] else settlement['proofs'][0]
+    original = model['root_declaration']
+    return original if original in settlement['proofs'] else settlement['proofs'][0]
 
 
 def closing(draft, model):
@@ -585,8 +586,16 @@ def extract(instance, model, further=(), main=None):
 
     understanding, _ = read_question_account(canon, ROOT_QUESTION)
     bibliography = read_file(canon.bibliography) if canon.bibliography.is_file() else ''
-    root = model['root']
+    root = model['root_declaration']
     root_sections = sections_of(root)
+    # Keep the original problem's attribution even when another declaration
+    # represents the statement and the selected proof never mentions the original.
+    literature = root_sections.get('Literature')
+    if model['root'] != root:
+        other = sections_of(model['root']).get('Literature')
+        if other and other != literature:
+            supplement = f"Literature in the record of the same statement under {model['root']}:\n\n{other}"
+            literature = (literature + '\n\n' if literature else '') + supplement
     return {'revision': model['sequence'], 'root': {
                 'name': root, 'state': model['root_state'], 'words': read_file(instance / 'root.md').strip(),
                 'lean': elements[root]['statement'], 'statement': root_sections.get('Statement'),
@@ -595,7 +604,7 @@ def extract(instance, model, further=(), main=None):
             'understanding': understanding.strip(),
             # The Literature part of the root's record says where the problem comes from. Where another declaration
             # settles the root, the root is no element of the materials, and the head carries that part (head_lines).
-            'root_literature': root_sections.get('Literature'),
+            'root_literature': literature,
             'elements': [entry(name) for name in order],
             'bibliography': bibliography, 'bibliography_keys': BIB_ENTRY.findall(bibliography),
             'identifiers': sorted(set(elements) | {e['module'] for e in elements.values()}),
@@ -654,6 +663,8 @@ def head_lines(materials):
                             ("The literature part of the root's record", materials['root_literature'])):
             if text:
                 lines += [f'**{title}.**', '', text, '']
+    elif materials['root_literature']:
+        lines += ["**The literature part of the root's record.**", '', materials['root_literature'], '']
     lines += main_lines(materials)
     lines += ['## The account of the problem as a whole', '',
               materials['understanding'] or 'No account was supplied.', '']
@@ -2149,6 +2160,14 @@ def typeset(folder, recipe):
             return [f"{' '.join(command)} ended with exit code {done.returncode}", *errors]
     if not (folder / 'paper.pdf').is_file():
         return ['the TeX command ended without an error and left no paper.pdf']
+    # Only the final engine pass can tell whether references have resolved.
+    # A wrapper can report warnings from earlier passes in its console output.
+    log = folder / 'paper.log'
+    final = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else output
+    unresolved = re.findall(r'LaTeX Warning: (?:Citation|Reference) [^\n]*?undefined[^\n]*', final)
+    if unresolved or re.search(r'LaTeX Warning: There were undefined (?:references|citations)', final):
+        return ['Unresolved citations or references after the final TeX pass. Check labels and bibliography keys.',
+                *dict.fromkeys(unresolved)]
     return []
 
 

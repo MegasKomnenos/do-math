@@ -30,6 +30,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import uuid
 
 from runtime_support import first_commit, git, read_json, remove_file, remove_tree, replace_file, write_text
 
@@ -49,6 +50,10 @@ IMPORT_LINE = re.compile(r'^(?:public\s+)?(?:meta\s+)?import\s+(all\s+)?(\S+)') 
 
 class CanonError(ValueError):
     """A candidate or a canon file that the runtime cannot carry; the message says what to correct."""
+
+
+class RevisionChanged(CanonError):
+    """A publication overlapped the read. Repeat the command against one revision."""
 
 
 class Canon:
@@ -297,69 +302,91 @@ def read_question_account(canon, question):
 
 # ----------------------------------------------------------------------------- Lean sources
 
-# One item of a Lean header: `module`, `prelude`, or an import with its modifiers and its module.
-HEADER_ITEM = re.compile(r'(?:module|prelude)(?=\s|$)|(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?\S+')
+def header_tokens(lines):
+    """Yield words with the line and column just after each, ignoring nested comments."""
+    depth = 0
+    for number, line in enumerate(lines):
+        i = 0
+        while i < len(line):
+            if line.startswith('/-', i):
+                depth += 1
+                i += 2
+            elif depth:
+                if line.startswith('-/', i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            elif line.startswith('--', i):
+                break
+            elif line[i].isspace():
+                i += 1
+            else:
+                start = i
+                while i < len(line) and not line[i].isspace() and not line.startswith(('/-', '--'), i):
+                    i += 1
+                yield number, i, line[start:i]
 
 
 def header_code(lines):
-    """The code of a Lean file with its comments left out: (index of the line, code), one item of a header at a time.
-
-    Ordinary and nested comments are skipped, and a comment inside a line separates what stands on its two
-    sides, as it does for Lean. Lean reads a header word by word and not line by line, so one line can hold
-    several of its items, as in `import A import B`. Each item is given by itself, and what follows the last
-    item of a line as one more piece. Every reader of a header reads through this, so that the commands, the
-    runner and the Lean broker take the same items for the header of one file; a reader stops at the first
-    piece that is no item of a header."""
-    depth = 0
-    for number, line in enumerate(lines):
-        code, index = [], 0
-        while index < len(line):
-            if depth:
-                if line.startswith('/-', index):
-                    depth, index = depth + 1, index + 2
-                elif line.startswith('-/', index):
-                    depth, index = depth - 1, index + 2
-                else:
-                    index += 1
-            elif line.startswith('--', index):
-                break
-            elif line.startswith('/-', index):
-                code.append(' ')
-                depth, index = 1, index + 2
-            else:
-                code.append(line[index])
-                index += 1
-        rest = ''.join(code).strip()
-        while rest:
-            found = HEADER_ITEM.match(rest)
-            piece = found[0] if found else rest
-            yield number, piece
-            rest = rest[len(piece):].lstrip()
+    """Yield complete header items with their end positions. Lean can split an
+    import across lines or put several commands on one physical line."""
+    pending = []
+    for number, end, word in header_tokens(lines):
+        if not pending and word in ('module', 'prelude'):
+            yield number, end, word
+            continue
+        if pending and pending[-1] in ('import', 'all'):
+            if pending[-1] == 'import' and word == 'all':
+                pending.append(word)
+                continue
+            yield number, end, ' '.join([*pending, word])
+            pending = []
+        elif word == 'import' or (word == 'public' and not pending) or (
+                word == 'meta' and pending in ([], ['public'])):
+            pending.append(word)
+        else:
+            return
 
 
 def header_scan(lines):
-    """The index after the last import line of a Lean file's header, whether it is a `module` file, and its imports."""
+    """The line after the last header item, the module flag, and the imports."""
     last, module, imports = 0, False, []
-    for number, stripped in header_code(lines):
-        if stripped == 'module':
-            module, last = True, number + 1
-        elif stripped == 'prelude':
-            last = number + 1
-        elif found := IMPORT_LINE.match(stripped):
-            last = number + 1
+    for number, _, item in header_code(lines):
+        last = number + 1
+        if item == 'module':
+            module = True
+        elif found := IMPORT_LINE.match(item):
             imports.append(found[2])
-        else:
-            break
     return last, module, imports
 
 
-def add_imports(text, imports):
-    """The source with `public import` lines for the named modules added to its header."""
+def split_header(text):
+    """Split at a command boundary. Keep trailing block comments whole in the body."""
     lines = text.split('\n')
-    end, module, present = header_scan(lines)
+    items = list(header_code(lines))
+    if not items:
+        return [], '', text
+    last, column, _ = items[-1]
+    rest = lines[last][column:].lstrip()
+    if rest and not rest.startswith('--'):
+        prefix = '\n'.join([*lines[:last], lines[last][:column]]) + '\n'
+        body = '\n'.join([rest, *lines[last + 1:]])
+    else:
+        prefix = '\n'.join(lines[:last + 1]) + '\n'
+        body = '\n'.join(lines[last + 1:])
+    return [item for _, _, item in items], prefix, body
+
+
+def add_imports(text, imports):
+    """Insert missing imports without breaking an inline command or comment."""
+    items, prefix, body = split_header(text)
+    present = {m[2] for item in items if (m := IMPORT_LINE.match(item))}
     wanted = [name for name in dict.fromkeys(imports) if name not in present]
-    new = [('public import ' if module else 'import ') + name for name in wanted]
-    return '\n'.join(lines[:end] + new + lines[end:])
+    if not wanted:
+        return text
+    keyword = 'public import ' if 'module' in items else 'import '
+    return prefix + ''.join(keyword + name + '\n' for name in wanted) + body
 
 
 def declaration_text(text, span):
@@ -972,7 +999,7 @@ def copy_canon(instance, target, revision):
                   and bool(publication.get('changed') or publication.get('removed')))
     if installing or canon.load_index()['revision'] != revision:
         shutil.rmtree(target, ignore_errors=True)
-        raise CanonError('The canon changed or a publication was in progress during this command. '
+        raise RevisionChanged('The canon changed or a publication was in progress during this command. '
                          'The command discarded its copy of the library. Check the current sources '
                          'and run the command again')
     if failed is not None:
@@ -1114,7 +1141,7 @@ end {EXTRACT_MODULE}
 # The identity of the extraction file apart from the modules and pairs it is asked about. A build that
 # was staged with another extraction printed rows of another form, so whoever kept such a build stages
 # it again: the runner for a publication, `prepare` and `verify` for a candidate.
-EXTRACTION = sha256_text(extraction_source('', [], []))[:16]
+EXTRACTION = sha256_text('private dependencies v2\n' + extraction_source('', [], []))[:16]
 
 
 def parse_rows(output):
@@ -1146,7 +1173,7 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
     those of the rows; a module that now declares nothing has no rows. An entry is a declaration the
     author wrote: it has a source span, a public name, and its span is not inside the span of a
     declaration whose name it extends (a structure's fields and constructor are inside the
-    structure). Every other constant of the canon is auxiliary. An auxiliary whose name extends an
+    structure). Every other constant of the canon is auxiliary. An auxiliary generated under an
     entry of its own module belongs to that entry: it counts as that entry wherever it is used, and
     what it uses is the entry's as well. An auxiliary that belongs to no entry, such as a private
     helper, is replaced by what it uses. The index keeps under `hidden` what each such auxiliary was
@@ -1191,10 +1218,19 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
             new[row['name']] = row
     known = set(entries) | set(new)
 
+    # A source-level private declaration can share a namespace with a public
+    # definition or theorem. Trace it through its callers, including any helpers
+    # generated beneath it. A shared name prefix alone creates no dependency.
+    private = {(row['module'], tuple(name_parts(row['user']))) for row in rows
+               if row['private'] and not row['internal'] and row['span'] and row['kind'] in ENTRY_KINDS}
+
     def parent(row):
         # Only an entry of the same module: that entry is extracted together with the auxiliary, so
         # what the auxiliary uses can be made the entry's. An entry elsewhere is not touched.
         parts = name_parts(row['user'])
+        if row['private'] and any((row['module'], tuple(parts[:n])) in private
+                                  for n in range(1, len(parts) + 1)):
+            return None
         for length in range(len(parts) - 1, 0, -1):
             prefix = '.'.join(parts[:length])
             if prefix in new and new[prefix]['module'] == row['module']:
@@ -1705,7 +1741,64 @@ def organizer_text_errors(old, new, change, sources, private, public):
     return errors
 
 
-def check_applied(old, new, change, records_by_path, existing_record, allowed_axioms, organizer=False, sources=None):
+def relationship_errors(model, records, added, replaced):
+    """Check the relationships left by this exact selection of proofs, including earlier links.
+
+    At initialization every record is new. At publication the caller supplies only
+    the records that survived review and conflict resolution. Never infer a link
+    from an advisory statement match.
+    """
+    previous = model['elements'] if model else {}
+    errors = []
+    if model and added:
+        reserved = {name_path(n).casefold(): n for names in model['retired'].values() for n in names}
+        for name in added:
+            old = reserved.get(name_path(name).casefold())
+            if old:
+                errors.append(f'{name} would reuse the retired name {old}. Choose a fresh name to preserve '
+                              'the history and approach entries of the earlier proof.')
+    updates = {n: records[name_path(n)]['meta'] for n in [*added, *replaced] if name_path(n) in records}
+    if not any(meta.get('proves') or previous.get(n, {}).get('refutes') for n, meta in updates.items()):
+        return errors
+    links = {n: item['proves'] for n, item in previous.items() if item['proves'] and n not in updates}
+    links.update({n: meta['proves'] for n, meta in updates.items() if meta.get('proves')})
+    heads = {}
+
+    def head(name):
+        path = {}
+        while name in links and name not in heads:
+            if name in path:
+                cycle = list(path)[path[name]:] + [name]
+                raise CanonError('Cycle in proves links: ' + ' -> '.join(cycle) +
+                                 '. Choose one declaration to represent the statement and leave its proves field empty.')
+            path[name] = len(path)
+            name = links[name]
+        root = heads.get(name, name)
+        heads.update(dict.fromkeys(path, root))
+        return root
+
+    try:
+        for name in links:
+            head(name)
+    except CanonError as exc:
+        return errors + [str(exc)]
+    # Transferring a negation to an equivalent declaration is safe only if
+    # the resulting group still identifies the proposition it refutes.
+    removed = [(n, previous[n]['refutes']) for n, meta in updates.items()
+               if previous.get(n, {}).get('refutes') and previous[n]['refutes'] != meta.get('refutes')]
+    if removed:
+        remaining = {(head(n), head(item['refutes'])) for n, item in previous.items()
+                     if n not in updates and item['refutes']}
+        remaining.update((head(n), head(meta['refutes'])) for n, meta in updates.items() if meta.get('refutes'))
+        for name, target in removed:
+            if (head(name), head(target)) not in remaining:
+                errors.append(f'{name} would lose the last refutes link to {target}. Keep the refutation '
+                              'and link the other proof to it, or transfer the refutation to the new representative.')
+    return errors
+
+
+def check_applied(old, new, change, records_by_path, existing_record, allowed_axioms, organizer=False, sources=None,
+                  model=None):
     """What a candidate added and replaced, and the reasons it cannot be published as it is.
 
     old and new are the index before and after the candidate. records_by_path maps the name path
@@ -1956,6 +2049,8 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             foreign = beyond_allowed(entry, allowed_axioms)
             if foreign:
                 errors.append(f'{name} is not proved in Lean from the allowed axioms: ' + ', '.join(foreign))
+    if not errors:
+        errors.extend(relationship_errors(model, records_by_path, added, replaced))
     return {'added': added, 'replaced': replaced, 'records': sorted(records), 'errors': errors,
             'retired': [{'alternative': item['alternative'], 'into': item['into']} for item in change['retire']]
             if organizer else []}
@@ -2047,7 +2142,7 @@ def history_entry(canon, name, kind, revision, change_id, old, new, pointer, fol
 
 
 def apply_written(canon, candidate, change, applied, revision, change_id, entry_reviews, question_id=lambda qid: qid,
-                  index=None, kept=()):
+                  index=None):
     """Put a candidate's records, approach entries, understanding texts, evidence, sources and descriptions into the canon.
 
     A replaced text leaves its difference in the history, review section included. `entry_reviews` is what
@@ -2070,9 +2165,9 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
     it is the canon against which its session last checked the descriptions. A candidate without descriptions
     gives an empty result, and its receipt is not read for this.
 
-    `kept` names declarations whose record the candidate carries and the publication holds back (separate): their
-    record stays as the canon has it, and so do the files the canon holds in their folder of evidence."""
+    Evidence files are immutable. A second publication of identical bytes is a no-op."""
     candidate = Path(candidate)
+    evidence, bibliography = supporting_files(canon, candidate, change)
     paths = {name_path(name): name for name in applied['records']}
     for relative in change['records']:
         name = paths.get(relative[:-3])
@@ -2115,41 +2210,16 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
                     f'Question {qid}: understanding replaced at revision {revision} by {change_id}', old, text))
         target.parent.mkdir(parents=True, exist_ok=True)
         write_text(target, text)
-    if (candidate / 'evidence').is_dir():
-        # The folder of evidence of each declaration whose record this change puts in place, and of each whose
-        # replacement review declined, with which of the two it is. A declined replacement leaves the declaration
-        # and its record as the canon has them (Runner.effective_change), and that record refers to the files the
-        # canon holds in the folder, so no file of the candidate takes the place of one of them. A file the canon
-        # does not have there enters like any other: the approach entry that tells what was tried can refer to it.
-        # The folder of a declaration whose name extends another's lies inside that one's, and a file belongs to
-        # the innermost of the folders it lies in.
-        folders = {name_path(name) + '/': False for name in applied['records']}
-        folders.update({name_path(item['declaration']) + '/': True for item in change['replace']
-                        if item['declaration'] not in applied['replaced']})
-        folders.update({name_path(name) + '/': True for name in kept})
-        # Without what Python left beside a script (DERIVED). A candidate holds such a folder when it was frozen
-        # with one.
-        for path in sorted(p for p in (candidate / 'evidence').rglob('*')
-                           if p.is_file() and DERIVED not in p.relative_to(candidate).parts):
-            relative = path.relative_to(candidate / 'evidence').as_posix()
-            target = canon.evidence / relative
-            owner = max((folder for folder in folders if relative.startswith(folder)), key=len, default=None)
-            if owner is not None and folders[owner] and target.exists():
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # Written beside the file, sent to the disk and moved onto it, as a module is installed (sync_tree): a
-            # session that reads the evidence a record refers to has the earlier file or the new one, each of them
-            # whole, and after a loss of power the canon holds no file whose content never arrived on the disk.
-            temporary = target.with_name(target.name + '.installing')
-            with path.open('rb') as source, temporary.open('wb') as stream:
-                shutil.copyfileobj(source, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
-            replace_file(temporary, target)
-    addition = candidate / 'bibliography.bib'
-    if addition.is_file():
-        merge_bibliography(canon.bibliography, addition.read_text(encoding='utf-8-sig'))
-    # Loaded here and not with this module: canon_index imports this module.
+    for path, target in evidence:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(uuid.uuid4().hex + '.installing')
+        with path.open('rb') as source, temporary.open('wb') as stream:
+            shutil.copyfileobj(source, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        replace_file(temporary, target)
+    if bibliography is not None:
+        write_text(canon.bibliography, bibliography)
     import canon_index
     described = canon_index.candidate_descriptions(candidate)
     if not (described['modules'] or described['folders']):
@@ -2163,19 +2233,80 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
 BIB_ENTRY = re.compile(r'@\w+\s*\{\s*([^,\s]+)\s*,')
 
 
-def merge_bibliography(path, addition):
-    """Add entries whose keys the bibliography does not have yet; an existing key keeps its entry."""
-    current = path.read_text(encoding='utf-8') if path.exists() else ''
-    present = set(BIB_ENTRY.findall(current))
-    pieces = re.split(r'(?=^@)', addition.replace('\r\n', '\n'), flags=re.MULTILINE)
-    added = []
-    for piece in pieces:
-        match = BIB_ENTRY.match(piece.strip())
-        if match and match[1] not in present:
-            present.add(match[1])
-            added.append(piece.strip())
+def merged_bibliography(path, addition):
+    """Return the extended file or None. Never let an existing key change meaning."""
+    current = path.read_text(encoding='utf-8-sig') if path.exists() else ''
+    seen, added = {}, []
+    for text, incoming in ((current, False), (addition, True)):
+        for piece in re.split(r'(?=^[ \t]*@)', text.replace('\r\n', '\n'), flags=re.MULTILINE):
+            entry = piece.strip()
+            match = BIB_ENTRY.match(entry)
+            if not match:
+                continue
+            key = match[1]
+            previous = seen.get(key.casefold())
+            if previous is None:
+                seen[key.casefold()] = entry
+                if incoming:
+                    added.append(entry)
+                continue
+            if incoming and previous != entry:
+                raise CanonError(f'Conflicting bibliography key {key}. Compare the works. Reuse the published '
+                                 'entry if it is the same work, or choose a new key and update all citations.')
     if added:
-        write_text(path, (current.rstrip() + '\n\n' if current.strip() else '') + '\n\n'.join(added) + '\n')
+        return (current.rstrip() + '\n\n' if current.strip() else '') + '\n\n'.join(added) + '\n'
+
+
+def merge_bibliography(path, addition):
+    merged = merged_bibliography(path, addition)
+    if merged is not None:
+        write_text(path, merged)
+
+
+def supporting_files(canon, candidate, change):
+    """Check before preparation and again before installation by the single publisher.
+
+    Any text can refer to evidence or cite a work, including texts belonging
+    to another declaration. Resolve conflicting storage before publishing any part.
+    """
+    def digest(path):
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').digest()
+
+    folders = {}
+
+    def destination(folder, relative):
+        target = folder / relative
+        if target.stem.upper() in WINDOWS_RESERVED:
+            raise CanonError(f'{folder.name}/{relative} uses a reserved filename. Choose a different name.')
+        if target.parent not in folders:
+            folders[target.parent] = ({p.name.casefold(): p.name for p in target.parent.iterdir()}
+                                      if target.parent.is_dir() else {})
+        other = folders[target.parent].setdefault(target.name.casefold(), target.name)
+        if other != target.name:
+            raise CanonError(f'{folder.name}/{relative} differs only in case from {other}. '
+                             'Choose a distinct filename and update references to it.')
+        return target
+
+    for name in change['approaches']:
+        destination(canon.approaches, name)
+    root = candidate / 'evidence'
+    evidence = []
+    for source in sorted(root.rglob('*')):
+        if not source.is_file() or DERIVED in source.relative_to(root).parts:
+            continue
+        name = source.relative_to(root).as_posix()
+        target = destination(canon.evidence, name)
+        if target.is_file() and digest(target) == digest(source):
+            continue
+        if target.exists() or any(parent.is_file() for parent in target.parents if parent.is_relative_to(canon.evidence)):
+            raise CanonError(f'evidence/{name} conflicts with published evidence. Use a fresh path '
+                             'and update every reference to the new file.')
+        evidence.append((source, target))
+    addition = candidate / 'bibliography.bib'
+    bibliography = (merged_bibliography(canon.bibliography, addition.read_text(encoding='utf-8-sig'))
+                    if addition.is_file() else None)
+    return evidence, bibliography
 
 
 def history_files(canon, name):

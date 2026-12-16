@@ -412,14 +412,9 @@ def restored_files(spans, held, before, returned):
 def open_under(index, names, allowed):
     """The elements of `names` whose proof the index calls open although Lean reports no axiom beyond `allowed` for them.
 
-    The index counts to an element the open proof of a declaration that is no element and is declared
-    under the element's name, such as a private lemma `X.step` beside a theorem `X`, and of a declaration
-    that is no element which such a declaration uses: `lean_proof` of the element is then `sorry`. Lean's
-    list of axioms for the element holds `sorryAx` only where the element's own term reaches the `sorry`
-    (canon.update_index, canon.beyond_allowed). So an element whose `lean_proof` is `sorry` and for which
-    Lean reports no axiom beyond `allowed` is proved by its own term, and the index calls its proof
-    complete once those declarations are gone. Until then the check of a library reports the element as
-    not proved (proof_problems), so the take has the restore session delete them (finalize.Run.take)."""
+    An unused generated auxiliary can contain a hole while its owner has no
+    axiom dependency. Independently written private helpers have their own
+    entries in the hidden table and are checked separately by proof_problems."""
     entries = index['entries']
     return sorted(name for name in names if entries[name]['lean_proof'] == 'sorry'
                   and not set(entries[name]['axioms']) - set(allowed))
@@ -857,7 +852,7 @@ def selection_digest(model, index):
     """List the formal proofs that settle the root and the eligible candidates for main theorem."""
     import knowledge
     elements, entries = model['elements'], index['entries']
-    root = model['root']
+    root = model['root_declaration']
     lines = ['# Proofs of the root and candidates for the main theorem', '',
              f'The root is `{root}`: `{entries[root]["statement"]}`.', '',
              'The first list shows the proofs that formally settle the root. You can choose any of these '
@@ -1026,7 +1021,74 @@ def axioms_printed(output):
 
 # ----------------------------------------------------------------------------- the freeze: the registry's files
 
-def challenge_text(first_lean, definitions, root_module, main_statement=None):
+def private_collisions(index, modules):
+    """Source-level private names that would clash in a single module."""
+    private = {}
+    for name, info in index['hidden'].items():
+        if name.startswith('_private.') and not info['generated'] and info['module'] in modules:
+            private.setdefault(info['user'], {})[info['module']] = name
+    result = {}
+    for user, owners in private.items():
+        public = index['entries'].get(user)
+        if len(owners) > 1 or (public and public['module'] in modules):
+            for module, name in owners.items():
+                result.setdefault(module, {})[name] = user
+    return result
+
+
+def rename_private(text, module, names, references, occupied):
+    """Change only the declaration and references resolved by Lean.
+    The .ilean locations use zero-based UTF-16 offsets. Edit from right to left."""
+    lines = [line.encode('utf-16-le') for line in text.split('\n')]
+    edits = {}
+    uses = {constant['n']: entry for key, entry in references['references'].items()
+            if (constant := json.loads(key).get('c')) and constant['m'] == module}
+    for name, user in sorted(names.items()):
+        entry = uses.get(name)
+        if not entry or not entry.get('definition'):
+            raise CanonError(f'Lean did not identify the declaration of {user} in {module}.')
+        suffix = user.rsplit('.', 1)[-1]
+        replacement = 'dmPrivate_' + hashlib.sha256(name.encode()).hexdigest()[:16]
+        while replacement in occupied:
+            replacement += '_'
+        for row, start, last, end, *_ in [entry['definition'], *entry['usages']]:
+            current = lines[row][2 * start:2 * end].decode('utf-16-le')
+            if row != last or not (current == suffix or current.endswith('.' + suffix)):
+                raise CanonError(f'Cannot identify the private name {user} at {module} line {row + 1}.')
+            key = row, 2 * end - len(suffix.encode('utf-16-le')), 2 * end
+            if edits.setdefault(key, replacement) != replacement:
+                raise CanonError(f'Ambiguous private reference in {module} line {row + 1}.')
+    for (row, start, end), replacement in sorted(edits.items(), reverse=True):
+        lines[row] = lines[row][:start] + replacement.encode('utf-16-le') + lines[row][end:]
+    return '\n'.join(line.decode('utf-16-le') for line in lines)
+
+
+def challenge_sources(instance, first_lean, definitions, root_module, index, expect_mb, session):
+    """Get Lean's reference locations for modules with private name collisions."""
+    from lean_broker import Paths, build, job_record
+    modules = [*definitions, root_module]
+    collisions = private_collisions(index, set(modules))
+    if not collisions:
+        return {}
+    paths = Paths(instance)
+    receipt = build(paths, first_lean, [module_file(m) for m in collisions], expect_mb, session, references=True)
+    outcome = canon.wait_build(instance, receipt['build'])
+    if not outcome['ok']:
+        raise CanonError('Cannot collect private names for Challenge.lean: ' + str(outcome['errors']))
+    jobs = job_record(paths, outcome['build'])['modules']
+    sources = {m: read_text(Path(first_lean) / module_file(m)) for m in modules}
+    occupied = '\n'.join(sources.values())
+    changed = {}
+    for module, names in collisions.items():
+        try:
+            refs = read_json(paths.job(jobs[module]['job']) / 'references.ilean')
+            changed[module] = rename_private(sources[module], module, names, refs, occupied)
+        except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+            raise CanonError(f'Cannot disambiguate private declarations in {module}: {exc}') from exc
+    return changed
+
+
+def challenge_text(first_lean, definitions, root_module, main_statement=None, *, sources=None):
     """`Challenge.lean`: the definition modules and the root's module of the first commit joined into one module.
 
     One header with their imports from outside the library, then their bodies in import order. The
@@ -1035,16 +1097,40 @@ def challenge_text(first_lean, definitions, root_module, main_statement=None):
     local = set(definitions) | {root_module}
     externals, bodies = [], []
     for module in [*definitions, root_module]:
-        lines = read_text(Path(first_lean) / module_file(module)).split('\n')
-        end = header_scan(lines)[0]
-        for _, item in canon.header_code(lines[:end]):  # one item at a time: a line can hold several imports
+        source = (sources or {}).get(module)
+        if source is None:
+            source = read_text(Path(first_lean) / module_file(module))
+        items, _, body = canon.split_header(source)
+        for item in items:
             found = IMPORT_LINE.match(item)
             if found and found[2] not in local and item not in externals:
                 externals.append(item)
-        bodies.append('\n'.join(lines[end:]).strip('\n'))
+        bodies.append(body.strip('\n'))
     text = 'module\n\n' + ('\n'.join(externals) + '\n\n' if externals else '') + '\n\n'.join(bodies) + '\n'
+    return with_main_statement(text, main_statement)
+
+
+def with_main_statement(text, main_statement):
     if main_statement:
         text += '\ntheorem ' + main_statement + ' := by\n  sorry\n'
+    return text
+
+
+def checked_challenge(instance, first, definitions, root, index, expect_mb, session, scratch):
+    """Compile the original problem as one file before committing to a package."""
+    module = index['entries'][root]['module']
+    changes = challenge_sources(instance, first, definitions, module, index, expect_mb, session)
+    text = challenge_text(first, definitions, module, sources=changes)
+    write_text(scratch / 'Challenge.lean', text)
+    build = canon.start_build(instance, scratch, 'Challenge', session, expect_mb, ['Challenge'], [])
+    outcome = canon.wait_build(instance, build)
+    if not outcome['ok']:
+        raise CanonError('The combined Challenge.lean did not compile. ' + str(outcome['errors']))
+    posed = next((row for row in outcome['rows'] if row['name'] == root), None)
+    original = index['entries'][root]
+    if not posed or (posed.get('match_hash') or posed.get('term') or posed['statement']) != (
+            original.get('match_hash') or original['statement_hash']):
+        raise CanonError(f'The combined Challenge.lean changed the statement of {root}. Check the module scopes.')
     return text
 
 

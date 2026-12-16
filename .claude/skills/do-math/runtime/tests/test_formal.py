@@ -121,7 +121,7 @@ class BothCompilers:
         self.assertTrue(any(error.startswith('Small.Above:') and 'sumZero' in error for error in result['errors']),
                         result['errors'])
 
-    def test_a_private_helper_under_the_name_of_a_statement_belongs_to_that_statement(self):
+    def test_a_private_helper_is_part_of_the_proof_that_uses_it(self):
         # `holder.step` is private and its name extends `holder`. The proof of `holder` is complete and does not
         # name it; the proof of `throughStep` names it.
         body = '\n\n'.join(['private theorem holder.step : oddSum 1 = 1 := by\n  sorry',
@@ -133,11 +133,22 @@ class BothCompilers:
         result = read_json(folder / 'prepared.json')
         self.assertEqual(result['added'], ['Small.holder', 'Small.throughStep'])  # the helper is no element
         holder, through = result['entries']['Small.holder'], result['entries']['Small.throughStep']
-        # The helper's open proof counts as the statement's, although Lean's list of axioms for the statement is empty.
-        self.assertEqual((holder['lean_proof'], holder['axioms'], beyond_allowed(holder, ALLOWED)), ('sorry', [], ['sorryAx']))
-        # A proof that names the helper names the statement, and Lean reports the `sorry` beneath it.
-        self.assertIn('Small.holder', through['uses'])
-        self.assertEqual((through['lean_proof'], through['axioms']), ('complete', ['sorryAx']))
+        self.assertEqual((holder['lean_proof'], holder['axioms'], beyond_allowed(holder, ALLOWED)), ('complete', [], []))
+        self.assertNotIn('Small.holder', through['uses'])
+        self.assertEqual((through['lean_proof'], through['axioms']), ('sorry', ['sorryAx']))
+
+    def test_an_open_premise_does_not_disappear_into_a_definition_namespace(self):
+        body = '\n\n'.join(['def box : Nat := 1', theorem('openStep', ': oddSum 1 = 1'),
+                            'private theorem box.hidden : oddSum 1 = 1 := by\n  have h := openStep\n  exact h',
+                            theorem('viaBox', ': oddSum 1 = 1', uses=['box.hidden'], proof='exact h1')])
+        folder = self.candidate(modules={'Small/Box.lean': module_text(body)},
+                                records={f'Small/{name}.md': record_text(name)
+                                         for name in ('box', 'openStep', 'viaBox')})
+        entries = read_json(folder / 'prepared.json')['entries']
+        self.assertIn('Small.openStep', entries['Small.viaBox']['uses'])
+        self.assertNotIn('Small.openStep', entries['Small.box']['uses'])
+        self.publish(folder)
+        self.assertFalse(replay(self.instance)['elements']['Small.viaBox']['statement_settled'])
 
 
 class FormalStatusTests(BothCompilers, InstanceCase):
@@ -284,14 +295,39 @@ class RootCheckTests(ScenarioCase):
             engine.check_root()
         self.assertEqual(engine.state['root_check'], record)
 
+    def test_paper_preserves_the_problem_source_when_only_the_representative_has_a_proof(self):
+        import paper
+        other = self.root_formal().replace('theorem root ', 'theorem other ')
+        _, engine = self.publish(self.candidate(
+            modules={'Small/Other.lean': module_text(other)},
+            replace={'Small.root': self.root_text()},
+            records={'Small/other.md': record_text('The same sum.') + '\n## Literature\n\n[Proof2021]\n',
+                     'Small/root.md': record_text('The sum of odd numbers.', proves='Small.other')
+                     + '\n## Literature\n\n[Original2020] posed the problem.\n'}))
+        materials = paper.extract(self.instance, engine.model)
+        self.assertEqual((materials['root']['name'], materials['main']), ('Small.root', 'Small.other'))
+        self.assertNotIn('Small.root', [item['name'] for item in materials['elements']])
+        for key in ('Original2020', 'Proof2021'):
+            self.assertIn(key, materials['root_literature'])
+            self.assertIn(key, paper.render_digest(materials))
+
     def test_root_check_compares_the_original_declaration_when_another_name_represents_it(self):
         other = self.root_text().replace('theorem root ', 'theorem other ')
         _, engine = self.publish(self.candidate(
             modules={'Small/Other.lean': module_text(other)},
             replace={'Small.root': self.root_formal()},
             records={'Small/other.md': record_text('The same sum.'),
-                     'Small/root.md': record_text('The sum of odd numbers.', proves='Small.other')}))
+                     'Small/root.md': record_text('The sum of odd numbers.', proves='Small.other')
+                     + '\n## Literature\n\n[Original2020] posed the problem.\n'}))
         self.assertEqual(engine.model['root'], 'Small.other')
+        import package
+        import paper
+        digest = package.selection_digest(engine.model, Canon(self.instance).load_index())
+        self.assertIn('The root is `Small.root`', digest)
+        materials = paper.extract(self.instance, engine.model)
+        self.assertEqual((materials['root']['name'], materials['main']), ('Small.root', 'Small.root'))
+        self.assertIn('Original2020', materials['root_literature'])
+        self.assertIn('Original2020', paper.render_digest(materials))
         engine.check_root()
         record = engine.state['root_check']
         self.assertEqual((record['proof'], record['status'], record['differences']), ('Small.root', 'unchanged', []))
@@ -499,6 +535,31 @@ class LeanItselfTests(BothCompilers, ScenarioCase):
                                     records=KIND_RECORDS)
             self.publish(folder)
         self.scenario('kinds', build)
+
+    def test_combining_private_proofs_uses_lean_resolved_names_and_preserves_the_original_files(self):
+        import package
+        source = self.root / 'input'
+        root = ROOT.replace('import Small.Defs', 'import\n  Small.Left\npublic import Small.Right /- first\nsecond -/')
+        modules = {}
+        for name, value in [('Left', 1), ('Right', 2)]:
+            body = (f'private theorem base : {value} = {value} := rfl\n'
+                    f'theorem use{name} : {value} = {value} := by\n'
+                    '  have h := base\n  exact Small.base\n'
+                    f'theorem identity{name} (base : True) : True := base')
+            modules[f'lean/Small/{name}.lean'] = module_text(body)
+            for prefix in ['use', 'identity']:
+                modules[f'records/Small/{prefix}{name}.md'] = record_text('Identity.')
+        support.write_canon(source, root, modules)
+        target = self.root / 'combined'
+        goal, settings = self.root / 'problem.md', self.root / 'settings.json'
+        goal.write_text('The sum of the first n odd numbers is a square.', encoding='utf-8')
+        write_json(settings, lean_settings())
+        runtime.initialize(target, goal, source, 'Small.root', settings, check_challenge=True)
+        index = Canon(target).load_index()
+        self.assertEqual(set(package.private_collisions(index, set(index['modules']))),
+                         {'Small.Left', 'Small.Right'})
+        for name in modules:
+            self.assertEqual((source / name).read_bytes(), (target / 'canon' / name).read_bytes())
 
     def test_lean_reports_sorry_and_native_decide_and_what_rests_on_them(self):
         self.kinds()

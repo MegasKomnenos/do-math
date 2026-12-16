@@ -764,7 +764,8 @@ class Run:
         # The definition modules and the challenge go by the module the root was posed in, which the index of the
         # first commit names, as the runner's lock on those modules does (canon.definition_modules). The root's own
         # module is not locked, and a rearrangement can have moved the root to another module since then.
-        posed_module = json.loads(git(instance, 'show', first + ':canon/index.json'))['entries'][meta['root']]['module']
+        posed_index = json.loads(git(instance, 'show', first + ':canon/index.json'))
+        posed_module = posed_index['entries'][meta['root']]['module']
         definitions = package.definition_modules(self.work / 'first' / 'lean', meta['library'], posed_module)
         # Every step that writes Lean requires each definition module to be the file of the first commit
         # (library_ok). A research that changed one would stop the run at the take, after the sessions of the
@@ -791,7 +792,21 @@ class Run:
             # into a file that is in place, so the seed is links to the files of the instance where links can be made.
             shutil.copytree(cache, Paths(self.work).cache, dirs_exist_ok=True, copy_function=link_or_copy,
                             ignore=shutil.ignore_patterns('.*', '*.tmp'))
-        measured = package.challenge_measure(package.challenge_text(self.work / 'first' / 'lean', definitions, posed_module))
+        original = self.work / 'first'
+        collisions = package.private_collisions(posed_index, {*definitions, posed_module})
+        if collisions:
+            try:
+                challenge = package.checked_challenge(self.work, original / 'lean', definitions, meta['root'],
+                                                      posed_index, lean['calibration_expect_mb'], 'finalize',
+                                                      self.work / 'stage' / 'challenge')
+                write_text(original / 'Challenge.lean', challenge)
+            except (OSError, RuntimeError, ValueError) as error:
+                raise Refusal(f'Could not combine the private declarations in the original problem. {error}')
+            finally:
+                end_brokers(Paths(self.work))
+        else:
+            challenge = package.challenge_text(original / 'lean', definitions, posed_module)
+        measured = package.challenge_measure(challenge)
         self.state = {'run': {'instance': str(instance), 'name': self.name, 'commit': commit, 'first': first,
                               'config': identity},
                       'definitions': definitions, 'root_module': root_module, 'posed_module': posed_module,
@@ -804,6 +819,10 @@ class Run:
                             version=version, measured=measured)
         self.decide('Stage 0: start', f'This run uses commit `{commit}`, the head of the research repository '
                     f'when packaging began. Fixed definition modules: ' + (', '.join(definitions) or 'none') + '.')
+        if collisions:
+            self.decide('Challenge.lean', 'Lean identified private declarations with the same name in '
+                        + ', '.join(sorted(collisions)) + '. Only the combined problem file renames these '
+                        'declarations and their references. The original modules are unchanged.')
         self.record_decisions()
         # state.json last: a start that ends before this line leaves a folder without it, which the next start removes
         # (above) and begins anew. Written before the log and the decisions, it would let that start continue a run
@@ -2286,8 +2305,12 @@ class Run:
             # The root stands in Challenge.lean as it was posed. The main theorem is stated after it only when it
             # is another theorem: with the root as the main theorem, the root would be declared there twice.
             both = main != self.root and main in compared
-            texts = {'Challenge.lean': package.challenge_text(first, self.definitions, root_module,
-                                                              entries[main]['statement'] if both else None),
+            saved = first.parent / 'Challenge.lean'
+            challenge = (package.read_text(saved) if saved.is_file()
+                         else package.challenge_text(first, self.definitions, root_module))
+            if both:
+                challenge = package.with_main_statement(challenge, entries[main]['statement'])
+            texts = {'Challenge.lean': challenge,
                      'Solution.lean': package.solution_text([entries[self.root]['module']]
                                                             + ([entries[main]['module']] if both else [])),
                      'comparator.json': as_json(package.comparator(compared)),

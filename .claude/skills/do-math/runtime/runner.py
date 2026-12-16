@@ -12,12 +12,12 @@ import time
 import traceback
 import uuid
 
-from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement,
+from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, WINDOWS_RESERVED, Canon, CanonError, apply_lean, apply_rearrangement,
                    apply_written, beneath_sections, build_outcome, carries_anything, check_applied,
                    check_definition_modules, confirm_matches, copy_tree, declaration_text, match_plan,
                    definition_modules, drop_modules, empty_index, ended_early, history_entry, library_modules,
-                   load_candidate, load_change, module_file, name_path, needs_lean_tree, parse_record, path_name,
-                   publication_conflicts,
+                   load_candidate, load_change, module_file, name_path, needs_lean_tree, parse_record,
+                   publication_conflicts, relationship_errors, supporting_files,
                    read_record, record_file, remove_derived, required_pairs,
                    separate, sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers, withhold)
@@ -93,16 +93,18 @@ def operator_questions(data, model):
         if not isinstance(qid, str) or not IDENTIFIER.fullmatch(qid):
             raise ValueError('Question IDs must start with an ASCII letter or digit and can contain only '
                              f'ASCII letters, digits, hyphens and underscores. The file contains an invalid question id: {qid!r}')
-        if qid == ROOT_QUESTION:
+        if qid.upper() in WINDOWS_RESERVED:
+            raise ValueError(f'Question id {qid} is a reserved filename. Choose another ID.')
+        if qid.casefold() == ROOT_QUESTION:
             raise ValueError('q0 is the root question. The runner creates it automatically. Choose a different ID.')
-        if qid in seen:
+        if qid.casefold() in seen:
             raise ValueError('duplicate question id: ' + qid)
-        if qid in taken:
+        if qid.casefold() in taken:
             raise ValueError('question id already names a question or a question alias: ' + qid)
         for key in ('statement', 'grounds'):
             if not isinstance(item.get(key), str) or not item[key].strip():
                 raise ValueError(f'question {qid} needs a nonempty "{key}"')
-        seen.add(qid)
+        seen.add(qid.casefold())
     return reason, [{'id': q['id'], 'statement': q['statement'], 'grounds': q['grounds']} for q in items]
 
 
@@ -357,7 +359,7 @@ def finished_before_reconsideration(session, end_check):
         return False
 
 
-def initialize(instance, root_file, canon_folder, root_declaration, settings_file=None):
+def initialize(instance, root_file, canon_folder, root_declaration, settings_file=None, *, check_challenge=False):
     """Create an instance whose root is fixed in Lean.
 
     Read the initial Lean modules from canon_folder/lean/, the records for public elements
@@ -457,7 +459,7 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
                 f"{e['module'] or 'build'}: {e['status']}"
                 + (f" (exit code {e['exit_code']})" if e.get('exit_code') is not None else '')
                 + f" {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
-        index = update_index(empty_index(), outcome['rows'], outcome['pairs'], stage, 0)
+        index = update_index(empty_index(), outcome['rows'], outcome['pairs'], stage, 0, modules=modules)
         checked = check_applied(empty_index(), index, {'replace': [], 'retire': []}, records, lambda name: False,
                                 config['lean']['allowed_axioms'])
         if not checked['errors']:
@@ -466,6 +468,29 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
                 comparison = start_build(instance, stage, library, 'operator', config['lean']['calibration_expect_mb'],
                                          [], pairs, targets=[], index=index)
                 confirm_matches(index, pairs, wait_build(instance, comparison))
+        entry = index['entries'].get(root_declaration)
+        if entry is None or entry['kind'] != 'theorem' or not entry['prop']:
+            checked['errors'].append(f'the root declaration {root_declaration} is not a theorem of the canon')
+        elif entry['lean_proof'] != 'sorry' or (records.get(name_path(root_declaration)) or {}).get('sections', {}).get('Proof'):
+            # The research is what proves or refutes the root, and the frontier begins at a root without a proof.
+            checked['errors'].append(f'the root declaration {root_declaration} already has a proof. '
+                                     'Use `by sorry` for the initial Lean proof and omit "## Proof" from the record.')
+        else:
+            import package
+            fixed = package.definition_modules(stage, library, entry['module'])
+            problems = package.proof_problems(index, config['lean']['allowed_axioms'], fixed)
+            if problems:
+                checked['errors'].append(
+                    'The root imports these local modules directly or indirectly: ' + ', '.join(fixed) +
+                    '. Their files must stay unchanged. Finish their proofs using only allowed axioms or '
+                    'move the open work outside these imports before initialization.')
+                checked['errors'].extend(problems)
+        if checked['errors']:
+            raise ValueError('Initialization stopped after the build. Do not start the runner in this folder. '
+                             'Correct the source files and run init with a new destination.\n' + '\n'.join(checked['errors']))
+        if check_challenge:
+            package.checked_challenge(instance, stage, fixed, root_declaration, index,
+                                      config['lean']['calibration_expect_mb'], 'operator', stage.parent / 'challenge')
     finally:
         # No session exists yet; the runner starts the broker it needs when it runs. The broker is gone
         # before this command returns or refuses, so that a refused instance's folder can be removed at once:
@@ -475,26 +500,6 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         # command started are ended as well, by the function with which the finalize pipeline ends its own
         # (lean_broker.end_brokers).
         end_brokers(paths)
-    entry = index['entries'].get(root_declaration)
-    if entry is None or entry['kind'] != 'theorem' or not entry['prop']:
-        checked['errors'].append(f'the root declaration {root_declaration} is not a theorem of the canon')
-    elif entry['lean_proof'] != 'sorry' or (records.get(name_path(root_declaration)) or {}).get('sections', {}).get('Proof'):
-        # The research is what proves or refutes the root, and the frontier begins at a root without a proof.
-        checked['errors'].append(f'the root declaration {root_declaration} already has a proof. '
-                                 'Use `by sorry` for the initial Lean proof and omit "## Proof" from the record.')
-    else:
-        import package
-        fixed = package.definition_modules(stage, library, entry['module'])
-        problems = package.proof_problems(index, config['lean']['allowed_axioms'], fixed)
-        if problems:
-            checked['errors'].append(
-                'The root imports these local modules directly or indirectly: ' + ', '.join(fixed) +
-                '. Their files must stay unchanged. Finish their proofs using only allowed axioms or '
-                'move the open work outside these imports before initialization.')
-            checked['errors'].extend(problems)
-    if checked['errors']:
-        raise ValueError('Initialization stopped after the build. Do not start the runner in this folder. '
-                         'Correct the source files and run init with a new destination.\n' + '\n'.join(checked['errors']))
     remove_tree(instance / 'runner/stage-genesis')
     write_json(canon.index, index)
     write_json(canon.root / 'records.json', record_summary(instance, index))
@@ -1899,7 +1904,7 @@ class Runner:
             # put the older text back (canon.organizer_text_errors).
             checked = check_applied(index, new, change, records,
                                     lambda name: read_record(canon, name),
-                                    self.settings['lean']['allowed_axioms'], organizer=organizer,
+                                    self.settings['lean']['allowed_axioms'], organizer=organizer, model=self.model,
                                     sources=(canon.lean, stage / 'lean') if (stage / 'index.json').exists() else None)
             errors = checked['errors']
             conflict = False
@@ -1996,7 +2001,8 @@ class Runner:
         if change['questions']:
             assessment = read_json(self.session_dir(publication['session']) / 'output/assessment.json')
             admitted = {row['proposal'] for row in assessment['questions'] if row['verdict'] == 'admitted'}
-            occupied = sorted(admitted & taken_question_ids(self.model))
+            reserved = taken_question_ids(self.model)
+            occupied = sorted(qid for qid in admitted if qid.casefold() in reserved)
             if occupied:
                 withheld['questions'] = occupied
                 conflicts.extend({'question': qid, 'reason': (
@@ -2004,6 +2010,11 @@ class Runner:
                     'in the frozen candidate with the published question. If a separate question is needed, '
                     'propose it under your own peer session ID with a new label.')}
                     for qid in occupied)
+        try:
+            supporting_files(canon, self.publication_candidate(publication), change)
+        except CanonError as exc:
+            # Citations and evidence references can occur anywhere in the proposal.
+            taken.append({'reason': str(exc)})
         conflicts += taken
         if not conflicts:
             return None
@@ -2022,6 +2033,9 @@ class Runner:
         stopped being settled; the statement would then no longer stay settled under the new proof. And the review
         was asked to confirm and accept such a proof, with the theorems of the candidate it rests on, only where
         the statement was settled through the old proof alone when the review ended."""
+        faults = relationship_errors(self.model, records, receipt['added'], replaced)
+        if faults:
+            raise ValueError('; '.join(faults))
         rows = read_json(self.session_dir(publication['session']) / 'output/assessment.json')['elements']
         for name in replaced:
             stays_settled(self.model, receipt, name, replaced)
@@ -2522,9 +2536,7 @@ class Runner:
                 after = current = index if index is not None else canon.load_index()
                 carried = apply_written(canon, candidate, change, applied, event['sequence'], event['id'],
                                         assessment.get('entry_reviews') if assessment else None,
-                                        lambda qid: canonical_question(self.model, qid), after,
-                                        [path_name(text[len('records/'):-len('.md')])
-                                         for text in withheld.get('texts', ()) if text.startswith('records/')])
+                                        lambda qid: canonical_question(self.model, qid), after)
                 if assessment:
                     self.record_declined(publication, candidate, assessment)
                 for item in applied['retired']:
@@ -3718,6 +3730,8 @@ def main(argv=None):
             p.add_argument('--root', required=True, type=Path, help='UTF-8 file containing the root statement in words')
             p.add_argument('--canon', required=True, type=Path,
                            help='initial library folder containing lean/ and records/')
+            p.add_argument('--check-challenge', action='store_true',
+                           help='also require the combined Challenge.lean to compile with the same root before research')
             p.add_argument('--root-declaration', required=True, help='the Lean name of the root statement')
             p.add_argument('--settings', type=Path, help='UTF-8 JSON settings file')
         if name == 'run':
@@ -3770,7 +3784,9 @@ def main(argv=None):
             return archive_finished(instance)
         if args.command == 'init':
             result['protected_modules'] = initialize(
-                instance, args.root, args.canon, args.root_declaration, args.settings)
+                instance, args.root, args.canon, args.root_declaration, args.settings, check_challenge=args.check_challenge)
+            if args.check_challenge:
+                result['challenge_checked'] = True
         elif args.command == 'run':
             runner = Runner(instance)
             try:

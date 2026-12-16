@@ -12,7 +12,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from canon import RevisionChanged
 from canon_tool import prepare, verify
+import time
 from coordination import work as describe_work
 from runtime_support import read_json, write_json
 
@@ -139,7 +141,14 @@ def built(command):
 
     The command prints a summary for the session; it is kept out of the stream that the host reads."""
     with contextlib.redirect_stdout(io.StringIO()) as summary:
-        code = command(session, 64, None)
+        # Repeat only the transient refusal that a live peer or reviewer would
+        # handle. Let the pipeline test's deadline catch a stalled publication.
+        while True:
+            try:
+                code = command(session, 64, None)
+                break
+            except RevisionChanged:
+                time.sleep(.1)
     if code:
         raise RuntimeError('scripted candidate did not build: ' + summary.getvalue())
 

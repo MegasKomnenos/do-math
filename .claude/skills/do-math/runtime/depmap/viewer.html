@@ -343,6 +343,9 @@ __SVG__
     mathcal: [0x1D49C, 0x1D4B6, 0, { B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ', e: 'ℯ', g: 'ℊ', o: 'ℴ' }],
     mathscr: [0x1D49C, 0x1D4B6, 0, { B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ', e: 'ℯ', g: 'ℊ', o: 'ℴ' }],
     mathfrak: [0x1D504, 0x1D51E, 0, { C: 'ℭ', H: 'ℌ', I: 'ℑ', R: 'ℜ', Z: 'ℨ' }] };
+  // Unicode orders the mathematical Greek alphabets alike, including the
+  // variant letters after partial differential. Keep upright capitals upright.
+  var GREEK = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡϴΣΤΥΦΧΨΩ∇αβγδεζηθικλμνξοπρςστυφχψω∂ϵϑϰϕϱϖ';
   function mathml(tex, display) {
     var tokens = tex.match(/\\[A-Za-z]+|\\[^A-Za-z]|\d+(?:\.\d+)?|\s+|[^\s]/gu) || [], at = 0;
     function peek() { while (at < tokens.length && /^\s+$/.test(tokens[at])) at++; return tokens[at]; }
@@ -397,6 +400,7 @@ __SVG__
     function faced(node, name) {
       var face = FACE[name];
       [node].concat(Array.prototype.slice.call(node.querySelectorAll('mi, mn'))).forEach(function (leaf) {
+        if (name === 'boldsymbol' && (leaf.localName === 'mo' || leaf.querySelector('mo'))) fail(name);
         if (leaf.localName !== 'mi' && leaf.localName !== 'mn') return;
         if (!face) { if (leaf.localName === 'mi') leaf.setAttribute('mathvariant', 'normal'); return; }
         leaf.textContent = Array.from(leaf.textContent).map(function (letter) {
@@ -405,6 +409,12 @@ __SVG__
           if (code >= 65 && code <= 90) return String.fromCodePoint(face[0] + code - 65);
           if (code >= 97 && code <= 122) return String.fromCodePoint(face[1] + code - 97);
           if (code >= 48 && code <= 57 && face[2]) return String.fromCodePoint(face[2] + code - 48);
+          var greek = GREEK.indexOf(letter);
+          if (greek >= 0 && (name === 'boldsymbol' || name === 'mathbf')) {
+            var upright = name === 'mathbf' || leaf.getAttribute('mathvariant') === 'normal';
+            return String.fromCodePoint((upright ? 0x1D6A8 : 0x1D71C) + greek);
+          }
+          if (name === 'boldsymbol' || greek >= 0) fail(name);
           return letter;
         }).join('');
       });

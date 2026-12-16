@@ -1361,15 +1361,36 @@ class TypesettingTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0)
 
             for body, commands in (('A sentence.', ['pdflatex', 'pdflatex']),
-                                   ('See \\cite{euclid}.', ['pdflatex', 'bibtex', 'pdflatex'])):
+                                   ('See \\cite{euclid}.', ['pdflatex', 'bibtex', 'pdflatex']),
+                                   ('See \\cite\n{euclid}.', ['pdflatex', 'bibtex', 'pdflatex'])):
                 (folder / 'paper.tex').write_text('\\documentclass{amsart}\n\\begin{document}\n' + body + '\n\\end{document}\n',
                                                   encoding='utf-8', newline='\n')
                 del ran[:]
+                (folder / 'typeset.log').unlink(missing_ok=True)
                 with patch('paper.subprocess.run', side_effect=run):
                     self.assertEqual(paper.typeset(folder, recipe), [])
                 self.assertEqual(ran, commands, body)
                 log = (folder / 'typeset.log').read_text(encoding='utf-8')
                 self.assertEqual(log.count('Warning--empty year in euclid'), commands.count('bibtex'))
+
+    def test_the_last_pass_must_resolve_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source, _ = paper.assemble({'title': 'Test', 'sections': [{'id': 's', 'title': 'Results'}]},
+                                       {'abstract': 'An example.', 's': 'See \\cite\n[Theorem 1]\n{euclid}.'})
+            self.assertIn('\\bibliography{references}', source)
+            self.assertEqual(paper.cited_keys(source), ['euclid'])
+            (folder / 'paper.tex').write_text(source, encoding='utf-8')
+
+            def render(command, **kwargs):
+                (folder / 'paper.pdf').write_bytes(b'PDF')
+                (folder / 'paper.log').write_text(command[1], encoding='utf-8')
+                return subprocess.CompletedProcess(command, 0)
+
+            warning = "LaTeX Warning: Citation 'euclid' on page 1 undefined on input line 3."
+            with patch('paper.subprocess.run', side_effect=render):
+                self.assertEqual(paper.typeset(folder, [['tex', warning], ['tex', 'resolved']]), [])
+                self.assertIn(warning, paper.typeset(folder, [['tex', warning]]))
 
     def test_the_lines_wider_than_the_text_block_are_read_from_the_log_of_tex(self):
         with tempfile.TemporaryDirectory() as directory:

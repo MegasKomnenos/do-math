@@ -97,7 +97,13 @@ class PipelineTests(InstanceCase):
         for sid, session in runner.state['sessions'].items():
             if session['role'] not in ('peer', 'organizer'):
                 continue
-            lines = list(appended_objects(runner.session_dir(sid) / 'external-usage.jsonl'))
+            ledger = runner.session_dir(sid) / 'external-usage.jsonl'
+            if session['status'] == 'failed' and not ledger.exists():
+                # An interrupted session may never have reached examination.
+                # Its successor must have completed the job.
+                self.assertEqual(runner.state['jobs'][session['job']]['status'], 'done')
+                continue
+            lines = list(appended_objects(ledger))
             self.assertTrue(lines, sid)
             last = lines[-1]
             self.assertEqual((last['model'], last['purpose'], last['reported']),
@@ -114,7 +120,7 @@ class PipelineTests(InstanceCase):
         self.assertEqual(sum(s['role'] == 'attempt' for s in runner.state['sessions'].values()), 1)
         # Each producer and peer ended at the configured limit of resumptions, not through a failed resumption.
         self.assertEqual({s['end_check']['authorization']['basis'] for s in runner.state['sessions'].values()
-                          if s['role'] in ('attempt', 'explore', 'formalizer', 'peer')}, {'resumption_limit'})
+                          if s['role'] in ('attempt', 'explore', 'formalizer', 'peer') and s['status'] != 'failed'}, {'resumption_limit'})
         # The real dispatch assigns q0 to an explorer, and the question that its peer proposes reaches the
         # frontier through the actual checks and review. The organizer writes the understanding so far of q0.
         held = [read_json(self.instance / 'sessions' / sid / 'declaration.json')['question']

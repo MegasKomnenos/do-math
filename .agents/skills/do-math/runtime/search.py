@@ -76,7 +76,7 @@ from launch import receives_messages, send_message
 import light
 from runtime_support import (InstanceLock, alive, append_lines, popen_options, process_identity, read_json, remove_file,
                              require_current_instance, runner_alive, write_json, write_json_compact, write_text)
-from settings import load_settings, validate
+from settings import allowed_axioms, load_settings, validate
 
 # The most characters of one part of what a search reads, the text that one light session is given (build_parts).
 # The part, the instructions, the request and what the session may write (light.OUTPUT_TOKENS) are to fit together
@@ -2001,6 +2001,9 @@ def search_work(folder, request):
             if (folder / 'parts.json').is_file():
                 break  # The saved parts include the model for this revision.
             model, state = current_research(instance, request['published'])
+            if ('allowed_axioms' in request and
+                    sorted(set(model['allowed_axioms'])) != request['allowed_axioms']):
+                raise CanonError('The allowed axioms changed. Repeat the search under the current settings.')
             try:
                 corpus, texts = build_parts(instance, request, model, state)
                 # An organizer can move question accounts before writing the event.
@@ -2220,7 +2223,8 @@ def search_command(session, files, folders=(), history=False, model=None, effort
     caller = inp['session']
     own = None if inp['role'] == 'operator' else own_pipeline(read_json(instance / 'runner' / 'state.json'), caller)
     asked = {'text': texts[0] if len(texts) == 1 else texts, 'folders': folders, 'history': bool(history),
-             'model': config['model'], 'effort': config['effort'], 'own': own}
+             'model': config['model'], 'effort': config['effort'], 'own': own,
+             'allowed_axioms': sorted(set(allowed_axioms(instance)))}
     # Operators can share an external output directory across instances. Equal revision numbers there
     # need not refer to the same library. Keep reuse within the resolved instance path.
     if out:
@@ -2261,6 +2265,8 @@ def search_command(session, files, folders=(), history=False, model=None, effort
         return 124
     if result.get('error'):
         raise CanonError(f"the search ended with an error: {result['error']}")
+    if asked['allowed_axioms'] != sorted(set(allowed_axioms(instance))):
+        raise CanonError('The allowed axioms changed during the search. Repeat it under the current settings.')
     first, _, rest = result['text'].partition('\n')
     note = reused(folder, len(event_names(instance)))
     sys.stdout.buffer.write((first + ('\n\n' + note if note else '') + '\n' + rest + '\n').encode('utf-8'))

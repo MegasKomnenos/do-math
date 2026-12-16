@@ -12,7 +12,7 @@ import sys
 import time
 
 import canon_index
-from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, apply_lean, apply_rearrangement,
+from canon import (supporting_files, BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, RevisionChanged, apply_lean, apply_rearrangement,
                    build_outcome, check_applied, check_definition_modules, copy_canon,
                    confirm_matches, declaration_text, definition_modules, drop_modules, history_files,
                    load_candidate, match_plan, name_path, needs_lean_tree, path_name,
@@ -71,14 +71,14 @@ def read_revision(instance, command, before=None, model=None):
     if (instance / 'runner/state.json').is_file():
         _, stamp, busy = publication_under_way(instance, finishing=before is not None)
         if busy:
-            raise CanonError(f'A publication is being installed. Run {command} again after it finishes.')
+            raise RevisionChanged(f'A publication is being installed. Run {command} again after it finishes.')
         count = stamp[0]
     else:
         # A frozen copy can have no runner state.
         count = len(event_names(instance))
     # Replay skips an event whose index is still pending.
     if before is not None and (count != before or (model is not None and model['sequence'] != before)):
-        raise CanonError(f'The canon changed during this read. Run {command} again after publication finishes.')
+        raise RevisionChanged(f'The canon changed during this read. Run {command} again after publication finishes.')
     return count
 
 
@@ -699,6 +699,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                          'proposed change, and the receipt covers the file.')
     try:
         change, records, described = load_candidate(candidate)
+        if not fresh:
+            supporting_files(canon, candidate, change)
     except (CanonError, OSError, ValueError) as exc:
         result['errors'] = [str(exc)]
         return result
@@ -841,8 +843,10 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                                  lean_root, index['revision'], state['extracted'])
     # An organizer's change is compared with the text of the canon whose index was read above
     # (canon.organizer_text_errors).
+    if model is None and (change['replace'] or new_index['entries'].keys() - index['entries'].keys()):
+        model = replay(instance, index)
     checked = check_applied(index, new_index, change, records, lambda name: read_record(canon, name),
-                            allowed_axioms(instance), organizer=organizer,
+                            allowed_axioms(instance), organizer=organizer, model=model,
                             sources=(canon.lean, lean_root) if touches_lean else None)
     if checked['added'] and not checked['errors']:
         # Keep the comparison separate so a timeout can resume it and verification always

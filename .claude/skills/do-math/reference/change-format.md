@@ -65,7 +65,7 @@ Use `replace` for proofs you supply under existing names. Put new questions in `
 
 ### New elements
 
-Add declarations in new modules. Choose names the canon doesn’t already use. For example, `lean/Small/Step.lean` supplies the module `Small.Step`. Avoid names that differ only in case, since their records can collide.
+Add declarations in new modules. Choose names the canon has never used. A retired name still identifies the earlier argument in the history and in approach entries. For example, `lean/Small/Step.lean` supplies the module `Small.Step`. Avoid names that differ only in case, since their records can collide.
 
 Include a record for every new public element. A private helper used only to break up one proof needs no separate record. Make reusable mathematics public. Follow the [module conventions](canon.md#adding-mathematics-to-the-library) and the [restrictions on code that runs during compilation](lean.md#keep-kernel-checking-in-force).
 
@@ -144,6 +144,8 @@ proves: Parking.unimodal
 ---
 ```
 
+Choose a single name for the statement. Follow existing `proves` links before adding another. A chain that returns to its starting point is invalid. If `A` already refutes the root and `B` supplies another proof of the negation, keep `refutes` on `A` and put `proves: A` on `B`. If you need `B` to represent the negation, transfer the refutation to `B` in the same proposal. Check that the replacements selected for publication still preserve the link.
+
 Copy the original binders and type. Lean checks that the propositions are identical up to binder names. A proof of equivalence alone won’t pass that check. The original proof stays in place, and the reviewer judges the new declaration as an addition.
 
 For a refutation, use `refutes` instead of `proves` and state the negation of the entire proposition. For `theorem root (n : Nat) : P n`, the negation is `¬ (∀ n : Nat, P n)`. If your result is most naturally expressed as the existence of a counterexample, state that result and derive the exact negation from it.
@@ -157,7 +159,7 @@ If you’re adding the stronger theorem to this candidate and the replacement mu
 When you revise a record, an approach entry or a question account, supply the complete new text. The runner records the differences in the history. Include only the files your proposal needs, since each one can conflict with another researcher’s edits. See [Records](records.md) for the headings, header fields, weight and content.
 
 - **Record.** You can correct an explanation, description or weight without listing the declaration in `replace`. For such an edit, leave the proof and its relationship to other statements unchanged.
-- **Approach.** Use `approaches/<Name>/<id>.md` under the statement’s own name, even if you developed another proof under a separate name. Keep the ID when revising an approach. For a new approach, choose a distinctive unused ID. The entries remain after settlement.
+- **Approach.** Use `approaches/<Name>/<id>.md` under the statement’s own name, even if you developed another proof under a separate name. Keep the ID when revising an approach. For a new approach, choose an unused ID that differs from existing IDs by more than capitalization. Avoid Windows device names such as `aux`. The entries remain after settlement.
 - **Question account.** Use `questions/<id>.md` for an existing question. After a merge, check the surviving ID with `question <id>`. If several proposed accounts now address that question, combine them under the surviving ID before submission. Preserve useful material from earlier accounts. Check each proposed resolution against the surviving question and the combined account. If the questions merge after submission but before publication, the runner defers the competing accounts and their proposed resolutions together. For `q0`, a peer puts the findings in the change description instead.
 
 When revising an approach or account, read any existing `## Review` section, then omit it from the candidate. Even in a code block, a line reading `## Review` can be taken as the start of that section. The reviewer supplies any new commentary, and the runner appends it at publication.
@@ -166,19 +168,19 @@ When revising an approach or account, read any existing `## Review` section, the
 
 Run calculations in `work/`. Copy the code, inputs and outputs needed to reproduce them into `evidence/<Name>/`. Give the library versions and make sure the scripts work without the session folder. In the record, use paths relative to the canon root, such as `evidence/Small/root/table.csv`.
 
-Choose a fresh, distinctive filename for each new piece of evidence. Reusing a path can overwrite existing evidence without leaving a copy in the element’s history.
+Choose a fresh, distinctive filename for each new piece of evidence. A published path can be reused only for identical bytes. For a correction, give the new file a distinct name and update every reference to it.
 
 If the reviewer declines a proof replacement or the runner defers the proof or record, the runner protects existing files for that declaration. It can still install new evidence files in a partial publication. Check that the record and any approach entry will point to the right evidence even if the old proof stays.
 
 Before submitting, remove unrelated files from the evidence folder. Preparation removes Python’s `__pycache__` directories, but it can leave other files that no record refers to.
 
-Add BibTeX entries to `bibliography.bib`, starting each entry with `@` at the beginning of a line. Check the keys first. An existing key keeps its original entry. Use the record header’s `source` field only for the work that supplies the result itself. Cite a work that poses the problem by its bracketed key under `## Literature`. Follow the [literature guide](literature.md) for source checks and the argument needed to apply a result.
+Add BibTeX entries to `bibliography.bib`, starting each entry with `@` at the beginning of a line. Check the keys first. If the work already has a key, cite it directly. For another work, choose a new key. Even differences in capitalization or entry formatting can require you to resolve a conflict. Use the record header’s `source` field only for the work that supplies the result itself. Cite a work that poses the problem by its bracketed key under `## Literature`. Follow the [literature guide](literature.md) for source checks and the argument needed to apply a result.
 
 ### Questions and resolutions
 
 For a new question, add an entry to `questions` with exactly three fields.
 
-- `id` starts with your current peer session ID and a hyphen, followed by a nonempty label of ASCII letters, digits, underscores or hyphens. Use distinct IDs that don’t name existing questions or aliases. If you’re continuing another peer’s work, update the prefixes to your session ID.
+- `id` starts with your current peer session ID and a hyphen, followed by a nonempty label of ASCII letters, digits, underscores or hyphens. Check IDs for uniqueness against each other, existing questions and aliases, ignoring capitalization. If you’re continuing another peer’s work, update the prefixes to your session ID.
 - `statement` identifies what researchers could explore. A question can ask for a better understanding of a phenomenon without calling for a particular theorem.
 - `grounds` explains what prompted the question and why it matters to the problem.
 
@@ -289,7 +291,9 @@ A review or an organizer’s decision may wait in the publication queue after th
 
 At publication, the runner compares the current canon with the versions recorded during preparation. For a proof, it compares the Lean declaration, the written proof and any `proves` or `refutes` field in the record. Records, approach entries and question accounts can also conflict, including when another publication filled a previously empty location. An organizer may have retired a proof or merged a question.
 
-If a peer’s candidate conflicts with an intervening publication, the runner tries to install the parts it can still publish.
+A conflict over an evidence file or bibliography key sends the entire candidate to reconciliation. Any part of the proposal could refer to that material. Check every use against the evidence or source that will actually be available.
+
+For other conflicts with an intervening publication, the runner tries to install the parts it can still publish.
 
 - If either a replacement or its record conflicts, the runner defers them together. Replacements in the same module stay together, along with approach entries on the affected statements.
 - When the runner defers a question account, it also defers the proposed resolution. If only the account conflicts, independent modules may still enter the canon.

@@ -447,6 +447,18 @@ class LeanSourceTests(TempCase):
         # broker, which reads a header through the same code (lean_broker.read_header).
         self.assertEqual(header_scan(['import/- why -/Small.Defs', 'def x := 1']), (1, False, ['Small.Defs']))
 
+    def test_split_imports_and_trailing_comments_are_preserved(self):
+        from lean_broker import read_header
+        text = ('module\npublic /- reason -/ meta\nimport\nall\nSmall.Defs /- Note\n'
+                '/- nested -/ -/\ndef x := 1\n')
+        self.assertEqual(header_scan(text.splitlines()), (5, True, ['Small.Defs']))
+        self.assertEqual(read_header(text.encode()), {'module': True, 'all': True, 'imports': ['Small.Defs']})
+        changed = add_imports(text, ['Small.More'])
+        self.assertIn('Small.Defs\npublic import Small.More\n/- Note\n/- nested -/ -/', changed)
+        self.assertEqual(read_header(changed.encode())['imports'], ['Small.Defs', 'Small.More'])
+        self.assertEqual(add_imports('module public import Small.A open Small', ['Small.B']),
+                         'module public import Small.A\npublic import Small.B\nopen Small')
+
     def test_a_module_file_gets_a_public_import(self):
         text = 'module\n\npublic import Small.Defs\n\n@[expose] public section\n'
         self.assertEqual(add_imports(text, ['Small.Step']),
@@ -1414,10 +1426,7 @@ class UpdateIndexTests(TempCase):
         depends = index['entries']['Small.depends']
         self.assertEqual((depends['lean_proof'], depends['axioms']), ('sorry', ['sorryAx']))
 
-    def test_a_private_helper_named_under_an_entry_of_its_own_module_belongs_to_that_entry(self):
-        # `private theorem first.aux … := by sorry` beside `first` in the same module: its name extends the
-        # entry `first`, so it belongs to `first`. A theorem of that module that names the helper uses
-        # `first`, and the helper's `sorry` makes the proof of `first` incomplete, not that of the theorem.
+    def test_a_private_helper_in_a_theorem_namespace_contributes_to_its_callers(self):
         first_text = 'theorem first : base = 0 := by\n  rfl'
         aux_text = 'private theorem first.aux : count 0 = 0 := by\n  sorry'
         second_text = 'theorem second : base = 0 := by\n  have h := first.aux\n  exact lemma1'
@@ -1432,21 +1441,13 @@ class UpdateIndexTests(TempCase):
         index = update_index(self.first, rows, {}, self.lean, 2)
         entries = index['entries']
         self.assertNotIn(helper, entries)
-        self.assertEqual(index['aux'][helper], 'Small.first')
-        # The use of the helper is a use of the entry it belongs to.
-        self.assertEqual(entries['Small.second']['uses'], ['Small.first', 'Small.lemma1'])
-        # What the helper uses is the entry's own, and so is its `sorry`. The axioms of `first` are what
-        # Lean collected for `first` itself, whose own term does not reach the helper.
-        first = entries['Small.first']
-        self.assertEqual((first['axioms'], first['uses'], first['library'], first['lean_proof']),
-                         ([], ['Small.count'], ['Nat.add_comm'], 'sorry'))
-        # The theorem that names the helper has no sorry of its own; Lean reports the helper's for it.
-        second = entries['Small.second']
-        self.assertEqual((second['axioms'], second['lean_proof']), (['sorryAx'], 'complete'))
-        # Neither is proved in Lean from the allowed axioms: `first` for the open proof that counts as its
-        # own, `second` by Lean's list.
-        self.assertEqual((beyond_allowed(first, ['propext']), beyond_allowed(second, ['propext'])),
-                         (['sorryAx'], ['sorryAx']))
+        self.assertIsNone(index['aux'][helper])
+        first, second = entries['Small.first'], entries['Small.second']
+        self.assertEqual((first['uses'], first['library'], first['lean_proof']), ([], [], 'complete'))
+        self.assertEqual(second['uses'], ['Small.count', 'Small.lemma1'])
+        self.assertIn('Nat.add_comm', second['library'])
+        self.assertEqual((second['axioms'], second['lean_proof']), (['sorryAx'], 'sorry'))
+        self.assertEqual(beyond_allowed(first, ['propext']), [])
         # `sorryAx` is allowed under no list. A command takes the list from settings.json as the file stands, also
         # while the file holds an edit that settings.validate refuses, so a list that names it can reach here.
         self.assertEqual(beyond_allowed(second, ['propext', 'sorryAx']), ['sorryAx'])
@@ -2520,51 +2521,24 @@ class WrittenPartTests(TempCase):
                                                            'Small/root/table.csv'])
         self.assertEqual((self.canon.evidence / 'Small/root/data.bin').read_bytes(), bytes(range(256)))
 
-    def test_a_replaced_evidence_file_is_put_in_place_whole(self):
-        # A session reads the evidence a record refers to while a publication brings a new file of the same
-        # name. The new file is written beside the old one and moved onto it, so the reader has the earlier
-        # text whole. Where an open file cannot be replaced, the move waits for the reader, as the runtime's
-        # writes do; the reader reads during that wait and lets the file go.
-        target = write(self.canon.evidence / 'Small/root/table.csv', 'n,sum\n1,1\n')
-        write(self.candidate / 'evidence/Small/root/table.csv', 'n,sum\n1,1\n2,4\n')
-        reader = target.open(encoding='utf-8')
-        self.addCleanup(reader.close)
-        seen = []
-
-        def release(seconds):
-            seen.append(reader.read())
-            reader.close()
-
-        with patch('runtime_support.time.sleep', side_effect=release):
+    def test_approach_ids_cannot_differ_from_an_existing_key_only_in_case(self):
+        write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
+        write(self.candidate / 'approaches/Small/root/Induction.md', APPROACH)
+        with self.assertRaisesRegex(CanonError, 'differs only in case'):
             self.apply([])
-        if not reader.closed:
-            seen.append(reader.read())
-        self.assertEqual(seen, ['n,sum\n1,1\n'])
-        self.assertEqual(target.read_text(encoding='utf-8'), 'n,sum\n1,1\n2,4\n')
-        self.assertEqual(self.files(self.canon.evidence), ['Small/root/table.csv'])
 
-    def test_a_declined_replacement_leaves_the_evidence_the_canon_holds_for_its_declaration(self):
-        # Review declined the candidate's new proof of `Small.root`: the record the canon has for it stays and goes on
-        # referring to the files the canon holds under `evidence/Small/root/`. A file of the candidate does not take
-        # the place of one of them, and a file the canon does not have there enters, for the approach entry that
-        # tells what was tried. `Small.root.even` is a declaration of its own whose record the change puts in place;
-        # its folder lies inside the root's, and its file is replaced like any other.
-        held = {'Small/root/table.csv': 'n,sum\n1,1\n', 'Small/root/even/table.csv': 'n,sum\n2,4\n'}
-        brought = {'Small/root/table.csv': 'n,sum\n1,1\n2,4\n', 'Small/root/pairs.csv': 'k,gnomon\n1,3\n',
-                   'Small/root/even/table.csv': 'n,sum\n2,4\n4,16\n'}
-        for name, text in held.items():
-            write(self.canon.evidence / name, text)
-        for name, text in brought.items():
-            write(self.candidate / 'evidence' / name, text)
-        write(self.candidate / 'replace/root.lean', 'theorem root (n : Nat) : oddSum n = n * n := by\n  sorry')
-        write(self.candidate / 'records/Small/root/even.md', STEP_RECORD)
-        write_json(self.candidate / 'change.json', {'title': 'A change', 'description': 'What it does.',
-                                                    'replace': [{'declaration': 'Small.root', 'file': 'replace/root.lean'}]})
-        apply_written(self.canon, self.candidate, load_change(self.candidate),
-                      {'records': ['Small.root.even'], 'replaced': []}, 12, 'c-new', {})
-        self.assertEqual({name: (self.canon.evidence / name).read_text(encoding='utf-8')
-                          for name in self.files(self.canon.evidence)},
-                         {**brought, 'Small/root/table.csv': held['Small/root/table.csv']})
+    def test_evidence_can_be_reused_but_never_overwritten(self):
+        relative = 'evidence/Small/root/table.csv'
+        old = write(self.canon.root / relative, 'first\n')
+        new = write(self.candidate / relative, 'second\n')
+        write(self.candidate / 'evidence/Small/root/another.csv', 'other')
+        with self.assertRaisesRegex(CanonError, 'table.csv conflicts'):
+            self.apply([])
+        self.assertEqual(old.read_bytes(), b'first\n')
+        self.assertFalse((old.parent / 'another.csv').exists())
+        new.write_bytes(old.read_bytes())
+        self.assertEqual(self.moves(lambda: self.apply([])), [('another.csv', [5])])
+        self.assertEqual(old.read_bytes(), b'first\n')
 
     def test_an_evidence_file_is_on_the_disk_before_it_takes_its_name(self):
         # As a module of the library is (TreeTests): the publication is saved as installed after this copy, and no
@@ -2576,12 +2550,12 @@ class WrittenPartTests(TempCase):
 
     def test_the_bibliography_of_a_candidate_is_merged(self):
         write(self.canon.bibliography, '@book{knuth1997,\n  title = {The Art of Computer Programming}\n}\n')
-        write(self.candidate / 'bibliography.bib', '@book{knuth1997,\n  title = {Another title}\n}\n\n'
+        write(self.candidate / 'bibliography.bib', '@book{knuth1997,\n  title = {The Art of Computer Programming}\n}\n\n'
                                                    '@article{gauss1801,\n  title = {Disquisitiones}\n}\n')
         self.apply([])
         text = self.canon.bibliography.read_text(encoding='utf-8')
         self.assertIn('The Art of Computer Programming', text)
-        self.assertNotIn('Another title', text)
+        self.assertEqual(text.count('@book{knuth1997'), 1)
         self.assertIn('@article{gauss1801,\n  title = {Disquisitiones}\n}', text)
 
     def test_a_candidate_without_written_files_changes_nothing(self):
@@ -2600,14 +2574,18 @@ class WrittenPartTests(TempCase):
         first = '@book{knuth1997,\n  title = {TAOCP}\n}\n'
         write(self.canon.bibliography, first)
         merge_bibliography(self.canon.bibliography, '% a comment of the candidate\n@misc{oeis, note = {A000290}}\n'
-                                                    '@book{ knuth1997 , title = {Changed}}\n@article{gauss1801, title = {D}}\n')
+                                                    '@book{knuth1997,\n  title = {TAOCP}\n}\n@article{gauss1801, title = {D}}\n')
         self.assertEqual(self.canon.bibliography.read_text(encoding='utf-8'),
                          first + '\n@misc{oeis, note = {A000290}}\n\n@article{gauss1801, title = {D}}\n')
 
     def test_merge_bibliography_without_a_new_key_writes_nothing(self):
         first = '@book{knuth1997,\n  title = {TAOCP}\n}'
         write(self.canon.bibliography, first)
-        merge_bibliography(self.canon.bibliography, '@book{knuth1997, title = {Changed}}\n')
+        with self.assertRaisesRegex(CanonError, 'Conflicting bibliography key knuth1997'):
+            merge_bibliography(self.canon.bibliography, '@book{knuth1997, title = {Changed}}\n')
+        with self.assertRaisesRegex(CanonError, 'Conflicting bibliography key new'):
+            merge_bibliography(self.canon.bibliography, '@misc{new, title={A}}\n@misc{new, title={B}}')
+        merge_bibliography(self.canon.bibliography, first)
         self.assertEqual(self.canon.bibliography.read_text(encoding='utf-8'), first)
         (self.root / 'empty').mkdir()
         merge_bibliography(self.root / 'empty/bibliography.bib', '% nothing\n')

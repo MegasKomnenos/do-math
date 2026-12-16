@@ -980,7 +980,7 @@ class Page(MapCase):
             r'$\notacommand x$ and $\begin{array}{r@{=}l}a&b\end{array}$.')
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.unit(data, 'Lib.diag')['description'] = 'Unimodal. Square $𝑥^2$.'
+        self.unit(data, 'Lib.diag')['description'] = r'Unimodal. Square $𝑥^2$. $\alpha$, $\boldsymbol{\alpha}$, $\boldsymbol{\Gamma}$, $\boldsymbol{\infty}$.'
         depmap.write(data, temp.name)
         address = (Path(temp.name) / 'dependency_map.html').resolve().as_uri()
         seen = '''() => ({hash: location.hash, focus: document.body.classList.contains('focus'),
@@ -1020,6 +1020,8 @@ class Page(MapCase):
                 page.goto(address + '#node=Lib.diag')
                 page.reload()
                 self.assertEqual(page.text_content('#content math msup > :first-child'), '𝑥')
+                self.assertEqual(page.locator('#content math mi').all_text_contents()[-3:], ['α', '𝜶', '𝚪'])
+                self.assertIn(r'\boldsymbol{\infty}', page.locator('#content span.tex').all_text_contents())
                 page.goto(address + '#node=Lib.count')
                 page.reload()
                 self.assertEqual(page.evaluate('''() => [document.querySelectorAll('#content math').length,

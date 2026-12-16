@@ -346,6 +346,8 @@ For a new run, choose a destination that doesn’t exist yet. Use a path outside
 python $runner init $instance --root C:/research-input/root.md --canon C:/research-input/canon --root-declaration OddSum.sum_eq_square --settings C:/research-input/settings.json
 ```
 
+If you intend to make a publication package, add `--check-challenge` to `init`. This also checks whether the initial modules can be compiled together as `Challenge.lean` with the same root proposition. Check for `challenge_checked: true` on success. The [package guide](../../.claude/skills/do-math/operator/package.md) explains how the combined file handles private names and what remains to check.
+
 Allow time for compilation. With Mathlib, this can take several minutes. By the time `init` exits with code 0, it has copied the files, written the full settings, extracted a structural index from the compiled library and made the first Git commit. Research hasn’t started yet.
 
 Check the fixed modules and their public declarations under `protected_modules` in the response. Inspect the copied files and settings. Open `knowledge/frontier.md` to see the **frontier**, which shows what the proposed proofs of the root still need. The root should be open. If another declaration already proves or refutes it, check what the initial library establishes before launching research.
