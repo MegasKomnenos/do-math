@@ -618,6 +618,39 @@ public theorem Small.root : Small.Scale.size = 2 := by sorry
         with self.assertRaisesRegex(ValueError, 'working statement of Small.root differs'):
             runtime.initialize(self.root / 'working', goal, source, 'Small.root', settings)
 
+    def test_a_later_import_cannot_switch_the_premise_inside_a_definition(self):
+        # The second peer verified a change to Base before Cases was published.
+        # Rebuilding Cases would now make simp use zero in place of the open oddSquares.
+        statement = ': oddSum 0 + oddSum 0 = 0'
+        base = '@[simp] theorem oddSquares (n : Nat) : oddSum n = n ^ 2 := by sorry\n\n' + theorem('anchor', statement)
+        _, engine = self.publish(self.candidate(
+            modules={'Small/Base.lean': module_text(base)},
+            records={'Small/anchor.md': record_text('Two empty sums.'),
+                     'Small/oddSquares.md': record_text('The identity with exponents.')}))
+        first = 'def first : { n : Nat // oddSum 0 = n } := ⟨0, by simp⟩'
+        proof = self.candidate(
+            modules={'Small/Cases.lean': module_text(first, imports=('Small.Base',))},
+            records={'Small/first.md': record_text('The certified value of the empty sum.'),
+                     'Small/root.md': self.root_record()},
+            replace={'Small.root': self.root_formal().replace('zero => rfl', 'zero => exact first.property')},
+            imports={'Small.root': ['Small.Cases']})
+        extra = self.candidate(
+            modules={'Small/Zero.lean': module_text('@[simp high] theorem zero : oddSum 0 = 0 := by rfl')},
+            records={'Small/zero.md': PROVED_ZERO_RECORD,
+                     'Small/anchor.md': record_text('Two empty sums.', proof='Both terms are zero.')},
+            replace={'Small.anchor': theorem('anchor', statement, proof='rw [zero]')},
+            imports={'Small.anchor': ['Small.Zero']})
+        with patch.object(self, 'drain'):
+            self.publish(proof, engine=engine, expect=False)
+            self.publish(extra, engine=engine, expect=False)
+        last = engine.state['publish_queue'][-1]
+        self.drain(engine)
+        self.assertIn('dependencies of the definition Small.first changed',
+                      engine.state['jobs'][last['job']].get('last_error') or '')
+        model = replay(self.instance)
+        self.assertEqual(model['elements']['Small.root']['premises'], ['Small.oddSquares'])
+        self.assertEqual(model['root_state'], 'unresolved')
+
     def test_unfinished_evidence_inside_a_definition_keeps_the_root_open(self):
         body = ('theorem premise (n : Nat) : oddSum n = n ^ 2 := by sorry\n'
                 'def squareFn : { g : Nat → Nat // ∀ n, oddSum n = g n } := ⟨fun n => n ^ 2, premise⟩')

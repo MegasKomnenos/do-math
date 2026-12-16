@@ -1933,6 +1933,14 @@ class CheckAppliedTests(unittest.TestCase):
                 self.records['Small/partial'] = parse_record(STEP_RECORD)
                 self.refused('the definition Small.partial contains sorry')
 
+    def test_an_organizer_preserves_dependencies_inside_definitions_across_transfers(self):
+        self.organizer_base()
+        self.old['entries']['Small.value'] = entry('Small.value', 'def', uses=['Small.root_alt'])
+        self.add(entry('Small.value', 'def', uses=['Small.root']))
+        self.assertEqual(self.check(organizer=True)['errors'], [])
+        self.new['entries']['Small.value']['uses'] = ['Small.step']
+        self.refused('dependencies of the definition Small.value changed', organizer=True)
+
     def test_an_added_definition_that_is_complete(self):
         self.add(entry('Small.total', 'def'))
         self.records['Small/total'] = parse_record(STEP_RECORD)

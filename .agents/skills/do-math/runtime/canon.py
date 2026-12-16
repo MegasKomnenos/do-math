@@ -1911,6 +1911,14 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                 errors.append(f'the statement of {name} changed in place; a different statement enters under a new name')
         elif name not in replaced and not organizer and before['source_sha'] != after['source_sha']:
             errors.append(f'the source of {name} changed although the candidate does not replace it')
+        elif after['kind'] not in STATEMENT_KINDS and set(before['uses']) != set(after['uses']):
+            # A tactic inside a definition can select a different lemma after an import.
+            # Check the edge where it changed, even if all callers still name this definition.
+            expected = {moved.get(u, u) for u in before['uses']} - {name}
+            if folded(after['uses']) - {name} != expected:
+                errors.append(f'The dependencies of the definition {name} changed. '
+                              'Check which lemma or instance Lean selected after the change to the imports. '
+                              'Preserve the dependencies of the existing definition.')
         elif (name not in replaced and not organizer and after['kind'] in STATEMENT_KINDS
               and (after['lean_proof'] != before['lean_proof'] or set(after['uses']) != set(before['uses']))):
             remade.add(name)
