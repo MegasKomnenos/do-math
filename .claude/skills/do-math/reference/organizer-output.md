@@ -27,6 +27,8 @@ Use `description` to explain how the work fits together. Give your reasons for m
 
 If you revised the [account of the whole problem](q0-account.md), explain what now deserves attention and tell readers where to find any important material you moved. Keep essential qualifications in the account or record itself. Readers who go straight to the text or open a single change with `log <change>` won’t see your decision there.
 
+If your change includes module or folder descriptions, set `description_revision` to the publication number shown by `index` when you read the descriptions and reports. If you’ve since checked them against a later revision, give that number.
+
 You can include either or both of the following arrays. Omit an array if you have no entries for it.
 
 | Field | One entry |
@@ -270,7 +272,7 @@ Run `descent-test` with `commands.canon` in your own session, even after a hando
 
 * If the reader chose the target, check what else they would open for that purpose. A description so broad that it attracts every reader can pass. The test covers only the choices at this level. A reader who opens the right folder may still miss the module they need.
 * If the reader missed the target, compare its description with the other choices and revise any descriptions that misled the reader. Correct the purpose only if it misstates the need or asks for something absent. Test again.
-* If the result says the reader was unavailable, retry when service is likely to have resumed. Preparation accepts a recorded unavailable result. If every result for a description was unavailable, `index --due` lists it as untested after publication. The operator can publish a description directly, which marks it as tested without consulting a receipt.
+* If the result says the reader was unavailable, retry when service is likely to have resumed. Preparation accepts a recorded unavailable result. If every result for a description was unavailable, `index --due` lists it as untested after publication.
 
 Repeat the test after changing a description, a purpose or the choices readers see alongside the target. Preparation checks the receipt against your session and the text under test. Check for yourself whether another publication changed any neighboring choices.
 
@@ -294,19 +296,18 @@ For a merge, reread both questions. Another publication may have supplied an acc
 
 ### Which reports would your descriptions clear?
 
-A report can arrive while you’re revising a description or while your proposal waits for publication. A later publication date alone doesn’t show that you had a chance to read the report. The runner uses the research revision at preparation to decide whether to clear it.
+The runner uses `description_revision` to decide which reports you could have seen. If someone else has edited the same description since then, compare their text with your draft. Combine the changes, check the reports again and update the revision before preparing the proposal.
 
-When you submit descriptions, compare `descriptions.revision` in `output/prepared.json` with the research revision at the top of `index --due`. The receipt’s top-level `revision` tracks the Lean library and can lag behind other publications.
+Run `index --due` again. Compare the publication number at the top with `descriptions.revision` in `output/prepared.json`. If the listing is newer, check what changed, including any modules added to the folders you described. Update `description_revision` after checking the descriptions against that listing. Repeat any affected tests and prepare the proposal again.
 
-* If the listing is older, run `index --due` again. Check every affected folder against the modules added since the earlier listing. Preparation doesn’t list those modules for you.
-* If the listing is newer, find out what changed and repeat the tests and preparation those changes require.
+The top-level `revision` in the receipt tracks changes to the Lean library. A report can arrive without changing that number.
 
 Whenever `commands.prepare` returns `open_reports`, read every entry. Each report names a place in the current index that you’re describing. A report about a folder still matters if your change turns it into a module, and vice versa. Check the description, the element, the reader’s purpose and the origin given in `from`. If the text or test missed an applicable purpose, correct it, repeat the test and prepare again.
 
 The field `answered_at_this_revision` predicts whether publishing your proposal would clear the report. Even if you’ve helped readers find the result by making a correction elsewhere, the report may stay on the list. Check which description the report names and what revision it requires.
 
 * For a report in a published change or comprehensive review, confirm the named description against the revision of that publication or a later one.
-* When the runner keeps a report from an unpublished candidate, the research revision stays the same. Someone may have confirmed the description at that revision before the report arrived, so only a later revision counts.
+* If the runner keeps a report from an unpublished candidate, the publication number shown by `index` doesn’t advance. A description bearing that number may predate the report. Check it again after the next publication.
 * If a folder and a module share the name, both descriptions must reach the required revision.
 
 If the prediction is false, check whether a second description still needs attention. Once you’ve addressed the reader’s purpose, a report that must wait for a later revision can stay listed for another organizer. To judge whether researchers can now find the result, use the descent test and your own reading.

@@ -1115,6 +1115,11 @@ def guide_of(data, bare=()):
         parts.append(f'<p>The map records publication sequence {esc(data["sequence"])}. '
                      'A later proof can have the same name. Check the argument and verdict at the '
                      'revision you need. If the library changed while you drew the map, draw it again.</p>')
+    if 'allowed_axioms' in data:
+        parts.append('<p>Allowed axioms at this revision: ' +
+                     (', '.join(esc(a) for a in data['allowed_axioms']) or 'none') + '.</p>')
+    else:
+        parts.append('<p>The saved map does not record which axioms were allowed.</p>')
     parts.append('</div>')
     parts.append('<div class="legend"><h3>How to read the map</h3>'
                  + ('<p>Thin arrows show references. An arrow runs from the result or definition to the '

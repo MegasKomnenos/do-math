@@ -186,7 +186,7 @@ class ViewTests(ScenarioCase):
     def test_the_frontier_view_names_concerns_with_the_review_that_examines_them(self):
         self.ways()
         self.event('v1', 'review', comprehensive(concerns=[
-            {'id': 'gap', 'targets': ['Small.colA', 'Small.unitG'], 'reason': 'A boundary case needs checking.',
+            {'id': 'gap', 'proof_versions': {'Small.colA': 1, 'Small.unitG': 1}, 'reason': 'A boundary case needs checking.',
              'evidence': 'The case n = 0.'}]))
         runner = Runner(self.instance, self.skill)
         knowledge.render(self.instance, runner.model, [])
@@ -371,7 +371,7 @@ class CanonToolTests(ScenarioCase):
         # What stands beside the lines is printed as in frontier.md: the concerns not yet cleared.
         self.assertNotIn('## Concerns', text)
         self.event('v1', 'review', comprehensive(concerns=[
-            {'id': 'gap', 'targets': ['Small.colA'], 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
+            {'id': 'gap', 'proof_versions': {'Small.colA': 1}, 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
         self.assertIn('\n## Concerns\n\n- v1/gap on `Small.colA`: A boundary case needs checking. (pending)\n', self.tool('frontier'))
 
     def test_view_joins_the_structure_lean_gave_with_what_the_record_says(self):
@@ -617,7 +617,7 @@ class CanonToolTests(ScenarioCase):
         self.ways()
         first = self.changes()[0]
         self.event('v1', 'review', comprehensive(concerns=[
-            {'id': 'gap', 'targets': ['Small.colA'], 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
+            {'id': 'gap', 'proof_versions': {'Small.colA': 1}, 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
         self.event('v2', 'review', comprehensive([finding('The merged case fails at the boundary.', concerns=['v1/gap'],
                                                           version=1, invalidates=['Small.colA'])]))
         lines = self.tool('view', 'Small.colA').splitlines()
@@ -728,18 +728,15 @@ class CanonToolTests(ScenarioCase):
         self.assertEqual(self.tool('view', 'Small.leafH', '--part', 'history'), 'No history.\n')
 
     def test_a_concern_stays_with_the_proof_it_was_raised_about_when_that_proof_is_replaced(self):
-        # One concern is raised about the proofs of `colA` and `diagD` and another about that of `colA` alone, and a
-        # comprehensive review confirms the first and withdraws the confirmation of `colA`. A later change gives
-        # `colA` another proof, which its review confirms and accepts. Neither concern was raised about that proof:
-        # the first stands on the frontier against `diagD` alone, the second has left the frontier and no
-        # comprehensive review is assigned to it, and the view of `colA` marks both.
+        # The new proof needs a fresh reading. Neither the doubt nor the earlier finding judges it.
         self.ways()
         gap, order = 'A boundary case needs checking.', 'The two terms are added in the wrong order.'
         self.event('v1', 'review', comprehensive(concerns=[
-            {'id': 'gap', 'targets': ['Small.colA', 'Small.diagD'], 'reason': gap, 'evidence': 'The case n = 0.'},
-            {'id': 'order', 'targets': ['Small.colA'], 'reason': order, 'evidence': 'The second line of the proof.'}]))
+            {'id': 'gap', 'proof_versions': {'Small.colA': 1, 'Small.diagD': 1}, 'reason': gap, 'evidence': 'The case n = 0.'},
+            {'id': 'order', 'proof_versions': {'Small.colA': 1}, 'reason': order, 'evidence': 'The second line of the proof.'}]))
         self.event('v2', 'review', comprehensive([finding('The merged case fails at the boundary.', concerns=['v1/gap'],
-                                                          version=1, invalidates=['Small.colA'])]))
+                                                          proof_versions={'Small.colA': 1, 'Small.diagD': 1},
+                                                          invalidates=['Small.colA'])]))
         self.assertIn(f'\n## Concerns\n\nA confirmed concern means review found a defect. '
                       f'Check the current verdict on each proof.\n\n- v1/gap on `Small.colA`, `Small.diagD`: {gap} (confirmed)\n'
                       f'- v1/order on `Small.colA`: {order} (pending)\n', self.tool('frontier'))
@@ -752,7 +749,7 @@ class CanonToolTests(ScenarioCase):
         self.assertEqual(lines[0], 'Small.colA · theorem · unit · open; follows from open statements — The first two odd '
                                    'numbers sum to four.')
         self.assertIn('proof version 5', lines)
-        self.assertIn('concern       v1/gap (confirmed, raised about an earlier proof): ' + gap, lines)
+        self.assertIn('concern       v1/gap (pending, raised about an earlier proof): ' + gap, lines)
         self.assertTrue(any('confirmed refers to a defect' in line for line in lines))
         self.assertIn('concern       v1/order (pending, raised about an earlier proof): ' + order, lines)
         self.assertIn('concern       v1/gap (confirmed): ' + gap, self.tool('view', 'Small.diagD').splitlines())
@@ -762,9 +759,10 @@ class CanonToolTests(ScenarioCase):
         self.assertIn(f'later review  v2 (confirmed, about an earlier proof): {fails}', lines)
         self.assertIn(f'later review  v2 (confirmed): {fails}', self.tool('view', 'Small.diagD').splitlines())
         text = self.tool('frontier')
-        self.assertIn(f'\n## Concerns\n\nA confirmed concern means review found a defect. '
-                      f'Check the current verdict on each proof.\n\n- v1/gap on `Small.diagD`: {gap} (confirmed)\n\nDeclarations in list --remaining', text)
-        self.assertNotIn('v1/order', text)
+        self.assertIn(f'- v1/gap on `Small.diagD`: {gap} (confirmed)', text)
+        for cid in ('gap', 'order'):
+            self.assertIn(f'- v1/{cid} on `Small.colA`', text)
+        self.assertIn('raised about an earlier proof, check the current proof', text)
         # `commands.updates` gives a session the concerns of the same model: the elements each was raised about, and
         # under `earlier` those of them whose present proof came in after it.
         self.assertEqual({cid: (concern['targets'], concern['earlier'])
@@ -774,13 +772,13 @@ class CanonToolTests(ScenarioCase):
         runner = Runner(self.instance, self.skill)
         runner.populate()
         [job] = [j for j in runner.state['jobs'].values() if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
-        self.assertEqual(job['task']['concerns'], ['v1/gap'])
-        # A review that then judges the first concern reaches `colA` only through that concern, which was raised about
-        # the proof `colA` had before: its finding is about that earlier proof as well. A finding that withdraws the
-        # confirmation of the proof `colA` has now is about the present proof, and of the three findings it alone
-        # stands beside the root question, whose settlement could rest on `colA`.
+        self.assertEqual(job['task']['concerns'], ['v1/gap', 'v1/order'])
+        # A late answer about both original arguments clears only the unchanged one.
         holds, twice = 'The boundary case holds.', 'The three is added twice.'
-        self.event('v3', 'review', comprehensive([finding(holds, status='cleared', concerns=['v1/gap'])]))
+        self.event('v3', 'review', comprehensive([finding(holds, status='cleared', concerns=['v1/gap'],
+                                                          proof_versions={'Small.colA': 1, 'Small.diagD': 1})]))
+        self.assertEqual(knowledge.replay(self.instance)['concerns']['v1/gap']['by_target'],
+                         {'Small.colA': 'pending', 'Small.diagD': 'cleared'})
         self.event('v4', 'review', comprehensive([finding(twice, version=5, invalidates=['Small.colA'])]))
         lines = self.tool('view', 'Small.colA').splitlines()
         self.assertIn(f'later review  v3 (cleared, about an earlier proof): {holds}', lines)
@@ -1073,6 +1071,48 @@ class MathematicalWordsTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         return knowledge.replay(write_canon(temp.name, rows))
 
+    def test_stored_evidence_counts_for_settlement_but_type_mentions_do_not(self):
+        from test_depmap import statement, definition
+        for standing in ('held', 'accepted'):
+            model = self.model([
+                statement('Lib.root', 'unit', uses=['Lib.wrapper'], proof='formal'),
+                definition('Lib.wrapper', uses=['Lib.bundle'], mentions=['Lib.other']),
+                definition('Lib.bundle', uses=['Lib.premise']),
+                statement('Lib.premise', 'unit', proof='formal', standing=standing),
+                statement('Lib.other', proof=None)])
+            self.assertEqual(model['elements']['Lib.root']['premises'], ['Lib.premise'])
+            # The type-only mention does not block settlement, but Lean still sees its sorryAx.
+            self.assertEqual(model['root_state'], 'informal_proved' if standing == 'accepted' else 'unresolved')
+            self.assertFalse(model['elements']['Lib.root']['formal'])
+            self.assertEqual(model['remaining'], [] if standing == 'accepted' else ['Lib.premise'])
+
+    def test_formalize_the_premise_before_its_indirect_user(self):
+        from test_depmap import statement, definition
+        model = self.model([statement('Lib.root', 'unit', uses=['Lib.bundle'], proof='formal'),
+                            definition('Lib.bundle', uses=['Lib.premise']),
+                            statement('Lib.premise', proof='informal')])
+        self.assertEqual(model['formalizable'], ['Lib.premise'])
+
+    def test_disputed_negation_cannot_refute_a_third_statement(self):
+        from test_depmap import statement
+        model = self.model([statement('Lib.root', 'unit', proof=None),
+                            statement('Lib.no', refutes='Lib.root'),
+                            statement('Lib.deny', refutes='Lib.no')])
+        self.assertIn('Lib.no', model['conflict_proofs'])
+        self.assertEqual(model['root_state'], 'unresolved')
+        self.assertEqual(knowledge.refuting_proofs(model, 'Lib.root'), [])
+        self.assertEqual(model['remaining'], ['Lib.root'])
+
+    def test_unsolved_negative_route_is_visible_but_does_not_schedule_attempts(self):
+        from test_depmap import statement
+        model = self.model([statement('Lib.root', 'unit', proof=None),
+                            statement('Lib.no', uses=['Lib.bound'], refutes='Lib.root'),
+                            statement('Lib.bound', proof=None)])
+        text = '\n'.join(knowledge.frontier_lines(model))
+        self.assertIn('Proposed refutations', text)
+        self.assertIn('Lib.bound', text)
+        self.assertEqual(model['remaining'], ['Lib.root'])
+
     def test_a_correct_proof_that_review_holds_back_proves_its_statement_and_stays_work_that_remains(self):
         from test_depmap import statement
         model = self.model([statement('Lib.root', 'unit', uses=['Lib.a']),
@@ -1169,7 +1209,7 @@ class MathematicalWordsTests(unittest.TestCase):
                 instance = write_canon(temp.name, [statement('Lib.root', standing=proof),
                                                    statement('Lib.notRoot', refutes='Lib.root', standing=refutation)])
                 (instance / 'runner').mkdir()
-                write_json(instance / 'runner/state.json', {'schema': 3, 'pipelines': {}})
+                write_json(instance / 'runner/state.json', {'schema': 4, 'pipelines': {}})
                 model = knowledge.replay(instance)
                 self.assertEqual(model['root_state'], state)
                 self.assertEqual('Lib.root' in model['contested'], state == 'contested')

@@ -136,7 +136,7 @@ For proofs supplied at the start of the instance, a complete Lean proof counts a
 
 ### When a statement is settled
 
-Unless the conflict rule below applies, one accepted proof settles a statement as soon as all the premises it uses from the canon are themselves settled. This applies to written proofs too. Definitions need no proof, and results from the imported library need no canon verdict.
+Unless the conflict rule below applies, one accepted proof settles a statement as soon as all the premises it uses from the canon are themselves settled. This applies to written proofs too. A definition needs no verdict of its own, but a theorem used to construct its value can be a premise of a proof that uses it. Results from the imported library need no canon verdict.
 
 Follow each proof separately. An open premise prevents that proof from settling the statement. A different proof can settle it without using that premise. If the only support for a premise comes from the very conclusion you’re trying to establish, the circular argument alone settles neither.
 
@@ -223,7 +223,7 @@ Under these conditions, a corrected written argument can replace another written
 
 ### When a verdict comes into question
 
-A **concern** records doubt about a proof and leaves its verdict in force. If you rely on that proof, examine the evidence for the objection and check whether your argument needs the disputed step. You may be able to establish the fact independently, use only the part that still holds or continue conditionally. Explain how the concern affects your conclusion and what you’d still need if the objection proves correct.
+A **concern** records doubt about a claim or proof and leaves its verdict in force. If you rely on that proof, examine the evidence for the objection and check whether your argument needs the disputed step. You may be able to establish the fact independently, use only the part that still holds or continue conditionally. Explain how the concern affects your conclusion and what you’d still need if the objection proves correct.
 
 A **finding** records what a reviewer established. In a proof verdict, `confirmed` means the reviewer judged the proof correct. In a finding or a concern, it means the reviewer confirmed a defect. Even then, the verdict stands unless the reviewer explicitly changes it. The reviewer can confirm a proof, withdraw confirmation or restore it.
 
@@ -259,7 +259,7 @@ To see when a hold ends, follow the candidate for the **whole exploration** thro
 
 A question can be free and still open. Only formal settlement of the root or its negation resolves `q0`. For a narrower question, a peer can propose a resolution. The reviewer judges whether the account answers the question as worded. The question counts as resolved once the runner publishes a resolution the reviewer accepted.
 
-After a merge, a resolution of either question counts for the one that survives. A published finding can reopen the question by clearing its resolutions. That decision is separate from revising the account or withdrawing confirmation of a proof. Check whether the current evidence still supports the answer.
+After a merge, a resolution of either question counts for the one that survives. A reviewer can withdraw individual resolutions. The question reopens when none remain. That decision is separate from revising the account or withdrawing confirmation of a proof. Check whether the current evidence still supports the answer.
 
 ### Coordinating with other sessions
 

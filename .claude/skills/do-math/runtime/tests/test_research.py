@@ -34,8 +34,9 @@ ENTRY = ('---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n
          '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
          '## Where it stops\n\nThe comparison is not carried out.\n')
 
-def concern(cid, *targets):
-    return {'id': cid, 'targets': list(targets), 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}
+def concern(cid, *targets, version=0):
+    return {'id': cid, 'proof_versions': dict.fromkeys(targets, version), 'reason': 'A boundary case needs checking.',
+            'evidence': 'The case n = 0.'}
 
 
 def frontier_view(instance):
@@ -96,6 +97,73 @@ def publish_comprehensive(runner, job, data, sid='scomprehensive'):
     runner.finish(sid, runner.state['sessions'][sid])
     # A refused output leaves the job waiting for another session; the reason is the job's error.
     assert job['status'] == 'done', job.get('last_error')
+
+
+class ReviewHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.model = {'proof_versions': {'Small.root': [0, 12]}, 'verdicts': {}, 'retired': {},
+                      'elements': {'Small.root': {}}, 'questions': {}, 'concerns': {}, 'findings': [],
+                      'contested': [], 'question_aliases': {}}
+
+    def test_a_late_objection_and_an_early_objection_receive_the_same_investigation(self):
+        import knowledge
+        import check
+        from copy import deepcopy
+        states = []
+        for early in (True, False):
+            model = deepcopy(self.model)
+            item = concern('zero', 'Small.root', version=12)
+            check.concerns_check([item], model)
+            if early:
+                knowledge.add_concerns(model, [item], 'v1')
+            knowledge.record_versions(model, 'change', {'replaced': ['Small.root'], 'added': []}, 13)
+            knowledge.proof_changed(model, 'Small.root')
+            if not early:
+                knowledge.add_concerns(model, [item], 'v1')
+            task = {'kind': 'comprehensive', 'concern_targets': {'v1/zero': ['Small.root']}}
+            with self.assertRaises(check.Invalid):
+                check.answers_check(comprehensive(), task, model)
+            answer = finding('The empty sum is zero.', 'cleared', ['v1/zero'], proof_versions={'Small.root': 12})
+            knowledge.apply_findings(model, [answer], 'old')
+            self.assertIn('check the current proof', ' '.join(knowledge.frontier_notes(model)))
+            states.append(deepcopy(model['concerns']))
+            answer['proof_versions']['Small.root'] = 13
+            check.answers_check(comprehensive([answer]), task, model)
+            knowledge.apply_findings(model, [answer], 'new')
+            self.assertEqual(knowledge.frontier_notes(model), [])
+        self.assertEqual(*states)
+
+    def test_a_proposed_correction_only_counts_if_it_enters_and_cannot_settle_the_domain(self):
+        import knowledge
+        import check
+        model = self.model
+        knowledge.add_concerns(model, [concern('zero', 'Small.root', version=12),
+                                       concern('domain', 'Small.root', version='statement')], 'v1')
+        answer = finding('The revised base case establishes zero.', 'cleared', ['v1/zero'],
+                         proof_versions={'Small.root': 'candidate'})
+        task = {'kind': 'candidate', 'concern_targets': {'v1/zero': ['Small.root']}}
+        assessment = {'publish': True, 'elements': [{'element': 'Small.root', 'replaces': True}]}
+        with self.assertRaises(check.Invalid):
+            check.answers_check(assessment, task, model)
+        check.answers_check({**assessment, 'findings': [answer]}, task, model)
+        knowledge.apply_findings(model, [answer], 'declined')
+        self.assertEqual(model['concerns']['v1/zero']['status'], 'pending')
+        knowledge.record_versions(model, 'change', {'replaced': ['Small.root'], 'added': []}, 13)
+        knowledge.proof_changed(model, 'Small.root')
+        knowledge.apply_findings(model, [answer], 'accepted', installed=['Small.root'])
+        self.assertEqual(model['concerns']['v1/zero']['status'], 'cleared')
+        self.assertEqual(model['concerns']['v1/domain']['status'], 'pending')
+        self.assertEqual(model['concerns']['v1/domain']['earlier'], [])
+        with self.assertRaises(check.Invalid):
+            check.findings_check([{**answer, 'concerns': ['v1/domain']}], model, ['Small.root'])
+
+    def test_two_transfers_keep_both_prior_names(self):
+        import knowledge
+        for i, (old, new) in enumerate([('Small.a', 'Small.b'), ('Small.b', 'Small.root')], 13):
+            knowledge.organization_event(self.model, {'id': str(i), 'sequence': i}, {
+                'organization.json': {'batch': []}, 'applied.json': {'added': [], 'retired': [
+                    {'alternative': old, 'into': new}]}})
+        self.assertEqual(self.model['retired'], {'Small.root': ['Small.a', 'Small.b']})
 
 
 class KnowledgeTests(ScenarioCase):
@@ -428,7 +496,7 @@ class KnowledgeTests(ScenarioCase):
 
     def test_a_concern_annotates_without_changing_standing_and_a_finding_changes_it(self):
         self.half()
-        self.event('v1', 'review', comprehensive(concerns=[concern('boundary', 'Small.sumZero')]))
+        self.event('v1', 'review', comprehensive(concerns=[concern('boundary', 'Small.sumZero', version=2)]))
         model = replay(self.instance)
         element = model['elements']['Small.sumZero']
         self.assertEqual(model['concerns']['v1/boundary']['status'], 'pending')
@@ -447,7 +515,8 @@ class KnowledgeTests(ScenarioCase):
                          ('not_confirmed', False, 'v2'))
         self.assertEqual([model['findings'][number]['source'] for number in element['findings']], ['v2'])
         self.assertEqual(model['concerns']['v1/boundary']['status'], 'confirmed')
-        self.assertEqual(model['concerns']['v1/boundary']['finding'], {'review': 'v2', 'reason': 'The boundary case fails.'})
+        self.assertEqual(model['concerns']['v1/boundary']['answers']['Small.sumZero'],
+                         {'review': 'v2', 'reason': 'The boundary case fails.', 'version': 2, 'status': 'confirmed'})
         self.assertEqual((model['formalizable'], model['remaining']), ([], ['Small.sumSucc', 'Small.sumZero']))
         # A finding that clears the concern and restores the confirmation closes it.
         self.event('v3', 'review', comprehensive([finding('The boundary case holds on a second reading.', status='cleared',
@@ -513,9 +582,9 @@ class KnowledgeTests(ScenarioCase):
 
     def test_a_status_alone_changes_no_standing(self):
         self.half()
-        self.event('v1', 'review', comprehensive(concerns=[concern('boundary', 'Small.sumZero')]))
+        self.event('v1', 'review', comprehensive(concerns=[concern('boundary', 'Small.sumZero', version=2)]))
         self.event('v2', 'review', comprehensive([finding('The boundary case could not be decided.', status='undetermined',
-                                                          concerns=['v1/boundary'])]))
+                                                          concerns=['v1/boundary'], proof_versions={'Small.sumZero': 2})]))
         model = replay(self.instance)
         self.assertEqual(model['concerns']['v1/boundary']['status'], 'undetermined')
         self.assertEqual((model['elements']['Small.sumZero']['standing'], model['elements']['Small.sumZero']['settled']),
@@ -554,7 +623,7 @@ class KnowledgeTests(ScenarioCase):
         self.assertNotIn('\n## block\n', view)
         self.assertIn(f'\n## Resolved questions\n\n- block — resolved by {change}/answer · aliases: scale\n', view)
         # A finding reopens the question, and stays beside it as a later review.
-        self.event('v1', 'review', comprehensive([finding('The overlap is not the cause.', reopens=['block'])]))
+        self.event('v1', 'review', comprehensive([finding('The overlap is not the cause.', withdraws=[change + '/answer'])]))
         model = replay(self.instance)
         self.assertEqual((model['questions']['block']['state'], model['questions']['block']['resolutions']), ('open', []))
         render(self.instance, model, [])
@@ -1042,7 +1111,7 @@ class CoordinationTests(ScenarioCase):
 
     def test_updates_report_the_board_the_questions_and_the_work_that_remains(self):
         self.split()
-        self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.sumTwo')]))
+        self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.sumTwo', version=1)]))
         runner = self.runner()
         a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
         describe(a, 'Small.sumZero', objective='Prove the empty sum is zero.', investigation='Unfold the definition.')
@@ -2992,6 +3061,19 @@ class RunnerTests(ScenarioCase):
 
     # -- comprehensive review ---------------------------------------------------------------------------
 
+    def test_replacement_review_receives_only_the_outstanding_objections_to_its_proof(self):
+        self.event('v1', 'review', comprehensive(concerns=[
+            concern('zero', 'Small.root'), concern('domain', 'Small.root', version='statement'),
+            concern('written', 'Small.root'), concern('other', 'Small.oddSum')]))
+        self.event('v2', 'review', comprehensive([finding(
+            'The record states the base case.', 'cleared', ['v1/written'], proof_versions={'Small.root': 0})]))
+        runner = self.runner()
+        task = {'kind': 'candidate', 'replacements': ['Small.root']}
+        job = {'role': 'review', 'pipeline': 'p', 'task': task}
+        with patch('context.assemble') as assemble:
+            runner.make_pack('sreview', job)
+        self.assertEqual(assemble.call_args.args[4]['concern_targets'], {'v1/zero': ['Small.root']})
+
     def test_published_comprehensive_review_is_not_reassigned_for_its_open_concern(self):
         self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.root')]))
         runner = self.runner()
@@ -2999,9 +3081,13 @@ class RunnerTests(ScenarioCase):
         runner.populate()
         [job] = comprehensive_jobs(runner)
         self.assertEqual((job['task']['concerns'], job['task']['conflicts']), (['v1/gap'], []))
+        with patch('context.assemble'):
+            runner.make_pack('scomprehensive', job)
+        self.assertEqual(job['task']['concern_targets'], {'v1/gap': ['Small.root']})
         # The review could not settle the concern, so the concern itself stays open.
-        publish_comprehensive(runner, job, comprehensive())
-        self.assertEqual(runner.model['concerns']['v1/gap']['status'], 'pending')
+        publish_comprehensive(runner, job, comprehensive([finding(
+            'Still checking zero.', status='undetermined', concerns=['v1/gap'], proof_versions={'Small.root': 0})]))
+        self.assertEqual(runner.model['concerns']['v1/gap']['status'], 'undetermined')
         self.assertEqual(runner.state['processed_concerns'], ['v1/gap'])
         runner.populate()
         self.assertEqual([j['id'] for j in comprehensive_jobs(runner)], [job['id']])
@@ -3014,7 +3100,8 @@ class RunnerTests(ScenarioCase):
 
     def test_a_cleared_concern_is_not_assigned(self):
         self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.root')]))
-        self.event('v2', 'review', comprehensive([finding('The case holds.', status='cleared', concerns=['v1/gap'])]))
+        self.event('v2', 'review', comprehensive([finding('The case holds.', status='cleared', concerns=['v1/gap'],
+                                                          proof_versions={'Small.root': 0})]))
         runner = self.runner()
         runner.populate()
         self.assertEqual(comprehensive_jobs(runner), [])
@@ -3436,16 +3523,16 @@ class RunnerTests(ScenarioCase):
 
     def test_commands_refuse_an_instance_of_another_schema(self):
         meta = read_json(self.instance / 'instance.json')
-        self.assertEqual(meta['schema'], 3)
+        self.assertEqual(meta['schema'], 4)
         state_path = self.instance / 'runner/state.json'
         state = read_json(state_path)
-        self.assertEqual(state['schema'], 3)
-        for schema in (1, 2):
+        self.assertEqual(state['schema'], 4)
+        for schema in (1, 2, 3):
             with self.subTest(schema=schema), patch('builtins.print') as shown:
                 write_json(self.instance / 'instance.json', {**meta, 'schema': schema})
                 self.assertEqual(main(['status', str(self.instance)]), 1)
                 error = json.loads(shown.call_args.args[0])['error']
-                self.assertIn('instance schema 3', error)
+                self.assertIn('instance schema 4', error)
                 self.assertIn('docs/do-math/archive/README.md', error)
                 self.assertEqual(read_json(state_path), state)
         # A current instance.json does not make an older queue safe to process.

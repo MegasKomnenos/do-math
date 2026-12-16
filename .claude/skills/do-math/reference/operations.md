@@ -6,7 +6,7 @@ Identify the run the user means before issuing a command. Check the runner, the 
 
 Match the absolute path, the problem in `root.md` and the `root` declaration named in `instance.json` to the user’s request. Two instances can study the same problem.
 
-**Identify the installation before running any command.** Even `status` can ask the Lean broker, the service that runs compilations, to save its state. These procedures apply to instances that use `schema` 3 in both `instance.json` and `runner/state.json`. The settings file uses its own schema, 1.
+**Identify the installation before running any command.** Even `status` can ask the Lean broker, the service that runs compilations, to save its state. These procedures apply to instances that use `schema` 4 in both `instance.json` and `runner/state.json`. The settings file uses its own schema, 1.
 
 Compare the setup records with the installation history. If sessions have run, look under `commands` in a recent session’s `input.json` for the paths it used. Check for updates since that launch. The same path may now point to a different version.
 
@@ -177,7 +177,7 @@ The runner uses file times to approximate submission order and breaks ties by fi
 | `organize` | Follow the organizer job even if no new changes were due. Read the organizer’s decision and check what changed in the canon. |
 | `reconsider-attempts` | Check `attempt_dispatch` even if attempts were never paused. In `reassess` mode, the runner launches at most one fresh attempt at a time to see whether useful work is available. Normal scheduling resumes when that attempt first describes its work on the board. If the runner accepts a report that every worthwhile route would duplicate ongoing work, fresh attempts pause again. |
 | `unblock --provider codex` or `unblock --provider claude` | Once the account can be used again, check which usage and credit blocks disappeared. See [Recovery](../operator/recovery.md) for limits. |
-| `questions --file <file>` or `describe --folder <folder> --reason <text> [--revision <n>]` | Follow the operator’s publication in the queue, then check what appeared and what the runner skipped. |
+| `questions --file <file>` or `describe --folder <folder> --reason <text> --revision <n>` | Follow the operator’s publication in the queue, then check what appeared and what the runner skipped. |
 | `submit --folder <folder> --reason <text>` | Match the copied submission to its peer pipeline and check the review and publications. |
 | `intake --folder <part> ... --reason <text>` or `intake --withdraw <request>` | Check the intake in question and each of its parts. A withdrawal affects only parts without an assigned pipeline. |
 

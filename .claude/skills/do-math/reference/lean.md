@@ -87,6 +87,8 @@ Use the library name given with the root in your pack or listed under `library` 
 
 Put new results in new modules. Follow [the canon’s file conventions](canon.md). Begin a module for publication with `module`, use `public import` and write `@[expose] public section`. Keep definitions complete and never declare an axiom, even privately.
 
+When a definition needs a particular value, operation or instance, supply it explicitly. For example, if `Scale.size` reads a size from a type class instance, `@Scale.size smallDefault` fixes the scale even if a later import supplies another instance. Leave the choice implicit when it makes no mathematical difference or the result is meant to hold for every choice.
+
 For a statement with no proof, use `by sorry`. For a written proof, name exactly the premises the argument uses from the canon. Put each application on a plain `have` line, such as `have step := tri_succ n`, and end with `sorry`.
 
 Lean checks those applications. The runner uses the dependencies it finds to determine settlement. Omitting a premise can make a conclusion appear settled while that premise remains open.
@@ -298,9 +300,9 @@ Each version comes from a broker startup check. Treat missing, null or empty val
 
 ### Inspect the declarations
 
-For each theorem in `added` or `replaced`, look up its name under `entries` in the receipt. Compare the theorems in `uses` with the premises the argument actually needs. The list may include definitions and dependencies from auxiliary declarations. The `statement_uses` field covers references in the type. A successful check can’t tell you whether the Lean body names every premise of a written argument.
+For each theorem in `added` or `replaced`, compare `premises` in its receipt entry with the theorems the argument actually needs. Start with `uses` to see what the proof body refers to directly. The runner also follows the bodies of definitions to find premises. References confined to a declaration’s type appear in `statement_uses`. A successful build can’t tell you whether the Lean body names every premise of a written argument.
 
-An organizer can transfer a proof by rewriting a module. The destination can appear in `retired` without an entry in `replaced`. Follow [Organizer output](organizer-output.md#compare-both-declarations-and-records-again) to check the two declarations and their records.
+When an organizer transfers a proof, look under `retired` for the old name in `alternative` and the destination in `into`. The destination can be absent from `replaced`. Follow [Organizer output](organizer-output.md#compare-both-declarations-and-records-again) to check both declarations and records.
 
 ## Decide what the proof establishes
 

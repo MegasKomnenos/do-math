@@ -60,7 +60,7 @@ class BrokerFixture(unittest.TestCase):
         for folder in ("runner", "sessions"):
             (self.instance / folder).mkdir(parents=True)
         runtime_support.write_json(self.instance / "settings.json", self.settings)
-        runtime_support.write_json(self.instance / "runner/state.json", {"schema": 3, "sessions": {}, "finished": False})
+        runtime_support.write_json(self.instance / "runner/state.json", {"schema": 4, "sessions": {}, "finished": False})
         self.paths = lean_broker.Paths(self.instance)
         self.paths.ensure()
         self.broker = None

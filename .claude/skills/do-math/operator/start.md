@@ -43,15 +43,15 @@ Keep any work the user wants assessed out of the initial library. Prepare it for
 
 If a proof is already in the library, you can [request a comprehensive review](../reference/operations.md#follow-a-request-to-its-effect) by naming its declaration with `--element`. The runner can also schedule a review in response to a recorded concern or a conflict between accepted arguments. A review can change the status of either a written proof or a Lean proof.
 
-Inspect everything in `canon/lean/` and `canon/records/`, including files Git normally ignores. Initialization copies both directories and includes even ignored files in the first local Git commit. Keep unrelated files and private notes outside those directories.
+Inspect `canon/Challenge.lean`, `canon/records/` and any additional sources under `canon/lean/`. Initialization includes even files Git normally ignores in the first local commit. Keep unrelated files and private notes elsewhere.
 
 ### Lay out the files
 
-Separate the definitions from the theorem the researchers will work on. New lemmas can then import the definitions without importing the root, and the root module can use those lemmas without creating a cycle.
+Write the definitions and the open theorem in `canon/Challenge.lean`. The package will use this file from the first commit. Put `-- do-math: root` on a line by itself before the theorem. Close the sections and namespaces above the marker so the theorem can stand on its own after an import.
 
-Keep the root’s imports narrow. Every local module it imports, directly or indirectly, will stay unchanged throughout research and packaging. Declare no axioms. `init` rejects unfinished proofs in those modules, including private ones, and checks each public theorem against the allowed axioms.
+For research, `init` copies everything above the marker into `Defs.lean`. It creates `Root.lean` with an import of those definitions and the theorem below the marker. Researchers can import the definitions to prove lemmas and then use the lemmas in the root proof without creating a cycle.
 
-For open claims or proofs that exist only in writing, use modules outside those imports or submit the work through [intake](contributions.md#bring-in-a-development-in-order).
+The definitions stay fixed. Declare no axioms. Complete every proof above the marker, including private ones. The runner checks each public theorem there against the allowed axioms. Put additional work that researchers may need to edit under `canon/lean/` or send it through [intake](contributions.md#bring-in-a-development-in-order).
 
 The example below asks whether the first $n$ positive odd numbers sum to $n^2$ for every natural number $n$. In `root.md`, specify that the natural numbers include zero and that the empty sum is zero. Give the expected sums, 9 for three terms and 16 for four. Arrange the files under `$prep` as follows.
 
@@ -59,14 +59,13 @@ The example below asks whether the first $n$ positive odd numbers sum to $n^2$ f
 root.md
 settings.json
 canon/
-  lean/OddSum/Defs.lean
-  lean/OddSum/Root.lean
+  Challenge.lean
   records/OddSum/oddSum.md
   records/OddSum/sum_eq_square.md
   bibliography.bib                     optional
 ```
 
-Choose one top-level library name. Avoid `Init`, `Lean`, `Std`, `Lake` and the first component of any imported library, including `Mathlib`. Use only ASCII letters, digits and underscores in module path components. Start each component with a letter or underscore. Avoid names that differ only in case.
+Use the first component of the root theorem’s name as the library name. Start it with a letter. Avoid `Challenge`, `Solution`, `Init`, `Lean`, `Std`, `Lake` and the first component of any imported library, including `Mathlib`. Use only ASCII letters, digits and underscores in module path components. Start each component with a letter or underscore. Avoid names that differ only in case.
 
 ### Check the definitions and theorem on known cases
 
@@ -74,7 +73,7 @@ First check the definitions against values you know independently of the propose
 
 Here, `oddSum 4 = 16` checks the definition against the expected sum. The corresponding check of the theorem, `oddSum 4 = 4 * 4`, also tests the proposed formula on the right-hand side.
 
-Write `Defs.lean` using Lean’s module system and expose the public declarations. If you need imports, use `public import` after `module`. Keep imports narrow because later modules that use these definitions inherit them.
+Write `Challenge.lean` using Lean’s module system and expose the public declarations. If you need imports, use `public import` after `module`. Keep imports narrow because later modules that use these definitions inherit them.
 
 ```lean
 module
@@ -95,28 +94,18 @@ example : oddSum 3 = 3 * 3 := by decide
 example : oddSum 4 = 4 * 4 := by decide
 
 end OddSum
-```
+end
 
-In `Root.lean`, import the definitions and state the open theorem. Leave the proof as `by sorry`.
-
-```lean
-module
-
-public import OddSum.Defs
-
-@[expose] public section
-
-namespace OddSum
-
-theorem sum_eq_square (n : Nat) : oddSum n = n * n := by
+-- do-math: root
+public theorem OddSum.sum_eq_square (n : Nat) : OddSum.oddSum n = n * n := by
   sorry
-
-end OddSum
 ```
 
 Compare each case with the general statement. Check the endpoints of every range. For example, `Finset.range n` includes zero when `n` is positive and excludes `n` itself.
 
 Check the types Lean inferred and where it inserted coercions. Subtraction on natural numbers stops at zero. At `n = 0`, subtracting one and then converting to an integer gives zero. Converting first and then subtracting gives minus one.
+
+If the value of a definition depends on which instance, operation or default Lean selects, specify the intended choice explicitly. Leave it implicit when the result is independent of that choice or the statement deliberately ranges over all such choices.
 
 Check whether all the hypotheses can hold at once. A mistranslation can make the theorem vacuously true. Give an example satisfying all the hypotheses when you can. If no example is known, explain what you could check and whether existence is itself part of the problem. A failed search for an example doesn’t establish impossibility.
 
@@ -126,7 +115,7 @@ Keep kernel checking enabled. Exclude `debug.skipKernelTC`, commands such as `#e
 
 ### Allow for a possible registry submission
 
-If the user may want to submit the result to a registry, consider what will go into `Challenge.lean`. The package command combines the original definition modules and root module in this file and may add a separate main statement. Put long checks in a module outside the root’s imports.
+Leave room for a separate main statement if a stronger result might lead the package. Put lengthy checks in a module outside the root’s imports.
 
 For `Challenge.lean`, the command checks limits of 1,000 lines and 100 KiB. Each external import must begin with `Init`, `Lean`, `Std` or `Mathlib`. Importing another package directly may violate that rule even if Mathlib depends on it. Exceeding these limits can leave a completed package unsuitable for submission.
 
@@ -264,10 +253,12 @@ If the default server is missing, consult its README. If the user agrees to proc
 If a previous `init` failed or was interrupted, [check what it left behind](#if-initialization-fails-or-is-interrupted) before retrying.
 
 ```powershell
-python $runner init $instance --root "$prep/root.md" --canon "$prep/canon" --root-declaration OddSum.sum_eq_square --settings "$prep/settings.json"
+python $runner init $instance --root "$prep/root.md" --canon "$prep/canon" --root-declaration OddSum.sum_eq_square --settings "$prep/settings.json" --check-challenge
 ```
 
-If the user plans to distribute a package, add `--check-challenge`. Lean will also compile the original definitions and problem together as `Challenge.lean` and the runner will compare the root’s type with the one in the library. Look for `challenge_checked: true` in the response. Resolve any failure before starting research intended for packaging. This check leaves the original modules unchanged. It cannot anticipate a later choice of main theorem or establish registry eligibility.
+Look for `challenge_checked: true`. Whenever you supply `Challenge.lean`, the runner compiles it independently and compares the elaborated root statement with the one in the research library. Check the definitions and the statement against `root.md` yourself. Neither compilation proves a theorem left open with `sorry`.
+
+The flag requires the challenge file. For research alone, `init` also accepts a library supplied entirely under `canon/lean/` without the flag. You won’t be able to package that instance.
 
 Omit `--settings` to use the defaults. Allow several minutes for calibration and compilation. The command copies the sources and records, writes `settings.json`, compiles the library and creates `canon/index.json`. It then generates the views and makes the first Git commit. No research session starts.
 

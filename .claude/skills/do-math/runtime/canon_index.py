@@ -258,11 +258,8 @@ def open_reports(model, summary, kept=()):
     changes and of the published comprehensive reviews are in the model (knowledge.change_event,
     knowledge.assessment_event), and `kept` are those of the candidates that were
     not published (kept_reports). A report is answered by the description it names once that description
-    was written or confirmed against a canon that showed the report: the session that prepared it could
-    read the report in `index --due`, and `prepare` named it (canon_tool.build_candidate). What says so is
-    the `revision` of the description, the revision of the canon at that preparation, or the one the
-    operator gave (apply_descriptions). The sequence of its publication does not say it: a description can
-    be published after a report and have been written before the report existed.
+    was written or confirmed against a canon that showed the report. The operator or organizer
+    supplies this revision. Publication can occur after a report that the author never saw.
 
     - A report of a published change or comprehensive review, whose sequence is s, is answered by a
       description of revision s or later: the canon at revision s holds that publication.
@@ -474,13 +471,12 @@ def apply_descriptions(canon, descriptions, results, index, sequence, source, ag
     canon can have changed since the text was written. A description that is in the canon with the same
     text already is carried as well, which is how a description is confirmed. `results` are the results of
     the blind descent test that came with the texts, and a description is carried as tested when one of them,
-    taken on its present text, passed. None stands for an operator publication, which marks descriptions as tested
-    without consulting a receipt.
+    taken on its present text, passed. Operator requests carry results verified against the local test run.
 
     `sequence` is the sequence of the publication, under which a replaced text goes to the history.
     `against` is the revision of the canon that the texts were written or confirmed against, which can be
-    an earlier one: the revision at which a session last prepared its change, or the one the operator
-    named. It is the number the command `index` shows, the sequence of the latest publication then. Each
+    an earlier one. The operator or organizer names the revision shown by `index` when reading
+    the descriptions. A peer supplies lines only for the modules it adds. Each
     carried description takes it as its `revision`. A module that came to a folder after the folder's
     description was written and before the description was published then shows the folder as behind
     (due_text), which the sequence of the publication would hide, and a report made in that time stays
@@ -492,8 +488,8 @@ def apply_descriptions(canon, descriptions, results, index, sequence, source, ag
             if name not in existing[kind]:
                 continue
             put(canon, kind, name, text, sequence, source)
-            carried[key][name] = {'revision': against, 'tested': results is None or any(
-                item.get('passed') is True for item in results_for(results, kind, name, text))}
+            carried[key][name] = {'revision': against, 'tested': any(
+                item.get('passed') is True for item in results_for(results or [], kind, name, text))}
     return carried
 
 
@@ -542,6 +538,10 @@ def gather(instance, index, sequence, carried, known):
             if name in carried[key]:
                 entry = {'revision': carried[key][name]['revision'], 'published': sequence,
                          'tested': bool(carried[key][name]['tested'])}
+                old = previous[key].get(name)
+                if old and old['text'] == text.rstrip('\n'):
+                    entry['revision'] = max(entry['revision'], old['revision'])
+                    entry['tested'] |= old['tested']
             elif name in previous[key]:
                 entry = {'revision': previous[key][name]['revision'], 'published': previous[key][name]['published'],
                          'tested': previous[key][name]['tested']}
@@ -683,13 +683,8 @@ def due_text(model, summary, kept=()):
 
     A report says that a description did not lead a session to an element. `kept` are the reports of the
     candidates that were not published (kept_reports). Each report is listed, with where it came from,
-    until the description it names is written or confirmed against a revision of the canon that showed
-    the report (open_reports), and its last line says from which revision that is and which revision the
-    description has now. So a report leaves the list by the revision its description is given. An
-    organizer's change gives it the revision of its preparation, at which `prepare` named the report to
-    the session. The operator's publication (`describe`) gives it the revision of the canon at the command,
-    or the one named with `--revision`, and takes a report off by that revision whether or not the operator
-    read the list. A report also leaves when the module or folder it names is no longer in the canon, and
+    until the description is written or confirmed against a revision that showed the report.
+    A report also leaves when the module or folder it names is no longer in the canon, and
     a report kept of a failed publication when the candidate of the same review was published after all
     (kept_reports)."""
     tree = listing_tree(model)
@@ -735,8 +730,7 @@ def due_text(model, summary, kept=()):
                      [[folder_line(name)] for name in sorted(counted) if name not in summary['folders']])
     lines += section('Folders that received modules after their description was last written or confirmed', behind)
     lines += section('Descriptions marked untested', untested)
-    lines += ['A description can remain untested if the reader was unavailable. Direct publication by the '
-              'operator marks descriptions as tested without checking a receipt.', '']
+    lines += ['A description is marked tested only after a reader has passed a descent test on that text.', '']
     lines += ['Each report tells you what a reader was looking for and which element they missed. '
               'Check where the element is now and whether the descriptions would lead a reader there. '
               'A report leaves this list when the named description is written or confirmed against the '

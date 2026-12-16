@@ -536,30 +536,99 @@ class LeanItselfTests(BothCompilers, ScenarioCase):
             self.publish(folder)
         self.scenario('kinds', build)
 
-    def test_combining_private_proofs_uses_lean_resolved_names_and_preserves_the_original_files(self):
-        import package
+    def test_authored_challenge_preserves_the_local_scale_and_supports_a_separate_lemma(self):
         source = self.root / 'input'
-        root = ROOT.replace('import Small.Defs', 'import\n  Small.Left\npublic import Small.Right /- first\nsecond -/')
-        modules = {}
-        for name, value in [('Left', 1), ('Right', 2)]:
-            body = (f'private theorem base : {value} = {value} := rfl\n'
-                    f'theorem use{name} : {value} = {value} := by\n'
-                    '  have h := base\n  exact Small.base\n'
-                    f'theorem identity{name} (base : True) : True := base')
-            modules[f'lean/Small/{name}.lean'] = module_text(body)
-            for prefix in ['use', 'identity']:
-                modules[f'records/Small/{prefix}{name}.md'] = record_text('Identity.')
-        support.write_canon(source, root, modules)
-        target = self.root / 'combined'
+        text = """module
+@[expose] public section
+class Small.Scale where
+  size : Nat
+instance smallDefault : Small.Scale := ⟨1⟩
+section
+  local instance smallLocal : Small.Scale := ⟨2⟩
+  def Small.first := Small.Scale.size
+end
+def Small.second := Small.Scale.size
+end
+-- do-math: root
+public theorem Small.root : Small.first > Small.second := by sorry
+"""
+        records = source / 'records'
+        (records / 'Small').mkdir(parents=True)
+        for name in ['Small/Scale', 'Small/first', 'Small/second', 'Small/root', 'smallDefault', 'smallLocal']:
+            (records / (name + '.md')).write_text(record_text(name), encoding='utf-8')
+        (source / 'Challenge.lean').write_text(text, encoding='utf-8')
+        target = self.root / 'working'
         goal, settings = self.root / 'problem.md', self.root / 'settings.json'
-        goal.write_text('The sum of the first n odd numbers is a square.', encoding='utf-8')
+        goal.write_text('The first scale is larger.', encoding='utf-8')
         write_json(settings, lean_settings())
         runtime.initialize(target, goal, source, 'Small.root', settings, check_challenge=True)
-        index = Canon(target).load_index()
-        self.assertEqual(set(package.private_collisions(index, set(index['modules']))),
-                         {'Small.Left', 'Small.Right'})
-        for name in modules:
-            self.assertEqual((source / name).read_bytes(), (target / 'canon' / name).read_bytes())
+        self.assertEqual((target / 'canon/Challenge.lean').read_text(encoding='utf-8'), text)
+        self.assertEqual(definition_modules(target), ['Small.Defs'])
+        self.assertEqual((target / 'canon/lean/Small/Defs.lean').read_text(encoding='utf-8'),
+                         text.split('-- do-math: root')[0])
+        self.assertNotIn('local instance', (target / 'canon/lean/Small/Root.lean').read_text(encoding='utf-8'))
+        self.addCleanup(support.stop_broker, target)
+        stage = self.root / 'solution'
+        copy_tree(target / 'canon/lean', stage)
+        (stage / 'Small/Step.lean').write_text(
+            'module\npublic import Small.Defs\npublic theorem Small.step : Small.first > Small.second := by decide\n',
+            encoding='utf-8')
+        rewrite(stage / 'Small/Root.lean', 'public import Small.Defs', 'public import Small.Step')
+        rewrite(stage / 'Small/Root.lean', 'by sorry', 'Small.step')
+        outcome = wait_build(target, start_build(target, stage, 'Small', 'operator', self.expect_mb,
+                                                 ['Small.Root'], []), self.patience)
+        self.assertTrue(outcome['ok'], outcome)
+        root = next(row for row in outcome['rows'] if row['name'] == 'Small.root')
+        self.assertEqual(root['collected'], [])
+
+    def test_the_challenge_and_library_must_agree_on_an_implicit_root_argument(self):
+        source = self.root / 'input'
+        text = """module
+@[expose] public section
+class Small.Scale where
+  size : Nat
+instance smallDefault : Small.Scale := ⟨1⟩
+local instance smallLocal : Small.Scale := ⟨2⟩
+-- do-math: root
+public theorem Small.root : Small.Scale.size = 2 := by sorry
+"""
+        (source / 'records/Small').mkdir(parents=True)
+        for name in ['Small/Scale', 'Small/root', 'smallDefault', 'smallLocal']:
+            (source / 'records' / (name + '.md')).write_text(record_text(name), encoding='utf-8')
+        (source / 'Challenge.lean').write_text(text, encoding='utf-8')
+        goal, settings = self.root / 'problem.md', self.root / 'settings.json'
+        goal.write_text('The intended scale is two.', encoding='utf-8')
+        write_json(settings, lean_settings())
+        with self.assertRaisesRegex(ValueError, 'working statement of Small.root differs'):
+            runtime.initialize(self.root / 'working', goal, source, 'Small.root', settings)
+
+    def test_unfinished_evidence_inside_a_definition_keeps_the_root_open(self):
+        body = ('theorem premise (n : Nat) : oddSum n = n ^ 2 := by sorry\n'
+                'def squareFn : { g : Nat → Nat // ∀ n, oddSum n = g n } := ⟨fun n => n ^ 2, premise⟩')
+        folder = self.candidate(
+            modules={'Small/Squares.lean': module_text(body)},
+            replace={'Small.root': self.root_text(proof='exact (squareFn.property n).trans (Nat.pow_two n)')},
+            imports={'Small.root': ['Small.Squares']},
+            records={'Small/premise.md': record_text('The identity expressed with exponents.'),
+                     'Small/squareFn.md': record_text('The squaring function with its identity.')})
+        self.publish(folder)
+        model = replay(self.instance)
+        root = model['elements']['Small.root']
+        self.assertIn('sorryAx', root['axioms'])
+        self.assertIn('Small.squareFn', root['uses'])
+        self.assertEqual(root['premises'], ['Small.premise'])
+        self.assertEqual((model['root_state'], model['remaining'], model['formalizable']),
+                         ('unresolved', ['Small.premise'], []))
+        self.assertIn('Small.premise', view(self.instance, model, 'Small.root'))
+        self.assertEqual(read_json(folder / 'prepared.json')['entries']['Small.root']['premises'], ['Small.premise'])
+
+        proved = self.root_formal().split('induction n with', 1)[1]
+        self.replace_proof('Small.premise', 'theorem premise (n : Nat) : oddSum n = n ^ 2 := by\n'
+                           '  rw [Nat.pow_two]\n  induction n with' + proved, None,
+                           description='The identity expressed with exponents.')
+        after = replay(self.instance)
+        self.assertEqual(after['elements']['Small.root']['verdict'], root['verdict'])
+        self.assertEqual(after['root_state'], 'formal_proved')
 
     def test_lean_reports_sorry_and_native_decide_and_what_rests_on_them(self):
         self.kinds()

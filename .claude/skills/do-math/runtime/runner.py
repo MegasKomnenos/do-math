@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
@@ -32,7 +33,7 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
                           question_entry, repair_round, submission_folder, unseen_requests, work_entry)
 from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
-from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, proof_version,
+from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, proof_premises, proof_version,
                        library_counts, merge_question, question_aliases,
                        record_summary, render, replay, replay_stamp, root_settlement,
                        root_solved, statement_now)
@@ -45,14 +46,12 @@ from runtime_support import (INSTANCE_SCHEMA, EmergencyMemory, InstanceLock, ali
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
                              terminate_process, write_json, write_json_compact, write_text)
 from settings import PRODUCERS, defaults, load_settings, validate
-# The functions that use context and lean_broker, here and in canon, import them at that point.
-# Both are loaded here as well, so that a process started from this file holds the whole runtime from its
-# start. The runner and a session host run for hours, and a module first loaded during that time comes from
-# the installed files as they have become: it fails where it names something that the modules loaded at the
-# start do not have.
+# Preload local dependencies so a long-running host cannot pick up part of a later installation.
 import canon_index
 import context
 import lean_broker
+import package
+import search
 
 SCRIPT = Path(__file__).resolve()
 RUNTIME = SCRIPT.parent
@@ -236,6 +235,34 @@ def text_in_history(instance, path, sha):
     return None
 
 
+def revision_commit(instance, revision):
+    if revision == 0:
+        return first_commit(instance)
+    for path in (Path(instance) / 'knowledge/events').glob('*.json'):
+        if read_json(path).get('sequence') == revision:
+            return git(instance, 'log', '-1', '--format=%H', '--', f'knowledge/events/{path.name}') or None
+    return None
+
+
+def check_descriptions(instance, descriptions, revision, present):
+    """Compare each proposed text with both the description read by its author and the one it would replace."""
+    if revision == present:
+        return
+    commit = revision_commit(instance, revision)
+    if not commit:
+        raise ValueError(f'Cannot read descriptions at revision {revision}. Read the current index and try again.')
+    path = 'canon/descriptions.json'
+    before = json.loads(git(instance, 'show', f'{commit}:{path}')) if git(instance, 'ls-tree', commit, path) else {}
+    current = canon_index.read_summary(instance)
+    for key in canon_index.KINDS.values():
+        for name, text in descriptions[key].items():
+            base = before.get(key, {}).get(name, {}).get('text')
+            now = current[key].get(name, {}).get('text')
+            if now not in (base, text.rstrip('\n')):
+                raise ValueError(f'The description of {name} ({key}) changed since revision {revision}. '
+                                 'Read the current text, combine the edits and resubmit at the revision you read.')
+
+
 def declaration_in_history(instance, name, sha, revision):
     """(commit, text) of the declaration `name` as the canon held it at the index revision `revision`, where its
     text then had the identity `sha`; None otherwise.
@@ -246,14 +273,7 @@ def declaration_in_history(instance, name, sha, revision):
     that revision are those of the commit of that publication, or of the first commit for revision 0. As for
     text_in_history, what cannot be read gives None."""
     try:
-        commit = None
-        if revision == 0:
-            commit = first_commit(instance)
-        else:
-            for path in (Path(instance) / 'knowledge/events').glob('*.json'):
-                if read_json(path).get('sequence') == revision:
-                    commit = git(instance, 'log', '-1', '--format=%H', '--', f'knowledge/events/{path.name}') or None
-                    break
+        commit = revision_commit(instance, revision)
         if commit is None or sha is None:
             return None
         entry = json.loads(git_blob(instance, commit, 'canon/index.json'))['entries'].get(name)
@@ -362,7 +382,7 @@ def finished_before_reconsideration(session, end_check):
 def initialize(instance, root_file, canon_folder, root_declaration, settings_file=None, *, check_challenge=False):
     """Create an instance whose root is fixed in Lean.
 
-    Read the initial Lean modules from canon_folder/lean/, the records for public elements
+    Read Challenge.lean or the research modules from canon_folder, the records for public elements
     from canon_folder/records/ and bibliography.bib if present. Compile the library through
     the instance's broker and build its structural index. Validation can fail after copying
     the files. Only the first commit completes initialization."""
@@ -378,14 +398,28 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     if not stated:
         raise ValueError('the root statement must be nonempty UTF-8')
     source = Path(canon_folder).resolve()
-    if not (source / 'lean').is_dir():
-        raise ValueError('the canon folder needs lean/ with the modules that state the root')
+    problem = source / 'Challenge.lean'
+    challenge = problem.read_text(encoding='utf-8-sig') if problem.is_file() else None
+    if challenge is None:
+        if check_challenge:
+            raise ValueError('--check-challenge requires Challenge.lean in the canon folder.')
+        if not (source / 'lean').is_dir():
+            raise ValueError('the canon folder needs lean/ with the modules that state the root or Challenge.lean')
     for folder in (source / 'lean', source / 'records'):
         if instance.is_relative_to(folder.resolve()):
             raise ValueError(f'The instance path {instance} is inside {folder}. '
                              'Choose a new path outside the folders that init copies.')
     tops = sorted({p.relative_to(source / 'lean').parts[0].removesuffix('.lean')
                    for p in (source / 'lean').rglob('*.lean')})
+    if challenge is not None:
+        library, _, theorem = root_declaration.partition('.')
+        if not re.fullmatch('[A-Za-z][A-Za-z0-9_]*', library) or not theorem or library in ('Challenge', 'Solution'):
+            raise ValueError('Give a qualified root name such as OddSum.sum_eq_square for Challenge.lean.')
+        working = package.challenge_modules(challenge, library)
+        for file in working:
+            if (source / 'lean' / library / file).exists():
+                raise ValueError(f'Challenge.lean supplies {library}/{file}. Remove the duplicate from lean/.')
+        tops = sorted(set(tops) | {library})
     if not tops:
         raise ValueError('The lean/ folder contains no .lean files. Include the modules that state the root.')
     if len(tops) != 1:
@@ -418,7 +452,12 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     # bibliography is below. Windows refuses to replace or to remove a file with that flag: a publication could
     # not put the root's proof into its module and its record (canon.sync_tree, canon.apply_written), and a
     # command of a session could not remove its copy of the module root to make the next one (canon.copy_tree).
-    shutil.copytree(source / 'lean', canon.lean, copy_function=shutil.copyfile)
+    if (source / 'lean').is_dir():
+        shutil.copytree(source / 'lean', canon.lean, copy_function=shutil.copyfile)
+    if challenge is not None:
+        write_text(canon.root / 'Challenge.lean', challenge)
+        for file, body in working.items():
+            package.write_text(canon.lean / library / file, body)
     if (source / 'records').is_dir():
         shutil.copytree(source / 'records', canon.records, copy_function=shutil.copyfile)
     if (source / 'bibliography.bib').is_file():
@@ -476,7 +515,6 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
             checked['errors'].append(f'the root declaration {root_declaration} already has a proof. '
                                      'Use `by sorry` for the initial Lean proof and omit "## Proof" from the record.')
         else:
-            import package
             fixed = package.definition_modules(stage, library, entry['module'])
             problems = package.proof_problems(index, config['lean']['allowed_axioms'], fixed)
             if problems:
@@ -488,9 +526,13 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         if checked['errors']:
             raise ValueError('Initialization stopped after the build. Do not start the runner in this folder. '
                              'Correct the source files and run init with a new destination.\n' + '\n'.join(checked['errors']))
-        if check_challenge:
-            package.checked_challenge(instance, stage, fixed, root_declaration, index,
-                                      config['lean']['calibration_expect_mb'], 'operator', stage.parent / 'challenge')
+        if challenge is not None:
+            if entry['module'] != library + '.Root' or any(
+                    e['module'] == entry['module'] and name != root_declaration
+                    for name, e in index['entries'].items()):
+                raise ValueError('Place only the root theorem after the marker in Challenge.lean.')
+            package.checked_challenge(instance, challenge, root_declaration, index,
+                                      config['lean']['calibration_expect_mb'], stage.parent / 'challenge')
     finally:
         # No session exists yet; the runner starts the broker it needs when it runs. The broker is gone
         # before this command returns or refuses, so that a refused instance's folder can be removed at once:
@@ -719,6 +761,18 @@ class Runner:
             # Fixed at the first launch, so a replacement organizer answers for the same changes.
             job['task']['batch'] = [c for c in self.model['changes'] if c not in self.model['organized']]
             job['task']['batch_frozen'] = True
+        task = job['task']
+        if job['role'] == 'review' and 'concern_targets' not in task:
+            replacements = set(task.get('replacements', ())) if task['kind'] == 'candidate' else None
+            assigned = {}
+            for cid, concern in self.model['concerns'].items():
+                if replacements is None and cid not in task['concerns']:
+                    continue
+                names = [n for n, status in concern['by_target'].items() if status != 'cleared'
+                         and (replacements is None or n in replacements and n not in concern['statements'])]
+                if names:
+                    assigned[cid] = names
+            task['concern_targets'] = assigned
         return assemble(self.skill, self.instance, self.session_dir(sid), job['role'],
                         job['task'], job['pipeline'], self.model['sequence'], self.settings)
 
@@ -1154,6 +1208,7 @@ class Runner:
             # Finish all candidate reads before marking the peer complete. A
             # failed read must remain collectable after the fatal-error save.
             hashes = tree_hashes(candidate)
+            replacements = read_json(candidate / PREPARED)['replaced']
             s['status'] = 'ended'
             job['status'] = 'done'
             pipeline = self.state['pipelines'][job['pipeline']]
@@ -1163,7 +1218,7 @@ class Runner:
             # (coordination.repair_round): it decides whether what the review wants repaired goes to a peer without
             # an explanation (repair_submission).
             self.enqueue('review', {'kind': 'candidate', 'candidate': str(candidate),
-                                    'candidate_hashes': hashes,
+                                    'candidate_hashes': hashes, 'replacements': replacements,
                                     'source': str(self.session_dir(pipeline['producer'])),
                                     'peer': str(session),
                                     'repair_round': repair_round(self.state['pipelines'], pipeline['id'])},
@@ -1533,7 +1588,8 @@ class Runner:
         `source: operator` and its folder under knowledge/descriptions/. A replay applies it as it applies
         an organizer's output without a change: nothing in the research changes but the sequence."""
         try:
-            operator_descriptions(item['folder'])
+            check_descriptions(self.instance, operator_descriptions(item['folder']), item['revision'],
+                               self.model['sequence'])
         except ValueError as exc:
             self.state['publish_queue'] = [queued for queued in self.state['publish_queue'] if queued is not item]
             self.state['last_error'] = {'at': time.time(),
@@ -1806,6 +1862,9 @@ class Runner:
             try:
                 if organizer:
                     # An organizer's change is made again whole on the current canon (publication_failed).
+                    if receipt.get('descriptions', {}).get('revision') is not None:
+                        check_descriptions(self.instance, canon_index.candidate_descriptions(candidate),
+                                           receipt['descriptions']['revision'], self.model['sequence'])
                     conflicts = publication_conflicts(canon, change, records, receipt, index,
                                                       lambda qid: canonical_question(self.model, qid))
                     if conflicts:
@@ -1918,8 +1977,9 @@ class Runner:
                 for name in checked['added'] + checked['replaced']:
                     before = prepared.get(name)
                     after = new['entries'][name]
-                    if before is None or any(before[key] != after[key]
-                                             for key in ('kind', 'statement_hash', 'lean_proof', 'uses')):
+                    if (before is None or any(before[key] != after[key]
+                                              for key in ('kind', 'statement_hash', 'lean_proof', 'uses'))
+                            or before['premises'] != proof_premises(after, new['entries'])):
                         conflict = True
                         errors.append(f'{name} no longer matches prepared.json. Compare the declaration, '
                                       'its statement and proof dependencies under the current imports.')
@@ -2484,6 +2544,9 @@ class Runner:
                     'source': described['source'], 'reason': described['reason'], 'revision': described['revision'],
                     'modules': written['modules'], 'folders': written['folders'], 'skipped': skipped,
                     'at': described['at']})
+                tests = Path(described['folder']) / 'descriptions/tests.json'
+                if tests.is_file():
+                    copy_to_disk(tests, stage / 'tests.json')
                 # What a replay reads of an organization (knowledge.organization_event, knowledge.in_canon).
                 write_json(stage / 'organization.json', {'batch': [], 'merge_questions': []})
                 write_json(stage / 'applied.json', {'added': [], 'replaced': [], 'records': [], 'retired': []})
@@ -2580,7 +2643,8 @@ class Runner:
                 # read from the copy the command made, each is written with its history, and the summary is
                 # gathered from the files. A repeat finds each text in place and gathers the same summary.
                 index = canon.load_index()
-                carried = canon_index.apply_descriptions(canon, operator_descriptions(described['folder']), None,
+                carried = canon_index.apply_descriptions(canon, operator_descriptions(described['folder']),
+                                                         canon_index.test_results(described['folder']),
                                                          index, event['sequence'], event['id'], described['revision'])
                 self.write_descriptions(canon_index.gather(self.instance, index, event['sequence'], carried,
                                                            self.model['module_since']))
@@ -2821,10 +2885,8 @@ class Runner:
         model = self.model
         pending = [j for j in self.state['jobs'].values() if j['status'] in ('pending', 'running')]
         if not any(j['role'] == 'review' and j['task']['kind'] == 'comprehensive' for j in pending):
-            # Skip a concern if every proof it names has since been replaced (knowledge.proof_changed).
             concerns = [key for key, value in model['concerns'].items()
-                        if value['status'] != 'cleared' and key not in self.state['processed_concerns']
-                        and set(value['targets']) - set(value['earlier'])]
+                        if value['status'] != 'cleared' and key not in self.state['processed_concerns']]
             conflicts = {key: proofs for key, proofs in self.conflicts().items()
                          if key not in self.state['processed_conflicts']}
             if concerns or conflicts:
@@ -3719,7 +3781,7 @@ def main(argv=None):
         if name in ('describe', 'submit'):
             # Keep missing arguments on the existing JSON error path while showing the required pair.
             p.usage = '%(prog)s [-h] instance --folder FOLDER --reason REASON' + (
-                ' [--revision REVISION]' if name == 'describe' else '')
+                ' --revision REVISION' if name == 'describe' else '')
         elif name == 'intake':
             p.usage = ('%(prog)s [-h] instance --folder FOLDER [--folder FOLDER ...] --reason REASON\n'
                        '       %(prog)s instance --withdraw REQUEST')
@@ -3729,9 +3791,9 @@ def main(argv=None):
         if name == 'init':
             p.add_argument('--root', required=True, type=Path, help='UTF-8 file containing the root statement in words')
             p.add_argument('--canon', required=True, type=Path,
-                           help='initial library folder containing lean/ and records/')
+                           help='folder containing Challenge.lean and records/ or a research-only lean/ tree')
             p.add_argument('--check-challenge', action='store_true',
-                           help='also require the combined Challenge.lean to compile with the same root before research')
+                           help='require a package-ready input with Challenge.lean. Every supplied challenge is compiled')
             p.add_argument('--root-declaration', required=True, help='the Lean name of the root statement')
             p.add_argument('--settings', type=Path, help='UTF-8 JSON settings file')
         if name == 'run':
@@ -3755,7 +3817,7 @@ def main(argv=None):
                            help='folder containing descriptions/modules/ or descriptions/folders/')
             p.add_argument('--reason', help='why you want to publish these descriptions')
             p.add_argument('--revision', type=int, default=None,
-                           help='publication sequence when you read the material (defaults to the latest sequence)')
+                           help='publication sequence shown by index when you read the material')
         if name == 'submit':
             p.add_argument('--folder', type=Path,
                            help='required folder containing report.md and its supporting files')
@@ -3785,8 +3847,7 @@ def main(argv=None):
         if args.command == 'init':
             result['protected_modules'] = initialize(
                 instance, args.root, args.canon, args.root_declaration, args.settings, check_challenge=args.check_challenge)
-            if args.check_challenge:
-                result['challenge_checked'] = True
+            result['challenge_checked'] = (instance / 'canon/Challenge.lean').is_file()
         elif args.command == 'run':
             runner = Runner(instance)
             try:
@@ -3915,7 +3976,9 @@ def main(argv=None):
             # at some earlier time, and a module that came to a folder since then is one its description has not
             # seen. The revision is the number the command `index` shows: the sequence of the latest publication.
             present = replay(instance, index)['sequence']
-            revision = present if args.revision is None else args.revision
+            if args.revision is None:
+                raise ValueError('Pass --revision with the number shown by index when you read the descriptions')
+            revision = args.revision
             if not 0 <= revision <= present:
                 raise ValueError('For --revision, use the publication sequence shown by canon_tool.py index '
                                  f'when you read the canon to write these descriptions. Expected a number '
@@ -3932,6 +3995,9 @@ def main(argv=None):
                         target = canon_index.description_file(copy, kind, name)
                         target.parent.mkdir(parents=True, exist_ok=True)
                         write_text(target, text)
+                results, _ = canon_index.taken_results(args.folder, instance, 'operator')
+                if results:
+                    write_json(copy / 'descriptions/tests.json', {'results': results})
                 write_json(path, {'kind': 'descriptions', 'reason': args.reason, 'folder': str(copy),
                                   'revision': revision})
             result.update(request=str(path), modules=len(described['modules']), folders=len(described['folders']),

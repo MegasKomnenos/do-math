@@ -134,7 +134,7 @@ class IndexCase(InstanceCase):
         batch = [cid for cid in engine.model['changes'] if cid not in engine.model['organized']]
         session = self.session_folder(sid, 'organizer', task={'batch': batch, 'batch_frozen': True})
         self.fill(session / 'output', files, title='Descriptions', description='What the folders hold.')
-        write_json(session / 'output/organization.json', {**PASS, 'batch': batch})
+        write_json(session / 'output/organization.json', {**PASS, 'batch': batch, 'description_revision': engine.model['sequence']})
         return session
 
     def publish_organizer(self, session):
@@ -184,6 +184,8 @@ class IndexCase(InstanceCase):
         """The describe command of the operator on a folder with the given files, with further options in
         `more`: its exit code and what it printed."""
         source = self.fill(self.root / ('describe-' + uid('f')), files)
+        if '--revision' not in more:
+            more = (*more, '--revision', str(knowledge.replay(self.instance)['sequence']))
         return self.operator('describe', str(self.instance), '--folder', str(source), '--reason', reason, *more)
 
     def collect(self, engine=None):
@@ -240,8 +242,7 @@ class ReadingTests(IndexCase):
             'Folders without a description (0)\n\n'
             'Folders that received modules after their description was last written or confirmed (0)\n\n'
             'Descriptions marked untested (0)\n\n'
-            'A description can remain untested if the reader was unavailable. Direct publication by the operator '
-            'marks descriptions as tested without checking a receipt.\n\n'
+            'A description is marked tested only after a reader has passed a descent test on that text.\n\n'
             'Each report tells you what a reader was looking for and which element they missed. '
             'Check where the element is now and whether the descriptions would lead a reader there. '
             'A report leaves this list when the named description is written or confirmed against the '
@@ -637,6 +638,17 @@ class OrganizerDescriptionTests(IndexCase):
         self.receipt(session / 'output', *[('folder', 'Small.Sums', FOLDER_PURPOSES[0], True)] * 3)
         self.assertEqual(self.prepare_command(session)[1]['errors'][-1], needs.format('1'))
 
+    def test_a_correction_survives_a_draft_written_before_the_operator_published_it(self):
+        self.filed()
+        session = self.described(text='Sums indexed by nonnegative integers.\n')
+        self.assertEqual(self.prepare_command(session)[0], 0)
+        corrected = 'Sums indexed by positive integers.'
+        self.describe({'descriptions/folders/Small/Sums.md': corrected + '\n'})
+        self.collect()
+        self.publish_organization(session, retry_because='changed since revision 1')
+        self.assertEqual(self.summary()['folders']['Small.Sums']['text'], corrected)
+        self.assertEqual(len(self.events()), 2)
+
     def test_a_folder_falls_behind_when_a_module_comes_beneath_it_and_a_confirmed_description_is_current_again(self):
         self.filed()
         boundary = SUMS_TEXT + '\nBoundary: the case of two terms belongs with the worked examples.\n'
@@ -859,6 +871,22 @@ class OperatorDescriptionTests(IndexCase):
                 self.assertEqual((code, answer['error']), (1, 'disk full'))
                 self.assertEqual(list((self.instance / 'control/requests').iterdir()), [])
 
+    def test_operator_tests_apply_to_the_exact_description_examined(self):
+        self.filed()
+        folder = self.fill(self.root / 'operator' / 'output', DESCRIBED)
+        self.receipt(folder, ('module', 'Small.Defs', 'The recursion', True),
+                     ('module', 'Small.Sums.Zero', 'The base case', True))
+        self.fill(folder, {'descriptions/modules/Small/Sums/Zero.md': 'A later text.\n'})
+        code, _ = self.operator('describe', str(self.instance), '--folder', str(folder),
+                                '--reason', 'Initial descriptions', '--revision', '1')
+        self.assertEqual(code, 0)
+        self.collect()
+        modules = self.summary()['modules']
+        self.assertTrue(modules['Small.Defs']['tested'])
+        self.assertFalse(modules['Small.Sums.Zero']['tested'])
+        published = self.instance / 'knowledge' / self.events()[-1]['folder']
+        self.assertEqual(len(read_json(published / 'tests.json')['results']), 2)
+
     def test_the_runner_publishes_the_descriptions_without_a_build_and_without_a_notice_to_sessions(self):
         self.filed()
         canon = self.instance / 'canon'
@@ -884,7 +912,7 @@ class OperatorDescriptionTests(IndexCase):
                          {'id': eid, 'kind': 'organization', 'sequence': 2, 'folder': 'descriptions/' + eid,
                           'source': 'operator'})
         published = self.instance / 'knowledge/descriptions' / eid
-        # Without --revision the texts count as written against the canon as it was when the command was given.
+        # The request keeps the revision named by the operator.
         self.assertEqual((answer['revision'], request['revision']), (1, 1))
         self.assertEqual({key: value for key, value in read_json(published / 'descriptions.json').items() if key != 'at'},
                          {'source': 'operator', 'reason': 'The canon as it stands at the switch.', 'revision': 1,
@@ -894,9 +922,9 @@ class OperatorDescriptionTests(IndexCase):
         self.assertEqual(read_json(published / 'organization.json'), {'batch': [], 'merge_questions': []})
         self.assertEqual(read_json(published / 'applied.json'), {'added': [], 'replaced': [], 'records': [], 'retired': []})
         self.assertEqual(self.summary(), {
-            'modules': {'Small.Defs': {'text': DEFS_LINE.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': True},
-                        'Small.Sums.Zero': {'text': ZERO_LINE.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': True}},
-            'folders': {'Small.Sums': {'text': SUMS_TEXT.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': True,
+            'modules': {'Small.Defs': {'text': DEFS_LINE.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': False},
+                        'Small.Sums.Zero': {'text': ZERO_LINE.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': False}},
+            'folders': {'Small.Sums': {'text': SUMS_TEXT.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': False,
                                        'boundary': None}},
             'since': SINCE_FILED})
         self.assertFalse((canon / 'descriptions/modules/Small/Gone.md').exists())
@@ -971,11 +999,11 @@ class OperatorDescriptionTests(IndexCase):
                 # the sequence of its publication; the history names the publication.
                 summary = self.summary()
                 self.assertEqual(summary['folders']['Small.Sums'], {
-                    'text': texts['folder'].rstrip('\n'), 'revision': sequence - 1, 'published': sequence, 'tested': True,
+                    'text': texts['folder'].rstrip('\n'), 'revision': sequence - 1, 'published': sequence, 'tested': False,
                     'boundary': None})
                 self.assertEqual(summary['modules']['Small.Sums.Zero'],
                                  {'text': texts['module'].rstrip('\n'), 'revision': sequence - 1, 'published': sequence,
-                                  'tested': True})
+                                  'tested': False})
                 self.assertEqual(summary['since'], SINCE_FILED)
                 # Each replaced text left its difference once, against the text that took its place.
                 for kind, place in (('folder', 'folders/Small/Sums'), ('module', 'modules/Small/Sums/Zero')):
@@ -1009,7 +1037,11 @@ class OperatorDescriptionTests(IndexCase):
         # The history of a text it replaces names the publication, whatever revision the text was written against.
         self.describe({'descriptions/folders/Small/Sums.md': 'Another text.\n'}, 'R.', '--revision', '1')
         self.collect()
-        self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 1)
+        self.assertEqual(self.summary()['folders']['Small.Sums']['text'], SUMS_TEXT.rstrip('\n'))
+        self.assertIn('changed since revision 1', Runner(self.instance, self.skill).state['last_error']['error'])
+        self.describe({'descriptions/folders/Small/Sums.md': 'Another text.\n'}, 'R.', '--revision', '2')
+        self.collect()
+        self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 2)
         self.assertTrue((self.instance / 'canon/history/descriptions/folders/Small/Sums/000003.md').is_file())
 
     def test_a_request_whose_copy_is_damaged_is_refused_and_the_runner_goes_on(self):
@@ -1213,9 +1245,9 @@ class ReportTests(IndexCase):
             '0 folders and 2 modules at this level.\n'), text)
         listed = f'{self.TITLE} (1)\n\n' + self.listed(origin, 'peer', MINE, 3) + '\nFolders whose description'
         self.assertIn(listed, self.due())
-        # The change that carries the folder's description alone is prepared at a revision that holds the
-        # report. `prepare` names the report and says that this preparation does not answer it: the line
-        # of the module of that name is neither carried nor in the canon.
+        # The organizer checks the folder again after the report, keeping its original assignment.
+        decision = folder_only / 'output/organization.json'
+        write_json(decision, {**read_json(decision), 'description_revision': model['sequence']})
         named = {**MINE, 'from': origin + ' · from the peer'}
         code, printed = self.prepare_command(folder_only)
         self.assertEqual((code, printed['open_reports']), (0, [{**named, 'answered_at_this_revision': False}]), printed)

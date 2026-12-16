@@ -133,7 +133,7 @@ As the peer submitting a written proof, name its premises in the unfinished Lean
 
 For a proposed proof, check the dependencies in the preparation receipt. If you’re preparing the candidate, open `output/prepared.json`. If you’re reviewing it, open `prepared.json` in the frozen copy.
 
-Find the added or replaced declaration under `entries`. Its `uses` list can include definitions as well as theorems. Compare the theorems there with the premises of the written argument. A name that appears only in `statement_uses` occurs in the type and doesn’t count as a proof dependency.
+Find the added or replaced declaration under `entries`. Compare `premises` with the theorems the written argument uses, including those it relies on through definitions. A name that appears only in `statement_uses` occurs in the type and doesn’t count as a proof dependency.
 
 For a published proof, read the current record and Lean source. Run `list --uses <element>` with that proof’s name and compare the listed theorems with the premises in the record. Use this procedure both in a comprehensive review and when checking an existing proof alongside a proposed replacement.
 
@@ -299,4 +299,4 @@ Follow [the candidate instructions](change-format.md) to write the purposes file
 * **Failed** means the reader omitted the intended item, even if they chose nothing. Compare the description with any alternatives the reader chose. Correct a purpose that misstates the need or asks for something absent. Otherwise, revise the description to help readers with similar questions, including those who use different words. Test again after either correction.
 * **Unavailable** means the program received no usable response for that level. The purposes for the level remain untested. Check the individual outcomes even when the command succeeds. A recorded unavailable result lets preparation proceed. Retry when the reader is available again.
 
-At publication, the runner marks a researcher’s description as tested if even one purpose passed on the current text. If every result was unavailable, `index --due` lists the description as untested. When the operator publishes a description directly, the runner marks it as tested without consulting a receipt. To tell whether a reader actually found the item, check the recorded choices.
+The runner marks a description as tested when a reader found the target for at least one purpose on that text. Confirming identical text preserves the result. To see which purposes passed, check the recorded choices.

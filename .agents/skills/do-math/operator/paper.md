@@ -214,7 +214,7 @@ python $paper $instance --out $out --open-findings "2,5-7"
 
 For a numbered statement that differs from its declaration, the command requests a correction. For one that lacks a verdict, it requests a comparison. An editor can remove or reword an unsupported assertion or move its derivation into the proof that uses it.
 
-Even a pass on one finding can uncover others. The command requests a new comparison for each changed numbered statement and checks coverage again in changed sections.
+Even a pass on one finding can uncover others. The command checks coverage again in changed sections. A convention introduced in one paragraph can affect theorems several sections later. If the manuscript changed after the last comparison, the command checks all numbered statements against the final text once more.
 
 If you select a wide line or the pass changes a section, the command can typeset the manuscript again and try to fix any wide lines in the sections. Lines in the title, headings, author details and bibliography are outside the scope of these repairs and may reappear in the next report.
 
@@ -224,7 +224,7 @@ Check the latest event for remaining issues and `open_because`. If findings rema
 
 Run `python $paper $instance --out $out --typeset-only`, optionally with `--title-page` or a final `--tex` command. This mode uses the saved materials and doesn’t accept `--dry-run`.
 
-Typesetting can trigger repairs for failed machine checks, TeX errors or line width, followed by a placement check. It doesn’t repeat the full reading or compare the paper with the current canon. A changed numbered statement may lack a current verdict, and revised running text gets no new coverage check. Disclose that gap even if the log lists no finding for it.
+Typesetting can trigger repairs for failed machine checks, TeX errors or line width, followed by a placement check. It doesn’t repeat the full reading or compare the paper with the current canon. A manuscript edit leaves earlier statement comparisons out of date. Revised running text gets no new coverage check. Disclose that gap even if the log lists no finding for it.
 
 ## Read and hand over the paper
 
@@ -244,7 +244,7 @@ Cleanup normally leaves the top-level log but removes `paper/log.json` and `draf
 
 Look for `not done` events throughout the paper’s `log.json`. For each event, report every item in its `checks` list, even if the same check ran in another round. A `safeguard` event records one stopped attempt. The command records a skip when every attempt at that check was stopped. If the paper came from a draft, check the draft’s own log separately or say if it’s unavailable.
 
-Report separately which checks **still** lack a result. Read `not-done.json` if present and check `not_done` in the correspondence and the final `end` event. A later comparison with published papers can clear an earlier skip notice. An unchanged numbered statement can keep an earlier verdict even if the next comparison was skipped.
+Report separately which checks **still** lack a result. Read `not-done.json` if present and check `not_done` in the correspondence and the final `end` event. A later comparison with published papers can clear an earlier skip notice. A skipped comparison can leave an earlier verdict in force if the manuscript, plan and mathematical records are unchanged.
 
 ### What the checks established
 
@@ -276,4 +276,4 @@ The command compares claims about cited works with retained quotations only when
 
 Discuss the findings under `kept` in the final `end` event with the user. Explain why each passage stayed as written. An editor may have defended it, or the command may have had to undo a revision. Report the mathematical and layout issues under `open` separately.
 
-For a statement marked `not compared`, look inside `comparison` in `correspondence.json`. A `not_done` entry records a skipped check. Without that entry, the lack of a current verdict is itself an open finding. This can happen when a later repair changes the statement.
+For a statement marked `not compared`, look inside `comparison` in `correspondence.json`. A `not_done` entry records a skipped check. Without that entry, the lack of a current verdict is itself an open finding. This can happen when a repair during `--typeset-only` changes the manuscript, even if it leaves the statement’s own wording intact.

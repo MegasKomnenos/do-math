@@ -35,12 +35,12 @@ class SharedFixture(BrokerFixture):
         self.other = self.root / "other instance"
         for name in ("runner", "sessions"):
             (self.other / name).mkdir(parents=True)
-        runtime_support.write_json(self.other / "runner/state.json", {"schema": 3, "sessions": {}, "finished": False})
+        runtime_support.write_json(self.other / "runner/state.json", {"schema": 4, "sessions": {}, "finished": False})
         self.settings["lean"]["shared_broker"] = str(self.folder)
         self.places = {self.instance: self.paths, self.other: lean_broker.Paths(self.other)}
         for instance in self.places:
             runtime_support.write_json(instance / "settings.json", self.settings)
-            runtime_support.write_json(instance / "instance.json", {"schema": 3})
+            runtime_support.write_json(instance / "instance.json", {"schema": 4})
             self.keep_at_work(instance)
         self.served = None
 

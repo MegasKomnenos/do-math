@@ -76,13 +76,11 @@ If a confirmation took effect, look for `accepted` in the finding. With `true`, 
 
 ### Did a question reopen?
 
-Check the `reopens` list in each finding in `assessment.json`, even if the verdict on the proof stayed the same. Keep the reviewer’s request and the ID used in the finding. The question may already have been open. Report that a question reopened only when the files show that its status changed from resolved to open.
+Check `withdraws` and `reopens` in each finding in `assessment.json` even when proof verdicts stayed the same. Keep the question and resolution IDs. A reviewer can withdraw one answer while another still stands, and more answers can arrive after review. Report a reopening only when the question went from resolved to open.
 
-For questions other than `q0`, the request clears all resolutions then in force, even if the verdict on a proof stays the same. The program records any accepted resolutions before applying the findings from the same publication. If a finding clears a resolution just accepted, report both actions.
+After a merge, follow the old ID to the surviving question. Include inherited resolutions when checking which answers remained in force. Only the IDs listed in the finding can be withdrawn.
 
-After a merge, the old ID leads to the surviving question. A request under either ID clears all the surviving question’s resolutions, including any it inherited.
-
-The question about the whole problem, `q0`, stays resolved for as long as a formal proof settles the root or its negation. A request to reopen `q0` has no effect on its status. Report a reopening only if the files show that the root lost its formal settlement.
+For `q0`, check whether a formal proof still settles the root or its negation. The question reopens only if it loses that support.
 
 ## Reading the imported library
 

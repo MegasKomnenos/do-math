@@ -1483,7 +1483,7 @@ class CarriedEventsTests(PublicationCase):
                                     'grounds': 'The closed form is known and the reason is not.'}])
         self.review(comprehensive(
             [finding('The empty sum was taken for granted.', version=2, invalidates=['Small.sumZero'])],
-            [{'id': 'c1', 'targets': ['Small.root'], 'reason': 'A boundary case needs checking.',
+            [{'id': 'c1', 'proof_versions': {'Small.root': 0}, 'reason': 'A boundary case needs checking.',
               'evidence': 'The case n = 0.'}]))
 
     def test_a_replay_returns_the_same_model_whatever_the_runner_s_copy_of_the_events_holds(self):
@@ -1557,7 +1557,7 @@ class CarriedEventsTests(PublicationCase):
         # An event without a line: a runner ended between writing the event and appending it. The event is
         # written here by hand, as a replay reads one.
         self.event('vhand', 'review', comprehensive(concerns=[
-            {'id': 'c1', 'targets': ['Small.root'], 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
+            {'id': 'c1', 'proof_versions': {'Small.root': 0}, 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
         self.assertEqual(self.names(), [cid + '.json'])
         model, read = self.reading()
         self.assertEqual((read, list(model['concerns'])), (1, ['vhand/c1']))
@@ -1924,6 +1924,7 @@ class ReviewedCandidateTests(PublicationCase):
         self.assertNotEqual(review_job['id'], job['id'])
         self.assertEqual(Path(review_job['task']['candidate']), peer / 'candidate')
         self.assertEqual(review_job['task']['candidate_hashes'], runtime.tree_hashes(peer / 'output'))
+        self.assertEqual(review_job['task']['replacements'], ['Small.root'])
         # A replacement for an interrupted review of the new candidate receives that review's partial
         # work, not the assessment of the damaged candidate the new peer replaced.
         cut = self.session(engine, 'sinterrupted', 'review', review_job['id'], review_job['task'], pipeline['id'],
@@ -2393,7 +2394,7 @@ theorem root_alt (n : Nat) : oddSum n = n * n := by
         self.assertFalse(self.leftovers())
 
     def test_linking_and_retiring_keep_both_approaches_with_the_same_key_searchable(self):
-        from search import approach_units, approach_details
+        from search import approach_units
         from canon_tool import proof_inventory
         code = PAIRING.replace('theorem root ', 'theorem root_alt ')
         record = record_text('The pairing proof.', proof=self.GNOMON)
@@ -2419,8 +2420,9 @@ theorem root_alt (n : Nat) : oddSum n = n * n := by
             text = view(self.instance, model, 'Small.root', approach=[key])
             self.assertIn(ENTRY_REVIEW, text)
             self.assertNotIn('slater', text)
-            self.assertEqual(approach_details(canon, 'Small.root', key)[0], 'Induction on the number of terms')
-            found = approach_units(self.instance, model, model['modules'])
+            details = {}
+            found = approach_units(self.instance, model, model['modules'], details)
+            self.assertEqual(details['Small.root'][key][0], 'Induction on the number of terms')
             self.assertEqual({(name, k) for unit in found for name, keys in [unit['tag']] for k in keys},
                              {('Small.root', key), ('Small.root', 'induction')})
             self.assertEqual(model['frontier'][0]['approaches'], 2)
@@ -2650,8 +2652,8 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         self.event('v1', 'review', comprehensive(
             [finding(covers, version=1, validates=['Small.root_alt']),
              finding(sound, version=2, validates=['Small.root'])],
-            [{'id': 'pairing', 'targets': ['Small.root_alt'], 'reason': pairing, 'evidence': 'The case n = 1.'},
-             {'id': 'sketch', 'targets': ['Small.root'], 'reason': sketch, 'evidence': 'The record gives no derivation.'}]))
+            [{'id': 'pairing', 'proof_versions': {'Small.root_alt': 1}, 'reason': pairing, 'evidence': 'The case n = 1.'},
+             {'id': 'sketch', 'proof_versions': {'Small.root': 2}, 'reason': sketch, 'evidence': 'The record gives no derivation.'}]))
         engine = runtime.Runner(self.instance, self.skill)  # the runner as it stands after that review
         sid, output = self.retirement(engine, cid)
         self.prepare(output, role='organizer')
@@ -2663,7 +2665,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         self.assertEqual(model['elements']['Small.root']['concerns'], ['v1/pairing', 'v1/sketch'])
         frontier = (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8')
         self.assertIn(f'\n## Concerns\n\n- v1/pairing on `Small.root`: {pairing} (pending); comprehensive review ', frontier)
-        self.assertNotIn('v1/sketch', frontier)
+        self.assertIn('v1/sketch on `Small.root`', frontier)
         self.assertEqual([(found['reason'], found['elements'], found['earlier']) for found in model['findings']],
                          [(covers, ['Small.root'], []), (sound, ['Small.root'], ['Small.root'])])
         shown = self.command_line('view', self.reader(), 'Small.root')[1].splitlines()
@@ -3874,17 +3876,17 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.operator_questions()
         folder, session = self.reviewed()
         good = self.verdicts(folder, **{'Small.oddSum_succ': {'correct': 'undetermined', 'accepted': False}})
-        concern = {'id': 'gap', 'targets': ['Small.root', 'Small.lead'], 'reason': 'The step is asserted.',
+        concern = {'id': 'gap', 'proof_versions': {'Small.root': 'candidate', 'Small.lead': 'candidate'}, 'reason': 'The step is asserted.',
                    'evidence': 'The record gives no derivation.'}
         finding = {'concerns': [], 'status': 'confirmed', 'reason': 'The definition is the intended one.',
-                   'validates': ['Small.root'], 'invalidates': [], 'reopens': ['op-scale'],
+                   'validates': ['Small.root'], 'invalidates': [], 'withdraws': [],
                    'proof_versions': {'Small.root': 'candidate'}}
         # A concern may question an element that this candidate adds.
         self.assertEqual(self.review_errors(session, {**good, 'concerns': [concern], 'findings': [finding]}), [])
         verdict = good['questions'][0]
         cases = (
-            ('concern targets an unknown element: Small.ghost', {'concerns': [{**concern, 'targets': ['Small.ghost']}]}),
-            ('a concern names the elements whose proof it questions', {'concerns': [{**concern, 'targets': []}]}),
+            ('concern targets an unknown element: Small.ghost', {'concerns': [{**concern, 'proof_versions': {'Small.ghost': 0}}]}),
+            ('a concern names the elements whose proof it questions', {'concerns': [{**concern, 'proof_versions': {}}]}),
             ('concern.reason', {'concerns': [{**concern, 'reason': ''}]}),
             ('concern.evidence', {'concerns': [{k: v for k, v in concern.items() if k != 'evidence'}]}),
             ('duplicate id: gap', {'concerns': [concern, concern]}),
@@ -3895,7 +3897,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
              {'findings': [{**finding, 'concerns': ['c0/none']}]}),
             ('finding targets an unknown element: Small.ghost', {'findings': [{**finding, 'invalidates': ['Small.ghost']}]}),
             ('finding targets an unknown element: Small.ghost', {'findings': [{**finding, 'validates': ['Small.ghost']}]}),
-            ('finding reopens an unknown question: nope', {'findings': [{**finding, 'reopens': ['nope']}]}),
+            ('finding withdraws an unknown or inactive resolution: nope', {'findings': [{**finding, 'withdraws': ['nope']}]}),
             ('finding.accepted is Boolean', {'findings': [{**finding, 'accepted': 'yes'}]}),
             ('finding.accepted is Boolean', {'findings': [{**finding, 'accepted': True, 'validates': [], 'proof_versions': {}}]}),
         )
@@ -4016,9 +4018,9 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         session = self.install('sexamine', 'review', task)
         (session / 'output/feedback.md').write_text('Traced the root to its definitions.', encoding='utf-8')
         finding = {'concerns': [], 'status': 'confirmed', 'reason': 'The proof was not derived.',
-                   'invalidates': ['Small.root'], 'validates': [], 'reopens': ['op-scale'],
+                   'invalidates': ['Small.root'], 'validates': [], 'withdraws': [],
                    'proof_versions': {'Small.root': 0}}
-        concern = {'id': 'gap', 'targets': ['Small.root'], 'reason': 'The step is asserted.',
+        concern = {'id': 'gap', 'proof_versions': {'Small.root': 0}, 'reason': 'The step is asserted.',
                    'evidence': 'The record gives no derivation.'}
         good = {'feedback': 'feedback.md', 'findings': [finding], 'concerns': [concern]}
         self.assertEqual(self.review_errors(session, good), [])
@@ -4039,8 +4041,8 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             ('finding.status is one of cleared, confirmed, undetermined', {**good, 'findings': [{**finding, 'status': 'open'}]}),
             ('finding.concerns: array required', {**good, 'findings': [{k: v for k, v in finding.items() if k != 'concerns'}]}),
             ('finding targets an unknown element: Small.ghost', {**good, 'findings': [{**finding, 'invalidates': ['Small.ghost']}]}),
-            ('finding reopens an unknown question: nope', {**good, 'findings': [{**finding, 'reopens': ['nope']}]}),
-            ('concern targets an unknown element: Small.ghost', {**good, 'concerns': [{**concern, 'targets': ['Small.ghost']}]}),
+            ('finding withdraws an unknown or inactive resolution: nope', {**good, 'findings': [{**finding, 'withdraws': ['nope']}]}),
+            ('concern targets an unknown element: Small.ghost', {**good, 'concerns': [{**concern, 'proof_versions': {'Small.ghost': 0}}]}),
         )
         for message, assessment in cases:
             with self.subTest(message=message):

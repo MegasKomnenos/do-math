@@ -72,12 +72,12 @@ class CleanupTests(BrokerFixture):
 
     def setUp(self):
         super().setUp()
-        runtime_support.write_json(self.instance / 'instance.json', {'schema': 3, 'library': 'Lib'})
+        runtime_support.write_json(self.instance / 'instance.json', {'schema': 4, 'library': 'Lib'})
         (self.instance / 'control').mkdir()
 
     def write_runner_state(self, ends):
         runtime_support.write_json(self.instance / 'runner/state.json', {
-            'schema': 3,
+            'schema': 4,
             'sessions': {sid: {'id': sid, 'job': 'job-' + sid, 'status': status, 'cli': None}
                          for sid, (status, _, _) in ends.items()},
             'jobs': {'job-' + sid: {'pipeline': 'pipe-' + sid, 'status': status}

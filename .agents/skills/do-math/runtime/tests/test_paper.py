@@ -1009,6 +1009,28 @@ class ManuscriptTests(PaperCase):
         found = paper.machine_findings(self.found, plan, {**PARTS, **changed})
         return ' | '.join(finding['problem'] for finding in found)
 
+    def test_a_changed_domain_invalidates_the_judgment_even_when_the_lemma_is_unchanged(self):
+        run = paper.Paper(self.read_from, self.out, TEX, {})
+        run.materials = self.found
+        run.take_plan(PLAN, STUDY)
+        self.out.mkdir()
+        run.keep({**PARTS, 'intro': 'Let S consist of the positive integers.\n' + INTRO})
+        rows = run.assemble()[2]
+        run.compared = run.kept_verdicts(SAME, rows)
+
+        def verdicts():
+            return [row['comparison']['verdict'] for row in run.assemble()[2]]
+
+        self.assertEqual(verdicts(), ['same'] * 3)
+        original = run.parts['intro']
+        run.parts['intro'] = original.replace('positive integers', 'nonnegative integers')
+        self.assertEqual(verdicts(), ['not compared'] * 3)
+        run.parts['intro'] = original
+        run.authors = [{'name': 'Another author'}]
+        self.assertEqual(verdicts(), ['same'] * 3)
+        run.materials['elements'][0]['statement'] = 'A revised definition.'
+        self.assertEqual(verdicts(), ['not compared'] * 3)
+
     def test_the_formula_that_several_sections_use_stands_in_the_section_that_the_plan_names(self):
         display = {'label': 'eq:tools-gain', 'section': 'tools', 'element': 'Small.oddSum_succ',
                    'formula': 'S_{n+1} = S_n + (2n + 1)', 'used_in': ['proof']}
@@ -1081,6 +1103,20 @@ class ManuscriptTests(PaperCase):
         for name, first, last in spans:
             self.assertEqual(lines[first - 1:last], paper.part_lines(PARTS[name]))
         self.assertEqual(paper.part_at(spans, lines.index('Expand the right-hand side.') + 2), 'tools')
+
+    def test_citation_keys_are_distinct_from_the_words_a_reader_sees(self):
+        self.found['bibliography_keys'].append('Small.oddSum')
+        self.assertEqual(self.problems(proof=PROOF + r'See \cite[p.~4]{Small.oddSum,euclid}.'), '')
+        self.assertIn('replace these Lean identifiers', self.problems(proof=PROOF + r'\cite[Small.oddSum]{euclid}'))
+        self.assertIn('missing from references.bib', self.problems(proof=PROOF + r'\cite{Small.Step}'))
+
+    def test_a_citation_in_a_heading_alone_needs_a_bibliography(self):
+        plan = copy.deepcopy(PLAN)
+        plan['sections'][0]['title'] += r' \cite{euclid}'
+        tex, _ = paper.assemble(plan, {k: 'Text.' for k in PARTS})
+        self.assertIn(r'\bibliography{references}', tex)
+        plan['sections'][0]['title'] += r' \cite{missing}'
+        self.assertIn("cites 'missing'", ' '.join(paper.check_plan(self.found, plan, [])))
 
     def test_lean_names_of_the_canon_are_found_anywhere_in_a_part(self):
         self.assertIn('tools: replace these Lean identifiers with mathematical names: Small.oddSum_succ (method, '
@@ -1974,7 +2010,7 @@ class RunTests(PaperCase):
         script['repair:wide'] = [{'output/proof.tex': PROOF + '\\[ a = b \\]\n'}]
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [], 'Read with the proof before it.')], [])}]
         self.assertEqual(self.run_paper(script, open_findings='1'), 0)
-        self.assertEqual(self.kinds(launched), [('repair', 'wide-proof'), ('changes', None), ('cover', 'proof'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('repair', 'wide-proof'), ('changes', None), *COMPARED, ('cover', 'proof'), *PLACED])
         given = read_json(self.folder(self.calls('changes')[0]) / 'changes.json')
         self.assertEqual((given['findings'], [(c['part'], c['before'], c['after'], c['findings']) for c in given['changes']]),
                          ([], [('proof', f'\\[ a = b \\] % wide, attempt {paper.REPAIR_ROUNDS - 1}', '\\[ a = b \\]', [])]))
@@ -2197,7 +2233,7 @@ class RunTests(PaperCase):
         # A caller that bounds its sessions gives the pass its gate, and the repair sessions are launched under it.
         gate = Mock(wraps=threading.BoundedSemaphore(1))
         self.assertEqual(self.run_paper(script, tex=failing, only=True, gate=gate), 2)
-        self.assertEqual([item['check'] for item in self.events('end')[-1]['open']], [paper.TYPESETTING])
+        self.assertEqual([item['check'] for item in self.events('end')[-1]['open']], [paper.TYPESETTING, paper.UNCOMPARED])
         self.assertTrue(gate.acquire.called)
         # The pass that left the manuscript failing only typeset it, and the log says so: typeset_only was tried.
         self.assertFalse(paper.typeset_untried(read_json(self.out / 'log.json')))
@@ -2209,9 +2245,11 @@ class RunTests(PaperCase):
         with self.assertRaisesRegex(paper.Stop, r'A later pass on the finished manuscript in .* failed machine '
                                                 r'checks or typesetting after repairs\. Retry with --typeset-only'):
             self.run_paper(script, open_findings='all')
-        self.assertEqual(self.run_paper(script, only=True), 0)
-        self.assertEqual(self.events('end')[-1]['status'], 'complete')
+        self.assertEqual(self.run_paper(script, only=True), 2)
+        self.assertEqual([item['check'] for item in self.events('end')[-1]['open']], [paper.UNCOMPARED])
         self.assertTrue((self.out / 'paper.pdf').is_file())
+        self.assertEqual(self.run_paper(script, open_findings='all'), 0)
+        self.assert_standard_comparisons()
 
     def test_a_statement_that_a_repair_changes_while_typesetting_later_is_reported_as_not_compared(self):
         # The run was made without TeX and typeset later, and the repair of the LaTeX changed the second lemma.
@@ -2223,24 +2261,24 @@ class RunTests(PaperCase):
         self.assert_placements_from_good()
         self.assertTrue((self.out / 'paper.pdf').is_file())
         rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same', 'same', 'not compared'])
+        self.assertEqual([r['comparison']['verdict'] for r in rows], ['not compared'] * 3)
         end = self.events('end')[-1]
         self.assertEqual((end['status'], [item['check'] for item in end['open']]), ('open_findings', [paper.UNCOMPARED]))
-        self.assertEqual([problem['label'] for problem in end['open'][0]['problems']], ['lem:square'])
+        self.assertEqual([problem['label'] for problem in end['open'][0]['problems']], list(LABELS))
         # Typesetting it once more finds the same statement without a verdict and reports it once.
         self.assertEqual(self.run_paper(script, only=True), 2)
         end = self.events('end')[-1]
         self.assertEqual([(item['check'], [problem['label'] for problem in item['problems']]) for item in end['open']],
-                         [(paper.UNCOMPARED, ['lem:square'])])
+                         [(paper.UNCOMPARED, list(LABELS))])
         # A caller with nobody to ask closes what is open: the statement is compared with its element, once, and
         # nothing is left open. The pass that typeset the manuscript has looked for the elements without a number,
         # and no part has changed since, so they are not looked for again.
         launched = len(self.calls())
         closing = good()
-        closing['compare:tools'] = [{'output/comparison.json': json.dumps(SAME[2:])}]
+
         self.assertEqual(self.close(closing), 0)
-        self.assertEqual(self.kinds(launched), [('compare', 'tools')])
-        self.assertEqual([s['label'] for s in read_json(self.folder(self.calls('compare')[-1]) / 'statements.json')], ['lem:square'])
+        self.assertEqual(self.kinds(launched), COMPARED)
+        self.assertEqual([s['label'] for s in read_json(self.folder(self.calls('compare')[-1]) / 'statements.json')], list(LABELS[1:]))
         self.assert_standard_comparisons()
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
@@ -3578,11 +3616,13 @@ class OpenFindingsTests(PaperCase):
         # Acting on the third finding alone: the session of its section repairs it narrowly, and a session reads the change.
         cut = self.off.replace('\n' + SHARP + '\n', '')
         script = good()
+        script['compare:tools'] = [{'output/comparison.json': json.dumps(
+            [SAME[1], {**SAME[2], 'verdict': 'differs', 'difference': self.DIFFERENCE}])}]
         script['repair:narrow-coverage-tools'] = [{'output/tools.tex': cut, 'output/response.json': answered('The sentence is cut.')}]
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [3], 'Nothing after it rests on the sentence.')], [(3, True, '')])}]
         self.assertEqual(self.run_paper(script, open_findings='3'), 2)
         # The pass changed the section `tools`, so its running text is compared with the elements afterwards.
-        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), *COMPARED, ('cover', 'tools'), *PLACED])
         repair = self.calls()[launched]
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), [{**REPORTED, 'open_because': self.kept}])
         self.assertIn('Keep this repair narrow. Change only the passages named in the findings', repair['prompt'])
@@ -3593,8 +3633,8 @@ class OpenFindingsTests(PaperCase):
         self.assertEqual((end['status'], end['open']), ('open_findings', [self.left[0], {
             'check': paper.COVERAGE, 'after_repairs': 2, 'problems': [{**self.PARITY_REPORTED, 'open_because': self.kept}]}]))
         self.assert_event_fields('open findings', 0, chosen=[3], listed=3)
-        # No statement changed, so none was compared; the one that differs still does.
-        self.assertEqual(len(self.events('comparison')), paper.COMPARISON_ROUNDS)
+        # The changed context was checked, and the reader confirmed the same difference.
+        self.assertEqual(len(self.events('comparison')), paper.COMPARISON_ROUNDS + 1)
         self.assertEqual(read_json(self.out / 'state.json')['narrow'], None)
         launched = len(self.calls())
         # Acting on all that is left: the statement that differs, which the session of its section corrects, and the
@@ -3605,10 +3645,10 @@ class OpenFindingsTests(PaperCase):
         script['repair:narrow-coverage-intro'] = [{'output/intro.tex': INTRO, 'output/response.json': answers('revised')}]
         script['changes'] = [{'output/verdicts.json': verdicts(
             [(True, [2], 'Nothing after it rests on the sentence.'), (True, [1], 'Read with its proof.')], [(1, True, ''), (2, True, '')])}]
-        script['compare:tools'] = [{'output/comparison.json': json.dumps(SAME[2:])}]
+
         self.assertEqual(self.run_paper(script, open_findings='all'), 0)
         self.assertEqual(self.kinds(launched), [('repair', 'narrow-comparison-tools'), ('repair', 'narrow-coverage-intro'),
-                                                ('changes', None), ('compare', 'tools'), ('cover', 'intro'), ('cover', 'tools'),
+                                                ('changes', None), *COMPARED, ('cover', 'intro'), ('cover', 'tools'),
                                                 *PLACED])
         corrected = self.calls()[launched]
         self.assertEqual(read_json(self.folder(corrected) / 'findings.json'), [{'label': 'lem:square', 'difference': self.DIFFERENCE}])
@@ -3617,11 +3657,11 @@ class OpenFindingsTests(PaperCase):
         given = read_json(self.folder(self.calls('changes')[-1]) / 'changes.json')
         self.assertEqual([(c['part'], c['findings']) for c in given['changes']], [('intro', [2]), ('tools', [1])])
         self.assertEqual([(f['finding'], f['check']) for f in given['findings']], [(1, paper.COMPARISON), (2, paper.COVERAGE)])
-        # Only the statement whose text changed is compared, by a session that is told so.
+        # The reader checks both lemmas against the revised manuscript.
         compared = self.calls('compare')[-1]
-        self.assertEqual([s['label'] for s in read_json(self.folder(compared) / 'statements.json')], ['lem:square'])
+        self.assertEqual([s['label'] for s in read_json(self.folder(compared) / 'statements.json')], list(LABELS[1:]))
         self.assertIn('lists only statements in this section without a current comparison', compared['prompt'])
-        self.assert_event_fields('comparison', -1, statements=['lem:square'], differing=[])
+        self.assert_event_fields('comparison', -1, statements=list(LABELS), differing=[])
         self.assert_standard_comparisons()
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
@@ -3641,12 +3681,12 @@ class OpenFindingsTests(PaperCase):
                                                      'output/response.json': answers('revised')}]
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], 'Read with its proof.')], [(1, True, '')])}]
         still = 'The manuscript has k^2 + 2k + 0 = (k + 1)^2.'
-        script['compare:tools'] = [{'output/comparison.json': json.dumps([{**SAME[2], 'verdict': 'differs', 'difference': still}])}]
+        script['compare:tools'] = [{'output/comparison.json': json.dumps([SAME[1], {**SAME[2], 'verdict': 'differs', 'difference': still}])}]
         # The pass changed the section `tools`, so its running text is compared once more, and the sentence at its
         # end is reported again.
         script['cover:tools'] = [{}, {'output/coverage.json': json.dumps([UNCOVERED])}]
         self.assertEqual(self.run_paper(script, open_findings='1'), 2)
-        self.assertEqual(self.kinds(launched), [('repair', 'narrow-comparison-tools'), ('changes', None), ('compare', 'tools'),
+        self.assertEqual(self.kinds(launched), [('repair', 'narrow-comparison-tools'), ('changes', None), *COMPARED,
                                                 ('cover', 'tools'), *PLACED])
         # It is not repaired again in the same pass: it is open with the difference that was found now. The sentences
         # that were not chosen are open as they were.
@@ -3667,9 +3707,9 @@ class OpenFindingsTests(PaperCase):
         # Acting on it compares the statement, once. It differs, and it is open as a statement that was changed after
         # the comparisons had ended: no repair of this pass changed it, and none follows the comparison.
         late = 'The manuscript has the identity for positive $k$ only.'
-        script['compare:tools'] = [{'output/comparison.json': json.dumps([{**SAME[2], 'verdict': 'differs', 'difference': late}])}]
-        self.assertEqual(self.run_paper(script, open_findings='1'), 2)
-        self.assertEqual(self.kinds(launched), [('compare', 'tools')])
+        script['compare:tools'] = [{'output/comparison.json': json.dumps([SAME[1], {**SAME[2], 'verdict': 'differs', 'difference': late}])}]
+        self.assertEqual(self.run_paper(script, open_findings='all'), 2)
+        self.assertEqual(self.kinds(launched), COMPARED)
         self.assertEqual(self.events('end')[-1]['open'], [{
             'check': paper.COMPARISON, 'after_repairs': 0,
             'problems': [{'label': 'lem:square', 'difference': late, 'open_because': paper.DIFFERS_LATE}]}])
@@ -3695,12 +3735,14 @@ class OpenFindingsTests(PaperCase):
         with self.assertRaisesRegex(paper.Stop, r'A pass on open findings in .* was interrupted\. Use --resume to '
                                                 r'finish that pass before running --typeset-only\.'):
             self.run_paper(script, only=True)
+        script['compare:tools'] = [{'output/comparison.json': json.dumps(
+            [SAME[1], {**SAME[2], 'verdict': 'differs', 'difference': self.DIFFERENCE}])}]
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [2], 'Nothing after it rests on the sentence.')], [(2, True, '')])}]
         self.assertEqual(self.run_paper(script, resume=True), 2)
         # The repair is not made again: the changes are read, the running text of the section that changed is
         # compared, and the run ends anew. The statement that differs was not chosen and is open as it was; the
         # finding that the repair kept is open with the new reason.
-        self.assertEqual(self.kinds(launched), [('changes', None), ('cover', 'intro'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('changes', None), *COMPARED, ('cover', 'intro'), *PLACED])
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('open_findings', [self.left[0], {
             'check': paper.COVERAGE, 'after_repairs': 2,
@@ -4638,7 +4680,7 @@ class FromDraftTests(PaperCase):
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], '')], [(1, True, '')])}]
         self.assertEqual(self.run_paper(script, from_draft=folder), 0)
         self.assertEqual(self.kinds(6), [*COMPARED, ('cover', 'intro'), ('repair', 'narrow-coverage-intro'), ('changes', None),
-                                         ('cover', 'intro'), ('place', None)])
+                                         ('cover', 'intro'), ('place', None), *COMPARED])
         # The session that compares the running text has the words of the cited works and is told what they are for.
         covering = self.calls('cover')[0]
         self.assertTrue({'attributions.json', 'references.bib'} <= set(covering['given']))
@@ -5252,7 +5294,7 @@ class ResolveTests(PaperCase):
         self.assertEqual(self.kinds(4), [
             ('read', None), ('repair', 'narrow-reading-tools'), ('likeness', None), ('likeness', None), *COMPARED,
             ('resolve', None), ('resolve', None), ('read', None), ('repair', 'narrow-reading-proof'),
-            ('compare', 'proof'), ('cover', 'intro'), ('cover', 'proof'), *PLACED])
+            ('compare', 'intro'), ('compare', 'proof'), ('cover', 'intro'), ('cover', 'proof'), *PLACED])
         # The resolving session has what a repair of the whole manuscript has, and every open finding of the readings
         # with the reason it was left open. It is a session of the model that writes.
         first, second = self.calls('resolve')
@@ -5288,8 +5330,8 @@ class ResolveTests(PaperCase):
         self.assertEqual([(r['number'], r['label'], r['comparison']['verdict']) for r in correspondence['statements']],
                          [('Theorem 1.1', 'thm:main', 'same'), ('Lemma 2.1', 'lem:square', 'same')])
         self.assertEqual({o['element']: o['treatment'] for o in correspondence['others']}['Small.oddSum_mono'], 'absorbed')
-        # The verdict of the statement that stands as it was compared is kept. The lemma that was reworded is compared
-        # before the running text, alone; the lemma that lost its number has no verdict any more.
+        # The merger changes the context of both numbered results. The dropped label has no verdict.
+        self.assertEqual([call['section'] for call in self.calls('compare')[-2:]], ['intro', 'proof'])
         compared = self.calls('compare')[-1]
         self.assertEqual([s['label'] for s in read_json(self.folder(compared) / 'statements.json')], ['lem:square'])
         self.assertEqual(sorted(read_json(self.out / 'state.json')['compared']), ['lem:square', 'thm:main'])
@@ -5340,7 +5382,7 @@ class ResolveTests(PaperCase):
             self.assertEqual(self.run_paper(again, resume=True), 0)
         # The resolving session is not launched again: what it returned is put in place, and the run goes on with
         # the reading, the comparison of the reworded lemma and the comparison of the running text.
-        self.assertEqual(self.kinds(launched), [('read', None), ('compare', 'proof'), ('cover', 'intro'), ('cover', 'proof'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('read', None), ('compare', 'intro'), ('compare', 'proof'), ('cover', 'intro'), ('cover', 'proof'), *PLACED])
         self.assertEqual(read_json(self.out / 'plan.json'), JOINED_PLAN)
         self.assertEqual(sorted(path.name for path in (self.out / 'parts').iterdir()), ['abstract.tex', 'intro.tex', 'proof.tex'])
         self.assertEqual(self.part('proof'), JOINED_PROOF)
@@ -5359,7 +5401,7 @@ class ResolveTests(PaperCase):
 
         def interrupt(run, name, **fields):
             event(run, name, **fields)
-            if name == 'comparison' and fields.get('statements') == ['lem:square']:
+            if name == 'comparison' and fields.get('statements') == ['thm:main', 'lem:square']:
                 raise KeyboardInterrupt
 
         with patch('paper.READING_ROUNDS', 1):
@@ -5428,7 +5470,7 @@ class ResolveTests(PaperCase):
         # The session changed no part and the repair that followed it changed one, so the manuscript is read again.
         self.assertEqual(self.kinds(4), [('read', None), ('repair', 'narrow-reading-tools'), ('likeness', None),
                                          ('likeness', None), *COMPARED, ('resolve', None), ('repair', 'machine-tools'),
-                                         ('read', None), *COVERED, *PLACED])
+                                         ('read', None), *COMPARED, *COVERED, *PLACED])
         resolved = self.events('resolve')[0]
         self.assertEqual((resolved['changed'], resolved['removed'], resolved['plan']), ([], [], True))
         reread = self.calls('read')[-1]
@@ -5595,7 +5637,7 @@ class CoverageTests(PaperCase):
         self.assertEqual(self.run_paper(script), 0)
         self.assertEqual(self.kinds(7), [*COMPARED, ('cover', 'intro'), ('cover', 'intro'), ('cover', 'tools'), ('cover', 'tools'),
                                          ('repair', 'narrow-coverage-tools'), ('changes', None),
-                                         ('cover', 'tools'), ('cover', 'tools'), *PLACED])
+                                         ('cover', 'tools'), ('cover', 'tools'), *PLACED, *COMPARED])
         # The session of a section has the running text of the section as a list, the records in full of the
         # section's elements and every other element by what it says, and the manuscript.
         again, covering, requoted = self.calls('cover')[1:4]
@@ -5671,7 +5713,7 @@ class CoverageTests(PaperCase):
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], 'Read with the lemma before it.')], [(1, True, '')])}]
         script['cover:tools'] = [{}, {'output/coverage.json': json.dumps([still])}]
         self.assertEqual(self.run_paper(script, open_findings='all'), 2)
-        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), *COMPARED, ('cover', 'tools'), *PLACED])
         repair = self.calls()[launched]
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), left[0]['problems'])
         self.assertIn('Where "open_because" appears, it explains why the finding remains open.', repair['prompt'])
@@ -5714,7 +5756,7 @@ class CoverageTests(PaperCase):
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], 'Nothing after it rests on the sentence.')], [(1, True, '')])}]
         script['cover:tools'] = [{'output/coverage.json': json.dumps([{**second, 'entry': 2}])}]
         self.assertEqual(self.run_paper(script, open_findings='1'), 2)
-        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), *COMPARED, ('cover', 'tools'), *PLACED])
         self.assertEqual(self.events('end')[-1]['open'], [{'check': paper.COVERAGE, 'after_repairs': 2, 'problems': [
             {**REPORTED, 'quote': even, 'asserts': second['asserts'], 'difference': second['difference'],
              'open_because': paper.KEPT + 'kept 2'}]}])
@@ -5732,7 +5774,7 @@ class CoverageTests(PaperCase):
         script['cover:tools'] = [{'output/coverage.json': json.dumps([still])}]
         self.assertEqual(self.close(script), 0)
         # The section that the repair changed is compared with the elements once, and no repair follows.
-        self.assertEqual(self.kinds(launched), [('remove', None), ('repair', 'machine-tools'), ('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('remove', None), ('repair', 'machine-tools'), *COMPARED, ('cover', 'tools'), *PLACED])
         self.assertEqual(self.part('tools'), TOOLS + '\n' + added + '\n')
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
@@ -5775,7 +5817,7 @@ class CoverageTests(PaperCase):
         self.assertEqual(self.close(script), 0)
         self.assertEqual((self.events('repair')[-1]['changed'], self.part('proof')), (['proof'], PROOF))
         # The section has no running text, so no session compares it, and the log receives no `coverage` event.
-        self.assertEqual(self.kinds(launched), [('remove', None), ('repair', 'machine-proof'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('remove', None), ('repair', 'machine-proof'), *COMPARED, *PLACED])
         self.assertEqual(self.events('coverage'), compared)
 
     def test_what_one_repair_left_uncovered_is_taken_out_and_the_run_ends_without_a_person(self):
@@ -5786,7 +5828,7 @@ class CoverageTests(PaperCase):
         script['remove'] = [{'output/tools.tex': TOOLS_SHARP.replace('this bound is sharp', 'equality holds for some $n$')},
                             {'output/tools.tex': TOOLS}]
         self.assertEqual(self.close(script), 0)
-        self.assertEqual(self.kinds(launched), [('remove', None), ('remove', None), *PLACED])
+        self.assertEqual(self.kinds(launched), [('remove', None), ('remove', None), *COMPARED, *PLACED])
         first, second = self.calls('remove')
         self.assertEqual(read_json(self.folder(first) / 'removals.json'), [
             {'number': 1, 'part': 'tools', **{key: REPORTED[key] for key in ('where', 'quote', 'asserts', 'nearest')}}])
@@ -5821,7 +5863,7 @@ class CoverageTests(PaperCase):
         # The finding stays open beside the typesetting, and the pass does not say that it closed it.
         end = self.events('end')[-1]
         self.assertEqual(([item['check'] for item in end['open']], 'closed' in end),
-                         ([paper.COVERAGE, paper.TYPESETTING], False))
+                         ([paper.COVERAGE, paper.TYPESETTING, paper.UNCOMPARED], False))
         self.assertFalse((self.out / 'paper.pdf').exists())
         self.assertTrue(paper.typeset_untried(read_json(self.out / 'log.json')))
         # Typesetting the manuscript again repairs it and leaves open what was open before the closing pass.
@@ -5829,12 +5871,14 @@ class CoverageTests(PaperCase):
         script['repair:typeset'] = [{'output/tools.tex': TOOLS}]
         self.assertEqual(self.run_paper(script, only=True), 2)
         self.assertEqual(self.kinds(launched), [('repair', 'typeset'), *PLACED])
-        self.assertEqual(self.events('end')[-1]['open'], left)
+        after = self.events('end')[-1]['open']
+        self.assertEqual(after[:-1], left)
+        self.assertEqual(after[-1]['check'], paper.UNCOMPARED)
         # The next closing pass finds the sentence gone and launches no session to remove it. It compares the section
         # that the repairs of the LaTeX changed with the elements, and the run ends with nothing open.
         launched = len(self.calls())
         self.assertEqual(self.close(good()), 0)
-        self.assertEqual(self.kinds(launched), [('cover', 'tools')])
+        self.assertEqual(self.kinds(launched), [*COMPARED, ('cover', 'tools')])
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open'], end['closed']), ('complete', [], [{'kind': 'removed', **REPORTED}]))
         self.assertTrue((self.out / 'paper.pdf').is_file())
@@ -5860,9 +5904,9 @@ class CoverageTests(PaperCase):
         script = good()
         # The first session leaves the statement as it was. The second restates it.
         script['restate'] = [{'output/tools.tex': off + '\n% a comment\n'}, {'output/tools.tex': TOOLS}]
-        script['compare:tools'] = [{'output/comparison.json': json.dumps([SAME[2]])}]
+
         self.assertEqual(self.close(script), 0)
-        self.assertEqual(self.kinds(launched), [('restate', None), ('restate', None), ('compare', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('restate', None), ('restate', None), *COMPARED, *PLACED])
         first, second = self.calls('restate')
         given = read_json(self.folder(first) / 'statements.json')
         self.assertEqual([(entry['label'], entry['difference']) for entry in given], [('lem:square', difference)])
@@ -5897,9 +5941,9 @@ class CoverageTests(PaperCase):
         self.assertEqual(self.run_paper(script), 2)
         launched = len(self.calls())
         script['restate'] = [{'output/tools.tex': tools}]
-        script['compare:tools'].append({'output/comparison.json': json.dumps([SAME[1]])})
+        script['compare:tools'].append({'output/comparison.json': json.dumps(SAME[1:])})
         self.assertEqual(self.close(script), 0)
-        self.assertEqual(self.kinds(launched), [('restate', None), ('compare', 'tools'), ('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('restate', None), *COMPARED, ('cover', 'tools'), *PLACED])
         entries = read_json(self.folder(self.calls('cover')[-1]) / 'text.json')
         self.assertIn(display, [entry['text'] for entry in entries])
 
@@ -5936,12 +5980,9 @@ class CoverageTests(PaperCase):
         self.assertEqual([(entry['kind'], entry['label'], entry['verdict'])
                           for entry in read_json(self.out / 'state.json')['closed']],
                          [('restated', 'lem:square', 'not compared')])
-        # The continued run ends with the statement not compared. The pass that follows compares it, restates
-        # nothing a second time, and records the restatement with its texts and the verdict.
+        # Resuming completes the final comparison and records both texts without restating the lemma again.
         again = good()
-        again['compare:tools'] = [{'output/comparison.json': json.dumps([SAME[2]])}]
-        self.assertEqual(self.run_paper(again, resume=True), 2)
-        self.assertEqual(self.close(again), 0)
+        self.assertEqual(self.run_paper(again, resume=True), 0)
         self.assertEqual(len(self.calls('restate')), 1)
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
@@ -5954,7 +5995,7 @@ class CoverageTests(PaperCase):
         _, off = self.differing()
         script = good()
         script['restate'] = [{'output/tools.tex': TOOLS}]
-        script['compare:tools'] = [{'output/comparison.json': json.dumps([SAME[2]])}]
+
         # The pass is stopped when it has recorded the restatement and before the part has received the new text.
         with patch.object(paper.Paper, 'keep', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.close(script)
@@ -5994,7 +6035,7 @@ class CoverageTests(PaperCase):
         self.assertEqual(len(self.calls()), launched)
         # The repair and the reading of its change are not made again: the section is compared, and the run ends.
         self.assertEqual(self.run_paper(again, resume=True), 0)
-        self.assertEqual(self.kinds(launched), [('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('cover', 'tools'), *PLACED, *COMPARED])
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
         self.assertEqual(read_json(self.out / 'state.json')['narrow'], None)
@@ -6027,7 +6068,7 @@ class CoverageTests(PaperCase):
                          [{'finding': 1, 'action': 'revised', 'moved': True, 'note': 'Into the proof of the second lemma.'}])
         self.assertEqual(self.kinds(7), [*COMPARED, *COVERED, ('repair', 'narrow-coverage-tools'),
                                          ('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'),
-                                         ('place', None)])
+                                         ('place', None), *COMPARED])
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
         # A repair of findings of another kind has two answers.
@@ -6104,7 +6145,7 @@ class PlacementTests(PaperCase):
         # The first session answers for two of the three elements.
         script['place'] = [{'output/placement.json': json.dumps(found[:2])}, {'output/placement.json': json.dumps(found)}]
         self.assertEqual(self.run_paper(script), 0)
-        self.assertEqual(self.kinds()[-3:], [('cover', 'tools'), ('place', None), ('place', None)])
+        self.assertEqual(self.kinds()[-5:], [('cover', 'tools'), ('place', None), ('place', None), *COMPARED])
         first, second = self.calls('place')
         self.assert_independent_retry(second, 'output/placement.json has one object for each entry of placed.json')
         self.assertNotIn('## Retrying this task', first['prompt'])
@@ -6147,7 +6188,7 @@ class PlacementTests(PaperCase):
         script = good()
         script['remove'] = [{'output/tools.tex': TOOLS}]
         self.assertEqual(self.close(script), 0)
-        self.assertEqual(self.kinds()[-2:], [('remove', None), ('place', None)])
+        self.assertEqual(self.kinds()[-4:], [('remove', None), *COMPARED, ('place', None)])
         self.assert_placements_from_good()
 
     def test_a_closing_pass_stopped_in_the_check_makes_it_when_the_run_is_continued(self):
@@ -6267,12 +6308,11 @@ class SafeguardTests(PaperCase):
         script['repair:typeset'] = [{'output/tools.tex': TOOLS}]
         self.assertEqual(self.run_paper(script, only=True), 2)
         rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertIn('not_done', rows[1]['comparison'])
-        self.assertEqual(rows[2]['comparison'], {'verdict': 'not compared'})
+        self.assertEqual([row['comparison'] for row in rows], [{'verdict': 'not compared'}] * 3)
         end = self.events('end')[-1]
-        self.assertEqual([e['about'] for e in end['not_done']], ['lem:increasing'])
-        self.assertEqual(end['open'], [{'check': paper.UNCOMPARED, 'after_repairs': 0,
-                                       'problems': [{'label': 'lem:square', 'number': 'Lemma 2.2'}]}])
+        self.assertNotIn('not_done', end)
+        self.assertEqual([e['check'] for e in end['open']], [paper.UNCOMPARED])
+        self.assertEqual([p['label'] for p in end['open'][0]['problems']], list(LABELS))
 
     def test_a_check_that_is_made_later_takes_the_record_away(self):
         script = good()

@@ -78,7 +78,7 @@ def write_canon(folder, rows):
     pairs.update({f"negation|{row['name']}|{row['refutes']}": True for row in rows if row.get('refutes')})
     for part in ('canon', 'knowledge/events', 'knowledge/changes/c1'):
         (folder / part).mkdir(parents=True, exist_ok=True)
-    write_json(folder / 'instance.json', {'schema': 3, 'root': 'Lib.root', 'library': 'Lib'})
+    write_json(folder / 'instance.json', {'schema': 4, 'root': 'Lib.root', 'library': 'Lib'})
     write_json(folder / 'settings.json', defaults())
     write_json(folder / 'canon/index.json', {'revision': 1, 'modules': {}, 'entries': entries, 'aux': {}, 'hidden': {},
                                              'pairs': pairs})
@@ -325,6 +325,21 @@ class Derivation(MapCase):
         self.assertEqual(self.ids(data), ['Lib.a', 'Lib.b', 'Lib.root'])
         for source in ('Lib.a', 'Lib.b'):
             self.assertEqual(self.edge(data, source, 'Lib.root')['via'], ['Lib.s'])
+
+    def test_map_keeps_the_cited_proof_even_when_the_step_is_folded(self):
+        def case(name):
+            return self.map([statement('Lib.root', 'unit', uses=[name]), statement('Lib.s', uses=['Lib.a']),
+                             statement('Lib.alt', uses=['Lib.b'], proves='Lib.s', standing='held'),
+                             statement('Lib.a', 'unit'), statement('Lib.b', 'unit')])
+        original, alternative = case('Lib.s'), case('Lib.alt')
+        self.assertEqual(original['edges'], alternative['edges'])
+        self.assertEqual(original['references']['Lib.root']['uses'], ['Lib.s'])
+        self.assertEqual(alternative['references']['Lib.root']['uses'], ['Lib.alt'])
+        self.assertEqual(alternative['references']['Lib.alt']['standing'], 'held')
+        self.assertEqual(alternative['references']['Lib.alt']['uses'], ['Lib.b'])
+        self.assertIn('Classical.choice', original['allowed_axioms'])
+        original['allowed_axioms'] = []
+        self.assertIn('Allowed axioms at this revision: none', draw.guide_of(original))
 
     def test_a_definition_that_is_a_unit_appears_with_the_statements_that_mention_it(self):
         data = self.map([
@@ -955,7 +970,7 @@ class Drawing(MapCase):
         write_json(instance / 'instance.json', {'schema': 1})
         with contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(depmap.main([str(instance), '--out', str(out)]), 2)
-        self.assertRegex(errors.getvalue(), r'^depmap: .*instance schema 3')
+        self.assertRegex(errors.getvalue(), r'^depmap: .*instance schema 4')
         self.assertFalse(out.exists())
 
 
@@ -1242,6 +1257,19 @@ class Page(MapCase):
                 self.assertGreater(page.evaluate(seen)['width'], whole / 2)
                 page.keyboard.press('0')
                 self.assertEqual(page.evaluate(seen)['width'], whole)
+
+                # Both proof routes appear in the overview. The detail must follow the one the root actually named.
+                folded = self.map([statement('Lib.root', 'unit', uses=['Lib.sAgain']),
+                                   statement('Lib.s', uses=['Lib.a']),
+                                   statement('Lib.sAgain', uses=['Lib.b'], proves='Lib.s'),
+                                   statement('Lib.a', 'unit'), statement('Lib.b', 'unit')])
+                depmap.write(folded, temp.name)
+                page.goto(address + '#node=Lib.root')
+                page.reload()
+                trace = page.locator('#content details').filter(has_text='Trace Lib.sAgain')
+                trace.locator('summary').click(timeout=4000)
+                trace.get_by_role('link', name='Lib.b', exact=True).click(timeout=4000)
+                self.assertEqual(page.evaluate(seen)['pick'], 'Lib.b')
                 self.assertEqual(errors, [])
             finally:
                 browser.close()

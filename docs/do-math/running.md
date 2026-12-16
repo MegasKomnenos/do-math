@@ -18,7 +18,7 @@ Use the installation that created the instance. Do this even for a `status` chec
 
 Look for the installation path you saved at launch. If you’ve already run sessions, you can also find it under `commands` in a recent `sessions/<id>/input.json`. Check your setup records and installation history to see whether the code at that path has changed.
 
-This guide covers instances with `schema` 3 in both `instance.json` and `runner/state.json`. The settings file uses schema 1. The schema number alone can’t identify the exact version.
+This guide covers instances with `schema` 4 in both `instance.json` and `runner/state.json`. The settings file uses schema 1. The schema number alone can’t identify the exact version.
 
 For an older run, keep the files and settings intact and follow the original instructions. The [archive guide](archive/README.md) explains how to restore the version preserved on 14 December 2026. If you can’t establish a match, inspect the files offline only.
 
@@ -100,8 +100,7 @@ C:/research-input/
   root.md
   settings.json
   canon/
-    lean/OddSum/Defs.lean
-    lean/OddSum/Root.lean
+    Challenge.lean
     records/OddSum/oddSum.md
     records/OddSum/sum_eq_square.md
 ```
@@ -116,7 +115,7 @@ odd numbers is n squared. The empty sum is zero. For n = 3 and n = 4
 the sums are 9 and 16.
 ```
 
-In `canon/lean/OddSum/Defs.lean`, define the sum and check it in two ways. First compare the function with known values, as in `oddSum 4 = 16`. Then check the proposed formula in the same cases, as in `oddSum 4 = 4 * 4`.
+In `canon/Challenge.lean`, define the sum and check it in two ways. First compare the function with known values, as in `oddSum 4 = 16`. Then check the proposed formula in the same cases, as in `oddSum 4 = 4 * 4`.
 
 Prove each `example` directly. Using the unfinished theorem would make the check depend on the very claim you’re testing. A wrong value can stop compilation and alert you to an indexing mistake. Passing these checks establishes only the cases you tried.
 
@@ -141,37 +140,25 @@ example : oddSum 3 = 3 * 3 := by decide
 example : oddSum 4 = 4 * 4 := by decide
 
 end OddSum
-```
+end
 
-For a theorem with hypotheses, check that they describe the cases you intend. If you know an example that satisfies all of them, check it in Lean. A mistake in the hypotheses could rule out every case you meant to include. If you don’t know whether such an example exists, say so. Its existence may itself be part of the problem.
-
-In `canon/lean/OddSum/Root.lean`, state the root as a theorem. Leave the proof open with `by sorry`. Lean can compile the declaration before anyone has supplied a proof.
-
-```lean
-module
-
-public import OddSum.Defs
-
-@[expose] public section
-
-namespace OddSum
-
+-- do-math: root
 /-- The sum of the first `n` odd numbers is the square of `n`. -/
-theorem sum_eq_square (n : Nat) : oddSum n = n * n := by
+public theorem OddSum.sum_eq_square (n : Nat) : OddSum.oddSum n = n * n := by
   sorry
-
-end OddSum
 ```
 
-For your own problem, choose one top-level library name. Avoid `Init`, `Lean`, `Std`, `Lake` and the top-level names of any libraries you import. Use only ASCII letters, digits and underscores in each component of a module path. Start each component with a letter or underscore. Avoid names that differ only in capitalization.
+Leave the root proof open with `by sorry`. Lean can compile the statement before anyone proves it. For a theorem with hypotheses, check that they describe the cases you intend. If you know an example that satisfies all of them, check it in Lean. A mistake in the hypotheses could rule out every case you meant to include.
 
-Follow the `module`, `public import` and `@[expose] public section` conventions above. Import only what each file needs. A broad import in a file of definitions can make every later module that uses them more expensive to compile.
+Use a qualified theorem name. The first component, here `OddSum`, names the library. Start it with a letter and use only ASCII letters, digits and underscores. Avoid `Challenge`, `Solution`, `Init`, `Lean`, `Std`, `Lake` and the top-level names of imported libraries.
 
-**Keep the root in its own module.** New lemmas can then import the definitions, and the root module can import those lemmas to prove the theorem. Putting the definitions in the root module could force the files to import each other, a cycle Lean won’t allow.
+If you need imports, put `public import` lines just after `module`. Specify any choice of operation or instance that affects the intended meaning. For example, if a set admits two orders and the theorem concerns a particular one, make that order explicit.
 
-Keep the root’s imports narrow. The runner locks every local module the root module imports, directly or indirectly. In these modules `init` rejects unfinished proofs, including private ones, and checks public theorems against the allowed axioms. Put work the researchers will need to edit outside those imports.
+Close the sections and namespaces before `-- do-math: root`. Put only the public root theorem below it. The runner turns the part above that line into `OddSum/Defs.lean` and the part below into `OddSum/Root.lean` with an import of the definitions. Researchers can use those definitions to prove lemmas and then import the lemmas to prove the root.
 
-If you may submit the result to a registry, check the [starting procedure](../../.claude/skills/do-math/operator/start.md) now for constraints on the combined challenge file.
+The definitions stay fixed. Complete all proofs above the marker, including private ones. The runner checks public theorems there against the allowed axioms. Put other work the researchers will need to edit in separate modules under `canon/lean/`.
+
+If you may submit the result to a registry, check the [limits on the challenge file](../../.claude/skills/do-math/operator/start.md#allow-for-a-possible-registry-submission).
 
 Keep kernel checking enabled. Don’t declare axioms, use `sorry` in a definition or include your own code that runs during compilation. This rules out `#eval`, `run_cmd` and custom elaborators in these files. The creation command enforces only some of the source conventions. Inspect the files yourself.
 
@@ -343,10 +330,10 @@ For an existing run, you can now [pause dispatch](#pause-or-end-a-run) or [check
 For a new run, choose a destination that doesn’t exist yet. Use a path outside other repositories or check that the enclosing repository ignores it. If you omit `--settings`, the program uses all the defaults, including the literature server.
 
 ```powershell
-python $runner init $instance --root C:/research-input/root.md --canon C:/research-input/canon --root-declaration OddSum.sum_eq_square --settings C:/research-input/settings.json
+python $runner init $instance --root C:/research-input/root.md --canon C:/research-input/canon --root-declaration OddSum.sum_eq_square --settings C:/research-input/settings.json --check-challenge
 ```
 
-If you intend to make a publication package, add `--check-challenge` to `init`. This also checks whether the initial modules can be compiled together as `Challenge.lean` with the same root proposition. Check for `challenge_checked: true` on success. The [package guide](../../.claude/skills/do-math/operator/package.md) explains how the combined file handles private names and what remains to check.
+Look for `challenge_checked: true`. The runner compiles `Challenge.lean` on its own and compares the root statement with the one in the research library. The [package command](../../.claude/skills/do-math/operator/package.md) uses the challenge from the first commit. Pass `--check-challenge` to require that file at initialization.
 
 Allow time for compilation. With Mathlib, this can take several minutes. By the time `init` exits with code 0, it has copied the files, written the full settings, extracted a structural index from the compiled library and made the first Git commit. Research hasn’t started yet.
 
@@ -496,7 +483,7 @@ The total in `usage.cost_usd` comes from the clients’ estimates and may differ
 
 Compare token counts separately for each provider. Codex includes cached input in its input count and reports no price. Claude counts cache reads separately.
 
-The total covers reported sessions, separately launched examinations and sub-reviews, searches and tests of the library’s index descriptions. The breakdowns by provider, model, role, purpose and kind of work all describe that same usage. Don’t add the search subtotal or count native subagents again if their parent already reported them.
+The total covers reported sessions, separately launched examinations and sub-reviews, searches and tests of the library’s index descriptions. The breakdowns by provider, model, role, purpose and kind of work all describe that same usage. Don’t add the search subtotal or count native subagents again if their parent already reported them. A shared search counts in full under the session that started it, even when other sessions used the results. A repair subtotal therefore won’t tell you what the repair alone cost.
 
 Paper and package sessions fall outside these totals. So do searches and description tests that use a separate `--out` folder.
 
@@ -643,7 +630,7 @@ Before preparing files for `questions`, `describe`, `submit` or `intake`, read [
 | `review` | Give at least one `--element NAME` or `--concern ID`. You can repeat either option. Use the optional `--reason TEXT` to tell the reviewer what to investigate. A comprehensive review checks the specified work and traces how other proofs use it. You can request a first review of a proof in the initial library even if no one has raised a concern. |
 | `organize` | Ask the organizer to study the investigation as a whole and update the account of the problem. |
 | `questions` | Use `--file FILE` to publish questions from JSON directly, without peer work or review. Identify an important part of the problem and explain what you’d like to understand about it and why. A question can invite exploration without specifying a result to prove. Check the wording on the frontier. You can’t withdraw a published question or count on an explorer taking it up. |
-| `describe` | Use `--folder DIR --reason TEXT` to publish index descriptions directly. Test them first. The command doesn’t check the test results. For `--revision N`, use the publication number `index` showed when you read the material. Check the published descriptions for omissions. |
+| `describe` | Test the descriptions first. Use `--folder DIR --reason TEXT --revision N` with the publication number `index` showed when you read them. The command can verify test results saved in this instance. Check which texts were published. |
 | `submit` | Use `--folder DIR --reason TEXT` to copy a report and supporting files for a peer. Later edits to your originals won’t reach the peer. Follow the submission through review and check what entered the library. |
 | `intake` | Give `--folder DIR` once per part, in dependency order, and `--reason TEXT` once for the submission. The parts go to peers in sequence. While `intake.held` is true, no new producer session can start, even to take over an earlier task. Existing conversations can continue across turns. |
 
@@ -802,7 +789,7 @@ If a recorded negation of the root has an accepted proof whose premises are all 
 
 The root and any such negation always have cards. Other statements and definitions normally get cards when their records say `weight: unit`. Each alternative proof of a displayed statement gets a separate card.
 
-The map groups intermediate steps on the links between cards. If the map folds a statement into a link, its alternative proofs stay with it even if their own records say `unit`. A link can include steps from different routes. Steps outside these links can disappear from the drawing.
+The map groups intermediate steps on the links between cards. If the map folds a statement into a link, its alternative proofs stay with it even if their own records say `unit`. A link can include steps from different routes. Steps outside these links can disappear from the drawing. To follow a particular argument, open the HTML details and expand **Used in the body**. This lists the declarations the author used, including the specific proof of a statement with alternatives.
 
 Use `--all` to include statements and definitions marked as units even if they’re unrelated to the root. For a complete list of indexed declarations, including steps missing from the map, use `python $canon list $instance`.
 
@@ -812,7 +799,7 @@ To see whether the map is current, compare the publication sequence the map comm
 
 On a saved map, `sequence` in `dependency_map.json` and “revision” in `dependency_map.svg` give the publication number. In both `dependency_map.json` and `canon/index.json`, the field `revision` identifies the last update to the structural index. A review can change a verdict without changing that index.
 
-Keep the list of allowed axioms with the map. Changing `lean.allowed_axioms` can change the formal status of a proof while both numbers stay the same. If the list has changed or you don’t know which list applied, draw the map from the instance again to see the current result.
+Compare `allowed_axioms` in the saved JSON with `lean.allowed_axioms` in the settings. A change can affect the formal status of a proof while both revision numbers stay the same. Draw the map from the instance again to see the current result.
 
 A statement card can summarize several proofs. In the JSON, `settled` and `formal` can both be true because one proof settles the claim and a different proof meets the Lean requirements. Check `proof_settled` and `proof_formal` on the same declaration. Check whether a conflict excludes the statement. Older maps can lack these details.
 
@@ -893,7 +880,7 @@ Match the numbers in `undone` to the `change` numbers in that event to see which
 
 Even if the report lists no open findings, a skipped comparison can leave a statement without a verdict. Check `not_done` in the final event and in `correspondence.json`. Read `not-done.json` if present.
 
-Look for `not done` events throughout `log.json` even if `not_done` is empty or absent. Compare each event’s `checks` list with the current results. A later check can clear a notice. If a statement stayed the same and the command skipped a repeat comparison, an earlier verdict can still stand.
+Look for `not done` events throughout `log.json` even if `not_done` is empty or absent. Compare each event’s `checks` list with the current results. A later check can clear a notice. If the manuscript, plan and mathematical records stayed the same and the command skipped a repeat comparison, an earlier verdict can still stand.
 
 For a paper written from a draft, check the draft’s own `log.json` too. If you can’t recover a log, say which part of the history you couldn’t check. See [the paper handover procedure](../../.claude/skills/do-math/operator/paper.md#read-and-hand-over-the-paper) for details.
 

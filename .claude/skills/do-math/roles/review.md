@@ -112,7 +112,7 @@ If you hand the task over, use `work/report.md` to tell your successor where to 
 
 Compare each Lean declaration with the record and the mathematics the author intended. Check the definitions, domains, hypotheses and quantifiers. For example, proving that each input has a witness of its own doesn’t establish that one witness works for every input.
 
-Check whether the hypotheses can hold together. Inconsistent hypotheses make an implication vacuously true. Look at the types Lean uses after coercion and check conventions at the boundaries, such as how subtraction works on natural numbers or where a sequence starts. Inspect the source for implicit arguments, notation and default values. Compiling a copy can help you see how Lean interpreted it.
+Check whether the hypotheses can hold together. Inconsistent hypotheses make an implication vacuously true. Look at the types Lean uses after coercion and check conventions at the boundaries, such as how subtraction works on natural numbers or where a sequence starts. Check what Lean inferred from notation, coercions and default arguments. If another instance could change a definition’s meaning, check that the author specified the intended one. When imports change, check the definitions in modules that inherit those imports too.
 
 For a proposed solution, check that the proof establishes the fixed root or its exact negation. Compare the Lean statement and definitions with the problem in words. If the runner reports a difference from the first commit, compare both revisions. If the words and Lean differ, give the operator a case that distinguishes the formulations and explain how the difference affects the result.
 
@@ -134,7 +134,7 @@ For a computation, check the inputs, arithmetic, range, code and actual output. 
 
 To judge a written argument, assume the named premises exactly as stated, even if some are open. Check whether the conclusion follows. Compare the premises the argument uses with those named in the Lean proof body.
 
-* For a proposed proof, find the declaration under `entries` in the frozen candidate’s `prepared.json`. Compare the theorems listed in `uses` with the premises of the argument. The list can also contain definitions. A name that appears only in `statement_uses` occurs in the type and doesn’t count as a proof dependency.
+* For a proposed proof, find the declaration under `entries` in the frozen candidate’s `prepared.json`. Compare `premises` with the argument. The runner follows `uses` through definitions as well. A reference confined to the type appears in `statement_uses` and doesn’t count as a proof dependency.
 * For a published proof, read the current record and the output of `view <element> --part source` and `list --uses <element>`. If the proof has changed, use its history to identify which argument the assignment concerns.
 
 If a premise is missing, the runner may count a conclusion as settled even while part of its support is open. Name the omitted premise, identify the affected element and its status, and assess what follows from the premises actually recorded.
@@ -220,6 +220,8 @@ Prefer an improvement you can accept. A better proof may also deserve to replace
 Consider all the replacements together, using the verdicts you’ve actually reached. A formal proof may be the only route to formal settlement even if a written proof also settles the statement. An apparent alternative may depend on the very proof it would replace.
 
 Follow [the replacement requirements](../reference/change-format.md#replacing-a-proof) for settlement and existing formal guarantees. If the replacements together would displace every proof that settles a statement or every proof that settles it formally, check the new theorems those replacements rely on, even indirectly. A held or unconfirmed helper can prevent replacement even when you accept the deduction itself.
+
+For each replacement you select for publication, check `task.concern_targets`. Read the evidence in `commands.updates` for each concern listed against that declaration. Check the proposed argument and give a finding about `"candidate"` even if the answer is still uncertain.
 
 Report defects in the earlier proof whether or not the replacement can enter the canon. Identify the exact argument each finding would affect.
 

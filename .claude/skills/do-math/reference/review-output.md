@@ -193,7 +193,7 @@ In a comprehensive review, report what you found about published work. Include `
 
 In your feedback, explain which uses you traced, what each application still needs and what you found in any checks the operator requested. Identify unresolved conflicts.
 
-Address every assigned concern in a finding, using the full published concern ID. If you omit a concern, it can stay pending without triggering another automatic review. When there are no assigned concerns and you have no findings to record, use `"findings": []`.
+For each concern in `task.concern_targets`, answer for every listed declaration that still needs investigation. Use the full published concern ID. If you can’t resolve the doubt, explain why and use `undetermined`. When you have no findings to record, use `"findings": []`.
 
 In this example, the reviewer clears a concern without changing any proof verdict.
 
@@ -203,6 +203,7 @@ In this example, the reviewer clears a concern without changing any proof verdic
   "findings": [
     {
       "concerns": ["c123/boundary"],
+      "proof_versions": {"Small.bound": 12},
       "status": "cleared",
       "reason": "The induction starts at one. The separate base case proves the claim at zero."
     }
@@ -220,11 +221,13 @@ A **concern** raises a doubt for investigation and leaves proof verdicts unchang
 
 ```json
 "concerns": [
-  {"id": "boundary", "targets": ["Small.bound"], "reason": "The base case may be missing.", "evidence": "Compare the lower limit in the statement with the first case in the record."}
+  {"id": "boundary", "proof_versions": {"Small.bound": 12}, "reason": "The base case may be missing.", "evidence": "Compare the lower limit in the statement with the first case in the record."}
 ]
 ```
 
-Give each concern an `id` that’s unique within the assessment. Start it with an ASCII letter or digit and use only ASCII letters, digits, underscores and hyphens. In `targets`, name at least one declaration in the canon or among this candidate’s additions. Supply nonempty values for `reason` and `evidence`.
+Give each concern an `id` that’s unique within the assessment. Start it with an ASCII letter or digit and use only ASCII letters, digits, underscores and hyphens. Explain the doubt in `reason` and point to the relevant steps or cases in `evidence`.
+
+Use `proof_versions` to [identify each argument you examined](#identify-the-proof-you-examined). For a question about the claim itself, such as whether the intended domain includes zero, use `"Small.bound": "statement"`. Use the same value when answering that question. A replacement proof can leave the wording in doubt.
 
 At publication, the concern’s full ID becomes `<publication ID>/<id>`. You can name only published concerns in a finding. A concern raised in the same assessment has no published ID yet.
 
@@ -234,7 +237,7 @@ Give each finding a nonempty `reason`, a `status` and a `concerns` array. List t
 
 In `findings`, `status: "confirmed"` means you confirmed **the defect**. In `elements`, `correct: "confirmed"` means you confirmed **the proof**. Use `cleared` for a finding that resolves the doubt in the proof’s favor and `undetermined` if you couldn’t complete the check.
 
-The status updates the named concerns. To change a proof verdict or reopen a question, specify the action separately.
+The status applies separately to each concern and each of its targets you identify in `proof_versions`. Use separate findings when the answers differ. To change a proof verdict or withdraw a resolution, specify the action separately.
 
 For example, a peer investigating a repair request may show that the earlier reviewer was mistaken and propose no edits. Check the objection and response against the proof yourself. If the verdict needs correcting, select the candidate for publication and specify the correction in a finding. Excluding the candidate would leave the verdict in force.
 
@@ -242,9 +245,10 @@ For example, a peer investigating a repair request may show that the earlier rev
 |---|---|
 | `invalidates` | An array of element names. Withdraw confirmation of those proofs and explain the defect in the reason. |
 | `validates` | An array of element names. Establish or restore confirmation of those proofs. |
-| `proof_versions` | Required for withdrawals and confirmations. Identify the proof you examined for each name in `invalidates` or `validates`, as described below. |
+| `proof_versions` | Identify the targets you answer for and every proof you invalidate or validate. Omit this field for a finding about resolutions alone. |
 | `accepted` | A boolean allowed only with a nonempty `validates`. Give the acceptance judgment for all the proofs you validate here. Use separate findings for different judgments or reasons. |
-| `reopens` | An array of question IDs. Withdraw the recorded resolutions of those questions. |
+| `withdraws` | An array of resolution IDs. Withdraw only those answers. |
+| `reopens` | A map from a question ID to all the current resolutions you examined. Withdraw all those answers. |
 
 When you validate a proof, always give `accepted` explicitly. Explain why the proof works and why you’re applying any hold. When a withdrawal or an explicit acceptance decision takes effect, your reason appears beside the verdict.
 
@@ -256,9 +260,9 @@ You may be asked to check a published proof without anyone suggesting a defect. 
 
 ### Identify the proof you examined
 
-Several different arguments can appear under the same declaration name over time. For each withdrawal or confirmation, the runner needs to know which argument you examined. Include a `proof_versions` object in that finding with exactly the names in `invalidates` and `validates`. Omit the object if neither list names a proof. Use separate findings for different versions under the same name.
+Several different arguments can appear under the same declaration name over time. Use separate findings for different versions under one name. If you’re answering a concern about the statement and also changing a proof verdict, give the proof action its own finding.
 
-* **For a published proof**, read `view <element> --full` and record the integer beside `proof version` as you examine the argument. An initial declaration starts at 0. A later number identifies the revision that installed this proof under this name, even if only the written argument changed. A later verdict leaves the number unchanged. Copy it from the view. The latest research revision may be higher, and several proofs may share the same statement identifier.
+* **For a published proof**, read `view <element> --full` and record the integer beside `proof version` as you examine the argument. An initial declaration starts at 0. A later number identifies the revision that installed this proof under this name, even if only the written argument changed. A later verdict leaves the number unchanged. Copy the number from the view of the declaration you examined. A later publication may have changed another proof of the same statement.
 * **For a proof proposed in this candidate**, use the string `"candidate"` as the value for the name of the addition or replacement in the frozen files, as in `"proof_versions": {"Small.bound": "candidate"}`. Keep the ordinary judgments on the proposal in `elements`. For a finding about the argument the proposal would displace, use the published proof’s number.
 
 For example, if you examined version 12 of a published proof, you could withdraw confirmation with the following finding.
@@ -288,13 +292,15 @@ While a review waits in the queue, another publication can change the proof. For
 
 If a finding in a candidate review withdraws confirmation without naming a concern, the runner creates a concern for comprehensive review. If the runner skips the withdrawal, it creates no concern. A finding in a comprehensive review doesn’t automatically trigger another review.
 
-To check an existing concern, find its entry under `concerns` in `commands.updates`. The names under `earlier` identify targets whose proofs have changed. Even if no proof verdict changes, the finding records your conclusion about the concern.
+In `commands.updates`, look under `concerns` for the original evidence and the status of each target in `by_target`. A name under `earlier` means the proof has changed since the concern was raised. A finding on an earlier proof stays in the history. It can’t clear a doubt about the replacement.
 
 After a verdict changes, the runner recomputes settlement. Another proof can still settle the statement. A deduction that relies on that statement keeps its own verdict unless a finding changes it separately. Trace the actual uses and explain which conclusions still follow.
 
-Judge any resolution of a question separately. The `reopens` field clears all recorded resolutions of the surviving question, including those inherited through merges or accepted in the same publication. It takes effect even if the runner skips a proof action in that finding.
+### Withdraw a resolution
 
-Before requesting this action, check the current account and all the evidence supporting it. Replacing the account alone leaves resolutions in force. Only formal settlement of the root or its negation resolves `q0`.
+Read the question’s current account and the evidence for each answer listed under `Resolved by`. If one answer fails, use its full ID, as in `"withdraws": ["c17/bound"]`. Another accepted answer can keep the question resolved.
+
+If the objection defeats every answer, list them all, as in `"reopens": {"q3": ["c17/bound", "c21/estimate"]}`. Check again after a merge. An answer added after your review stays in force until someone examines it. Replacing the account alone leaves resolutions unchanged. Only formal settlement of the root or its negation resolves `q0`.
 
 ## Reports about the index
 

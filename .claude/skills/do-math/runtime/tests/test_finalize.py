@@ -33,7 +33,7 @@ import paper
 from cli_adapter import Command, provider_for_model
 from knowledge import replay
 from runtime_support import first_commit, git, read_json, remove_tree, write_json
-from support import (DEFS, ROOT, InstanceCase, fixture_settings, kept_copy, module_text, record_text, stop_broker,
+from support import (CHALLENGE, DEFS, ROOT, InstanceCase, fixture_settings, kept_copy, module_text, record_text, stop_broker,
                      template, theorem)
 
 INSTALLED = THIS.parents[2]
@@ -197,6 +197,7 @@ PLAN = {'title': 'Odd numbers sum to squares', 'sections': [{'id': 'intro', 'tit
 class FinalizeCase(InstanceCase):
     """An instance whose root is proved in Lean through a step, made once through the real publication path."""
 
+    root_variant = 'challenge'
     changes_guides = True  # `skill` below writes the stand-in instruction files into the copy
     reads_the_instance = False  # set by a class whose tests read the published instance and write nothing into it
 
@@ -931,17 +932,15 @@ class RegistryTests(FinalizeCase):
         package.export_commit(self.instance, first_commit(self.instance), ['canon/lean'], folder, 'canon/')
         return folder / 'lean'
 
-    def test_the_challenge_is_the_first_commit_joined_into_one_module_with_the_proof_left_open(self):
+    def test_the_challenge_is_preserved_from_initialization(self):
         first = self.first()
         self.assertEqual(package.definition_modules(first, 'Small', 'Small.Root'), ['Small.Defs'])
-        text = package.challenge_text(first, ['Small.Defs'], 'Small.Root')
-        self.assertTrue(text.startswith('module\n'))
-        self.assertEqual(text.count('module'), 1)
-        self.assertNotIn('import', text)  # the only import was of the definition module, which is now inside
-        self.assertLess(text.index('def oddSum'), text.index('theorem root'))
-        self.assertIn('theorem root (n : Nat) : oddSum n = n * n := by\n  sorry', text)
-        both = package.challenge_text(first, ['Small.Defs'], 'Small.Root', 'Small.sq_step (n : Nat) : oddSum (n + 1) = 7')
-        self.assertTrue(both.endswith('\ntheorem Small.sq_step (n : Nat) : oddSum (n + 1) = 7 := by\n  sorry\n'))
+        text = (self.instance / 'canon/Challenge.lean').read_text(encoding='utf-8')
+        self.assertEqual(text, CHALLENGE)
+        self.assertEqual((first / 'Small/Defs.lean').read_text(encoding='utf-8'), DEFS)
+        both = package.with_main_statement(text, 'Small.sq_step (n : Nat) : oddSum (n + 1) = 7')
+        self.assertTrue(both.startswith(CHALLENGE))
+        self.assertTrue(both.endswith('theorem Small.sq_step (n : Nat) : oddSum (n + 1) = 7 := by\n  sorry\n'))
         self.assertEqual(package.challenge_measure(text)['fails'], [])
         fails = package.challenge_measure('module\n\nimport Elsewhere.Thing\n' + 'x\n' * 1001)['fails']
         self.assertEqual(len(fails), 2)
@@ -951,37 +950,10 @@ class RegistryTests(FinalizeCase):
         self.assertEqual(len(large), 1, large)
         self.assertIn('102412 bytes', large[0])
 
-    def test_the_challenge_keeps_outside_imports_once_and_joins_the_definition_modules_in_import_order(self):
-        # A research on an imported library, as one on Mathlib is: its definition modules import from outside the
-        # library, and one definition module imports another, which here comes later by name.
-        first = self.root / 'outside'
-        outside = 'public import Mathlib.Data.Finset.Card'
-        package.write_text(first / 'Lib' / 'Kernel.lean',
-                           f'module\n\n{outside}\n\nnamespace Lib\n\ndef kernel : Nat := 0\n\nend Lib\n')
-        package.write_text(first / 'Lib' / 'Defs.lean',
-                           f'module\n\n{outside}\npublic import Lib.Kernel\nimport Mathlib.Tactic\n\n'
-                           'namespace Lib\n\ndef twice : Nat := kernel + kernel\n\nend Lib\n')
-        package.write_text(first / 'Lib' / 'Root.lean',
-                           'module\n\npublic import Lib.Defs\n\nnamespace Lib\n\n'
-                           'theorem root : twice = 0 := by\n  sorry\n\nend Lib\n')
-        definitions = package.definition_modules(first, 'Lib', 'Lib.Root')
-        self.assertEqual(definitions, ['Lib.Kernel', 'Lib.Defs'])
-        # One header: each import from outside once, as it was written, and no import of a module that is now inside.
-        text = package.challenge_text(first, definitions, 'Lib.Root')
-        self.assertEqual(text, f'module\n\n{outside}\nimport Mathlib.Tactic\n\n'
-                               'namespace Lib\n\ndef kernel : Nat := 0\n\nend Lib\n\n'
-                               'namespace Lib\n\ndef twice : Nat := kernel + kernel\n\nend Lib\n\n'
-                               'namespace Lib\n\ntheorem root : twice = 0 := by\n  sorry\n\nend Lib\n')
-        measure = package.challenge_measure(text)
-        self.assertEqual((measure['imports'], measure['fails']), (['Mathlib.Data.Finset.Card', 'Mathlib.Tactic'], []))
-        # Lean reads a header word by word, so one line can hold several imports and a comment after them. Each
-        # import is kept or left by itself: the first line begins with the import of a module that is now inside and
-        # goes on with one from outside, and the second line has them the other way round.
-        package.write_text(first / 'Lib' / 'Defs.lean',
-                           'module\n\npublic import Lib.Kernel import Mathlib.Tactic  -- both in one line\n'
-                           f'{outside} public import Lib.Kernel\n\n'
-                           'namespace Lib\n\ndef twice : Nat := kernel + kernel\n\nend Lib\n')
-        self.assertEqual(package.challenge_text(first, definitions, 'Lib.Root'), text)
+    def test_the_root_boundary_is_explicit_and_unique(self):
+        for text in (DEFS, ROOT, CHALLENGE + '\n-- do-math: root\n', 'module\n-- do-math: root\n'):
+            with self.subTest(text=text), self.assertRaises(package.CanonError):
+                package.challenge_modules(text, 'Small')
 
     def frozen(self, compared=('Small.root',), authors=()):
         lean = self.root / 'package' / 'lean'
@@ -994,7 +966,7 @@ class RegistryTests(FinalizeCase):
                                      'Small', list(compared), record, {name: 'Small.Root' for name in compared},
                                      'leanprover/lean4:v4.99.0')
         (lean / 'formalization.yaml').write_text(package.yaml_text(data) + '\n', encoding='utf-8')
-        (lean / 'Challenge.lean').write_text(package.challenge_text(self.first(), ['Small.Defs'], 'Small.Root'), encoding='utf-8')
+        (lean / 'Challenge.lean').write_text(CHALLENGE, encoding='utf-8')
         (lean / 'Solution.lean').write_text(package.solution_text(['Small.Root', 'Small.Step']), encoding='utf-8')
         (lean / 'Check.lean').write_text(package.check_text(['Small.Root', 'Small.Step'], ['Small.root', 'Small.sq_step']),
                                          encoding='utf-8')
@@ -1433,12 +1405,12 @@ class ArchiveTests(FinalizeCase):
                                                                      {'proposal': 'r2', 'resolved': False}],
                                                      'findings': [{'concerns': [], 'status': 'confirmed',
                                                                    'reason': 'Its answer leaves a case out.',
-                                                                   'reopens': ['q0']}]},
+                                                                   'withdraws': ['c/q0']}]},
             # The other three kinds of publication: a comprehensive review, an organization, questions of the operator.
             'knowledge/events/2.json': {'sequence': 2, 'kind': 'review', 'folder': 'reviews/v1'},
             'knowledge/reviews/v1/assessment.json': {'findings': [
                 {'reason': 'The induction skips a case.', 'invalidates': ['Small.b'], 'validates': ['Small.a'],
-                 'proof_versions': {'Small.a': 1, 'Small.b': 0}, 'reopens': ['q1']}]},
+                 'proof_versions': {'Small.a': 1, 'Small.b': 0}, 'withdraws': ['c/q1']}]},
             'knowledge/events/3.json': {'sequence': 3, 'kind': 'organization', 'folder': 'organizations/o1'},
             'knowledge/organizations/o1/organization.json': {
                 'title': 'Two bounds are one', 'description': 'The batch showed it.',
@@ -1457,7 +1429,7 @@ class ArchiveTests(FinalizeCase):
             'knowledge/descriptions/d1/organization.json': {'batch': [], 'merge_questions': []},
             'knowledge/descriptions/d1/applied.json': {'added': [], 'replaced': [], 'records': [], 'retired': []},
         }.items()})
-        self.assertEqual(judged[0]['questions'], ['proposed q4: Is the bound attained?', 'resolves q1', 'reopens q0'])
+        self.assertEqual(judged[0]['questions'], ['proposed q4: Is the bound attained?', 'resolves q1', 'withdraws c/q0'])
         # The line of a publication carries the day of its event in UTC, and its heading in the timeline has that
         # day between the number and the kind. An event that gives no time has no day.
         self.assertEqual((judged[0]['date'], judged[1]['date']), ('1970-01-02', ''))
@@ -1466,7 +1438,7 @@ class ArchiveTests(FinalizeCase):
         # Each is a line with the kind of session it comes from, its elements, its questions and its record.
         self.assertEqual([(row['kind'], row['by'], row['title'], row['elements'], row['questions'], row['record'])
                           for row in judged[1:]],
-                         [('review', 'review', 'A comprehensive review', ['Small.a', 'Small.b'], ['reopens q1'],
+                         [('review', 'review', 'A comprehensive review', ['Small.a', 'Small.b'], ['withdraws c/q1'],
                            'knowledge/reviews/v1/assessment.json'),
                           ('organization', 'organizer', 'Two bounds are one', ['Small.joined'],
                            ['merges q2 into q1'],
@@ -2624,7 +2596,8 @@ class RefusalTests(FinalizeCase):
         self.assertEqual((self.work / 'source' / 'canon' / 'lean' / 'Small' / 'Step.lean').read_text(encoding='utf-8'), STEP)
         self.assertEqual(read_json(self.work / 'state.json')['run']['commit'], package.head_commit(self.instance))
         # The first commit holds the definition module and the root as it was posed.
-        self.assertEqual((self.work / 'first' / 'lean' / 'Small' / 'Root.lean').read_text(encoding='utf-8'), ROOT)
+        self.assertEqual((self.work / 'first' / 'lean' / 'Small' / 'Root.lean').read_text(encoding='utf-8'),
+                         package.challenge_modules(CHALLENGE, 'Small')['Root.lean'])
         self.assertEqual(read_json(self.work / 'state.json')['definitions'], ['Small.Defs'])
         self.assertIn('2.1-take', read_json(self.work / 'state.json')['steps'])  # the build ran with the reduced settings
         # The run's compile service is its own, and began with what the instance's had compiled: the files of its
@@ -2797,6 +2770,7 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.solved / 'lean' / 'comparator.json')['theorem_names'], ['Small.root', 'Small.sq_step'])
         challenge = (self.solved / 'lean' / 'Challenge.lean').read_text(encoding='utf-8')
         self.assertIn('theorem root (n : Nat) : oddSum n = n * n := by\n  sorry', challenge)
+        self.assertTrue(challenge.startswith(CHALLENGE))
         self.assertTrue(challenge.endswith('theorem Small.sq_step (n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + '
                                            '(2 * n + 1) := by\n  sorry\n'))
         self.assertEqual((self.solved / 'lean' / 'Solution.lean').read_text(encoding='utf-8'),
@@ -4840,7 +4814,7 @@ class TakeStepTests(FinalizeCase):
         under = 'private theorem helper_zero.first : oddSum 0 = 0 := by\n  sorry'
         helper = module_text('\n\n'.join(HELPER_PARTS[:3] + [under] + HELPER_PARTS[3:] + [nine, left]))
         self.instance = self.root / 'open'
-        shutil.copytree(template(), self.instance)
+        shutil.copytree(template('challenge'), self.instance)
         self.addCleanup(stop_broker, self.instance)
         self.prove_root(helper, {
             **RECORDS, 'Small/open_nine.md': record_text('The first nine odd numbers sum to eighty-one.', weight='unit'),

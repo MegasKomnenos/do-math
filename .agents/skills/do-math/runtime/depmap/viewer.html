@@ -791,6 +791,34 @@ __SVG__
     var glossary = guide.querySelector('.glossary');
     if (glossary) content.appendChild(glossary.cloneNode(true));
   }
+  // Follow the declaration the code actually used, even through steps without cards.
+  function references(parent, name, path) {
+    var refs = data.references || {}, entry = refs[name];
+    if (!entry) return;
+    ['uses', 'mentions'].forEach(function (key) {
+      if (!entry[key].length) return;
+      parent.appendChild(el('h3', key === 'uses' ? 'Used in the body' : 'Mentioned in the type'));
+      var list = el('ul');
+      entry[key].forEach(function (id) {
+        var row = el('li'), ref = refs[id], label = ref && ref.standing;
+        row.appendChild(unit[id] ? link(id, id) : el('code', id));
+        if (label) row.appendChild(el('span', ' · ' + label.replace(/_/g, ' '), 'help'));
+        if (ref && ref.statement && ref.statement !== id) {
+          row.appendChild(el('span', ' · proves ' + ref.statement, 'help'));
+        }
+        if (ref && !unit[id] && !path.includes(id) && (ref.uses.length || ref.mentions.length)) {
+          var more = el('details');
+          more.appendChild(el('summary', 'Trace ' + id));
+          more.addEventListener('toggle', function () {
+            if (more.open && more.childElementCount === 1) references(more, id, path.concat(id));
+          });
+          row.appendChild(more);
+        }
+        list.appendChild(row);
+      });
+      parent.appendChild(list);
+    });
+  }
   function showUnit(n, above, below) {
     var u = unit[n];
     bar(n);
@@ -868,8 +896,9 @@ __SVG__
     lean.id = 'part-lean';
     content.appendChild(lean);
     content.appendChild(el('pre', u.lean));
+    references(content, n, [n]);
     if (into[n].length || out[n].length) {
-      content.appendChild(el('p', 'Thin arrows from a lemma start at its statement card. Check the source file to see which proof a declaration actually uses. ' +
+      content.appendChild(el('p', 'Thin arrows from a lemma start at its statement card. The arrows can combine alternative routes. Check the body references or the source for the exact proof used. ' +
         'The Lean text above gives only the declaration’s signature. Both highlight options also include links to separate proofs and negations.', 'help'));
     }
     list('Incoming links', 'part-above', into[n], 'source', n);

@@ -86,7 +86,7 @@ class ContainmentTests(unittest.TestCase):
         self.addCleanup(remove_tree, instance)
         folder = instance / 'sessions/s1'
         folder.mkdir(parents=True)
-        write_json(instance / 'instance.json', {'schema': 3})
+        write_json(instance / 'instance.json', {'schema': 4})
         outcome = folder / 'orphan.pid'
         argv = [sys.executable, '-c', CLI, str(folder), *shell(folder, outcome)]
         if hosted:

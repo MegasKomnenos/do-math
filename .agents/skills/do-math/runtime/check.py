@@ -5,7 +5,7 @@ at the first problem. A pass covers only the file checks for your role.
 You still need to judge the mathematics and finish any outstanding work.
 A lead reviewer must obtain both independent reports."""
 import argparse
-from collections import deque
+from collections import ChainMap, deque
 import hashlib
 import json
 from pathlib import Path
@@ -17,7 +17,8 @@ from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, load_candidate, load_
 from canon_index import check_reports, folders_of
 from coordination import repair_round, submission_folder
 from examine import mandate_fault
-from knowledge import ROOT_QUESTION, canonical_question, has_proof, instance_metadata, is_statement, replay, settle
+from knowledge import (ROOT_QUESTION, canonical_question, has_proof, instance_metadata, is_statement,
+                       proof_premises, proof_version, replay, settle)
 # Loaded with this module and not inside audit_formal: a session host checks a review's output when the session
 # ends, possibly hours after it started, and a module it first loaded then would come from the installation as it
 # then stands, beside the modules the host loaded at its start.
@@ -196,12 +197,12 @@ def named_additions(receipt, declaration):
     The new proof names them itself, or the proof of an added theorem it rests on names them. What the canon
     already holds is not followed further: its standing says what rests on what (knowledge.settle)."""
     entries, added = receipt['entries'], set(receipt['added'])
-    found, pending = {}, deque(entries[declaration]['uses'])
+    found, pending = {}, deque(proof_premises(entries[declaration], entries))
     while pending:
         name = pending.popleft()
         if name in added and name not in found and entries[name]['kind'] == 'theorem':
             found[name] = None
-            pending.extend(entries[name]['uses'])
+            pending.extend(proof_premises(entries[name], entries))
     return list(found)
 
 
@@ -277,7 +278,7 @@ def stays_settled(model, receipt, declaration, replaced=()):
                  f'{statement} is settled{together}, and the new proof of {declaration} rests on {name}, which this '
                  f'candidate adds without a proof. Preserving {guarantee} requires a proof of {name}. '
                  f'Supply one or keep the existing proof of {declaration}')
-        for used in proof['uses']:
+        for used in proof_premises(proof, ChainMap(entries, elements)):
             if used not in elements or elements[used]['kind'] != 'theorem':
                 continue
             target = elements[elements[used]['statement_of']]
@@ -469,15 +470,39 @@ def change_check(root, model, owner):
     return change, receipt
 
 
-def concerns_check(values, known):
+def versions_check(versions, label, model, proposed, actions=()):
+    history = model['proof_versions']
+    for name, version in versions.items():
+        if version == 'statement':
+            need(name not in actions and (name in model['elements'] or name in proposed),
+                 f'{name}: use "statement" for a concern about the claim itself. '
+                 'To change a proof verdict, give its version separately.')
+        elif version == 'candidate':
+            need(name in proposed,
+                 f'{label}.proof_versions names no proposed proof of {name}. Use "candidate" only for an '
+                 'addition or replacement in the frozen candidate you reviewed')
+        else:
+            # Check history, not just the current number. A replacement may already have arrived.
+            # Never accept an arbitrary number that could match a publication still in the queue.
+            available = history.get(name, [0] if name in model['elements'] else [])
+            need(type(version) is int and version in available,
+                 f'{label}.proof_versions has no published version {version!r} for {name}. Check the '
+                 'argument against its record and Lean source. Use the integer proof version from the '
+                 'view of the proof you examined, or "candidate" for a proposed proof')
+
+
+def concerns_check(values, model, proposed=()):
     unique(array(values, 'concerns'))
     for concern in values:
         text(concern.get('reason'), 'concern.reason')
         text(concern.get('evidence'), 'concern.evidence')
-        targets = array(concern.get('targets'), 'concern.targets')
-        need(bool(targets), 'a concern names the elements whose proof it questions')
-        for name in targets:
-            need(name in known, 'concern targets an unknown element: ' + str(name))
+        versions = concern.get('proof_versions')
+        need(isinstance(versions, dict) and bool(versions),
+             'a concern names the elements whose proof it questions in proof_versions')
+        for name in versions:
+            need(name in model['elements'] or name in proposed or name in model['proof_versions'],
+                 'concern targets an unknown element: ' + str(name))
+        versions_check(versions, 'concern', model, proposed)
 
 
 def findings_check(values, model, proposed=()):
@@ -506,26 +531,52 @@ def findings_check(values, model, proposed=()):
              'finding.accepted is Boolean and requires a nonempty "validates" list. It applies to every proof in '
              'that list. Use separate findings for different acceptance decisions')
         versions = finding.get('proof_versions', {})
-        need(isinstance(versions, dict) and set(versions) == targets,
-             'finding.proof_versions must give one version for each name in invalidates or validates and no '
-             'other names. Use the integer from the "proof version" line in the view of the proof you examined, '
-             'or "candidate" for a proposed proof. Use separate findings for different versions under one name')
-        for name, version in versions.items():
-            if version == 'candidate':
-                need(name in proposed,
-                     f'finding.proof_versions names no proposed proof of {name}. Use "candidate" only for an '
-                     'addition or replacement in the frozen candidate you reviewed')
-            else:
-                # Check history, not just the current number. A replacement may already have arrived.
-                # Never accept an arbitrary number that could match a publication still in the queue.
-                available = history.get(name, [0] if name in model['elements'] else [])
-                need(type(version) is int and version in available,
-                     f'finding.proof_versions has no published version {version!r} for {name}. Check the '
-                     'argument against its record and Lean source. Use the integer proof version from the '
-                     'view of the proof you examined, or "candidate" for a proposed proof')
-        for qid in array(finding.get('reopens', []), 'reopens'):
+        related = [set(model['concerns'][cid]['targets']) for cid in finding['concerns']]
+        need(isinstance(versions, dict) and targets <= versions.keys() <= targets.union(*related)
+             and all(versions.keys() & names for names in related),
+             'finding.proof_versions must give one version for each proof you act on and identify at least '
+             'one proof for each concern answered. Use separate findings for different versions under one name')
+        versions_check(versions, 'finding', model, proposed, targets)
+        for cid in finding['concerns']:
+            concern = model['concerns'][cid]
+            for name in versions.keys() & set(concern['targets']):
+                need((versions[name] == 'statement') == (name in concern['statements']),
+                     f'Answer {cid} for {name} at the same scope as the concern. '
+                     'Use "statement" for the claim itself and a proof version for an argument.')
+        reopens = finding.get('reopens', {})
+        need(isinstance(reopens, dict), 'reopens maps each question ID to all the resolution IDs you examined')
+        for qid, ids in reopens.items():
             need(qid in model['questions'] or qid in model['question_aliases'],
                  'finding reopens an unknown question: ' + str(qid))
+            current = model['questions'][canonical_question(model, qid)]['resolutions']
+            need(current and all(isinstance(rid, str) for rid in array(ids, 'reopens.' + qid))
+                 and sorted(ids) == sorted(current),
+                 f'Check all current resolutions of {qid} before reopening it: {", ".join(current) or "none"}. '
+                 'Use withdraws to withdraw just one answer.')
+        for rid in array(finding.get('withdraws', []), 'withdraws'):
+            need(any(rid in q['resolutions'] for qid, q in model['questions'].items()
+                     if qid not in model['question_aliases']),
+                 f'finding withdraws an unknown or inactive resolution: {rid}')
+
+
+def answers_check(assessment, task, model):
+    """Only the concerns assigned at dispatch require answers. A concurrent publication may add others."""
+    candidate = task['kind'] == 'candidate'
+    if candidate and not assessment['publish']:
+        return
+    declined = {row['element'] for row in assessment.get('elements', []) if row.get('replaces') is False}
+    for cid, targets in task.get('concern_targets', {}).items():
+        for name in targets:
+            if candidate and name in declined:
+                continue
+            version = ('statement' if name in model['concerns'][cid]['statements'] else
+                       'candidate' if candidate else proof_version(model, name))
+            if version is None or model['concerns'][cid]['by_target'].get(name, 'cleared') == 'cleared':
+                continue
+            need(any(cid in f['concerns'] and f.get('proof_versions', {}).get(name) == version
+                     for f in assessment.get('findings', [])),
+                 f'Address {cid} for {name} in a finding with proof version {version}. '
+                 'If you cannot resolve the doubt, report undetermined and explain what remains to check.')
 
 
 def audit_formal(instance, session, check, candidate_tree):
@@ -683,7 +734,7 @@ def assessment_check(data, root, candidate, model, instance, sid):
          '"resolutions" needs one entry per proposed resolution. Missing judgments — '
          + ', '.join(sorted(resolutions - set(resolved))))
     known = set(model['elements']) | set(receipt['added'])
-    concerns_check(data.get('concerns', []), known)
+    concerns_check(data.get('concerns', []), model, judged)
     # A report names a description of the canon or one that the candidate brings: the line of a module the
     # candidate adds is the one this review was asked to judge, and the folders such a module opens come
     # with it, as the elements a report may name hold those the candidate adds.
@@ -754,7 +805,7 @@ def index_reports_check(data, modules, known, where):
 def comprehensive_check(data, root, model):
     file(root, data.get('feedback'), 'assessment.feedback')
     findings_check(data.get('findings'), model)
-    concerns_check(data.get('concerns', []), set(model['elements']))
+    concerns_check(data.get('concerns', []), model)
     # A comprehensive review assesses no candidate, so its reports name descriptions and elements of the canon.
     # They are published with the assessment and listed as those of a change are (knowledge.assessment_event).
     index_reports_check(data, set(model['modules']), set(model['elements']), 'of the canon')
@@ -839,7 +890,7 @@ def organization_check(data, root, model):
     for key in ('title', 'description'):
         text(data.get(key), f'"{key}" in organization.json')
     # Older guides asked organizers to supply batch and reread. Neither controls the assignment.
-    unknown = set(data) - {'title', 'description', 'batch', 'reread', 'merge_questions', 'delete'}
+    unknown = set(data) - {'title', 'description', 'batch', 'reread', 'merge_questions', 'delete', 'description_revision'}
     need(not unknown, 'unknown field in organization.json: ' + ', '.join(sorted(unknown)))
     for merge in array(data.get('merge_questions', []), 'merge_questions'):
         for key in ('from', 'into'):
@@ -965,9 +1016,11 @@ def check_session(session, model=None):
             need(tree_hashes(candidate) == task['candidate_hashes'], CANDIDATE_CHANGED)
             assessment = output_json(output, 'assessment.json')
             assessment_check(assessment, output, candidate, model, instance, inp['session'])
+            answers_check(assessment, task, model)
         elif role == 'review':
             assessment = output_json(output, 'assessment.json')
             comprehensive_check(assessment, output, model)
+            answers_check(assessment, task, model)
         elif role == 'organizer':
             organization_check(output_json(output, 'organization.json'), output, model)
         else:

@@ -129,6 +129,7 @@ For every natural number $n$, $1 + 3 + \\dots + (2n - 1) = n^2$.
 # the texts of two statements, which it can do only for statements without binders before the colon. The
 # negation of this root, `¬ (∀ n : Nat, oddSum n = n * n)`, is such a statement and is valid Lean as well.
 ROOT_CLOSED = ROOT.replace('theorem root (n : Nat) : oddSum n = n * n', 'theorem root : ∀ n : Nat, oddSum n = n * n')
+CHALLENGE = DEFS + '-- do-math: root\n' + ROOT.split('public import Small.Defs\n\n')[1]
 ROOTS = {'default': ROOT, 'closed': ROOT_CLOSED}
 
 
@@ -261,7 +262,14 @@ def template(variant='default'):
         (base / 'goal.md').write_text('For every natural number n, the sum of the first n odd numbers is n * n.',
                                       encoding='utf-8')
         write_json(base / 'settings.json', fixture_settings())
-        write_canon(base / 'canon', ROOTS[variant], LAYERED if variant == 'layered' else ())
+        if variant == 'challenge':
+            source = base / 'canon'
+            (source / 'records' / 'Small').mkdir(parents=True)
+            (source / 'Challenge.lean').write_text(CHALLENGE, encoding='utf-8')
+            for relative, text in RECORDS.items():
+                (source / 'records' / relative).write_text(text, encoding='utf-8')
+        else:
+            write_canon(base / 'canon', ROOTS[variant], LAYERED if variant == 'layered' else ())
         # By the command the operator runs, so that its arguments and its exit code are part of every test's start.
         with patch('builtins.print') as shown:
             refused = main(['init', str(base / 'instance'), '--root', str(base / 'goal.md'),
@@ -630,7 +638,7 @@ class InstanceCase(unittest.TestCase):
             self.prepare(output, role='organizer')
         return self.publish_organization(session, engine)
 
-    def publish_organization(self, session, engine=None):
+    def publish_organization(self, session, engine=None, *, retry_because=None):
         """Publish what the session folder of an organizer holds, as the runner publishes it: (the ID of the
         publication, the runner). The job has the task that the session's input.json names.
 
@@ -647,6 +655,10 @@ class InstanceCase(unittest.TestCase):
         state['publish_queue'].append({'session': sid, 'job': key, 'kind': 'organization'})
         engine.save()
         self.drain(engine)
+        if retry_because:
+            self.assertEqual(state['jobs'][key]['status'], 'pending')
+            self.assertIn(retry_because, state['jobs'][key]['last_error'])
+            return None, engine
         self.assertEqual(state['jobs'][key]['status'], 'done', state['jobs'][key].get('last_error'))
         return state['jobs'][key]['record'], engine
 

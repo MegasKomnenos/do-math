@@ -2159,11 +2159,8 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
     of a module and the description of a folder go into the canon when that module or folder exists in it.
     The result names the descriptions written or found in place with the same text, each with whether a
     blind descent test of its text passed and with the revision of the canon it was written against
-    (canon_index.apply_descriptions), for the summary that is gathered after this. That revision is the one
-    the candidate's receipt of `prepare` records with its descriptions (canon_tool.build_candidate), the
-    sequence of the latest publication at that time: a candidate has to be prepared again after any edit, so
-    it is the canon against which its session last checked the descriptions. A candidate without descriptions
-    gives an empty result, and its receipt is not read for this.
+    (canon_index.apply_descriptions). The receipt records this revision separately from the
+    structural index revision. Without descriptions the result is empty and no receipt is read.
 
     Evidence files are immutable. A second publication of identical bytes is a no-op."""
     candidate = Path(candidate)

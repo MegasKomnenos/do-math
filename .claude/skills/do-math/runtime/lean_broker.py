@@ -1058,7 +1058,7 @@ class Broker:
         build = {"id": build_id, "session": session, "root": root, "targets": [], "lib": str(lib),
                  "expect_mb": request["expect_mb"], "submitted_at": request["submitted_at"],
                  "status": "queued", "modules": {}, "finished_at": None, "reason": None,
-                 "fresh_targets": request["fresh_targets"], "references": request.get("references", False), "sources": {},
+                 "fresh_targets": request["fresh_targets"], "sources": {},
                  "environment_key": self.state["environment_key"], "version": self.state["version"]}
         try:
             resolved = Path(root).resolve()  # once for the build: module_name takes the root resolved
@@ -1072,7 +1072,6 @@ class Broker:
                               and b["session"] == session and b["root"] == root
                               and b["targets"] == build["targets"] and b["sources"] == build["sources"]
                               and b["fresh_targets"] == build["fresh_targets"]
-                              and b.get("references", False) == build["references"]
                               and b["environment_key"] == build["environment_key"]
                               and b.get("version") == build["version"]
                               and not (self.paths.build(b["id"]) / "CANCEL").exists()), None)
@@ -1194,7 +1193,6 @@ class Broker:
             job = self.new_job(job_id, build, entry["source"], entry["imports"],
                                [i for i in entry["imports"] if i not in entry["local"]], reads=entry["reads"],
                                build=build["id"], module=name, root=build["root"], lib=build["lib"],
-                               references=build.get("references", False) and name in build["targets"],
                                olean=entry["olean"], key=key, source_sha256=entry["source_sha256"])
             self.paths.job(job_id).mkdir(exist_ok=True)
             self.state["jobs"][job_id] = job
@@ -1814,9 +1812,6 @@ class Broker:
             # goes on the search path. The modules it reads are found there: the ones the build compiled
             # before it, and the cached ones, which advance_build had put there when it created this job.
             argv += ["-R", job["root"], "-o", job["olean"]]
-            if job.get("references"):
-                # Keep editor metadata outside lib and the module cache.
-                argv += ["-i", str(job_dir / "references.ilean")]
             env["LEAN_PATH"] = os.pathsep.join(
                 p for p in (job["lib"], env.get("LEAN_PATH") or os.environ.get("LEAN_PATH")) if p)
         job["measured"] = {"peak_mb": 0.0, "current_mb": 0.0, "seconds": None}
@@ -2567,7 +2562,7 @@ def submit(paths, source, expect_mb, session):
     return {"job": job_id, "dir": str(paths.job(job_id)), "session": session, "expect_mb": expect_mb}
 
 
-def build(paths, root, targets, expect_mb, session, fresh_targets=False, *, references=False):
+def build(paths, root, targets, expect_mb, session, fresh_targets=False):
     """Queue a build of the targets and the local modules they import; the broker reads the headers."""
     root = Path(root).resolve()
     if not root.is_dir():
@@ -2588,7 +2583,7 @@ def build(paths, root, targets, expect_mb, session, fresh_targets=False, *, refe
     ensure_broker(paths)
     build_id = "b" + uuid.uuid4().hex
     request = {"id": build_id, "kind": "build", "root": str(root), "targets": [str(module_path(root, n)) for n in names],
-               "fresh_targets": fresh_targets or references, "references": references,
+               "fresh_targets": fresh_targets,
                "expect_mb": expect_mb, "session": session, "submitted_at": time.time()}
     write_json(paths.queue / (build_id + ".json"), request)
     return {"build": build_id, "dir": str(paths.build(build_id)), "session": session, "expect_mb": expect_mb,

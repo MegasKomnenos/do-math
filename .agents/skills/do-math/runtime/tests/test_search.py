@@ -415,6 +415,22 @@ class CorpusTests(SearchCase):
                                            read_json(self.instance / 'runner' / 'state.json'))
         return model, corpus, texts
 
+    def test_reader_explanation_keeps_the_title_and_size_of_the_version_read(self):
+        self.approach('Small.sumTwo', 'pairing', 'First estimate', 'Use pairs.', 'Fails for two terms.')
+        path = self.instance / 'canon/approaches/Small/sumTwo/pairing.md'
+        size = len(path.read_text(encoding='utf-8'))
+        model, corpus, _ = self.parts()
+        self.approach('Small.sumTwo', 'pairing', 'Improved estimate for two terms', 'Use pairs.', 'Fails for three.')
+        request = dict(instance=str(self.instance), text='Pairs?', files=['q.md'], folders=[],
+                       history=False, model='claude/sonnet', effort='low')
+        hit = dict(question=1, name='Small.sumTwo', approach='pairing', why='Fails for two terms.')
+        outcomes = [dict(ok=True, answer=[hit] if p['kind'] == 'approaches' else []) for p in corpus['parts']]
+        (text,), *_ = search.render(request, json.loads(json.dumps(corpus)), outcomes,
+                                  search.compact(model, corpus['modules']), Path('/answers'))
+        self.assertIn(f'First estimate\n  {size} characters when read.', text)
+        self.assertIn('Fails for two terms.', text)
+        self.assertNotIn('Improved estimate', text)
+
     def test_group_hits_by_published_statement_without_enlarging_the_search(self):
         self.publish(self.candidate(
             modules={'Small/Other.lean': module_text(theorem('empty', ': oddSum 0 = 0', proof='rfl'))},
@@ -1627,7 +1643,7 @@ Read:
         path.parent.mkdir(parents=True)
         path.write_text('The small cases, described anew at this publication.\n', encoding='utf-8')
         with patch('builtins.print'):
-            self.assertEqual(runner_main(['describe', str(self.instance), '--folder', str(source), '--reason', 'R.']), 0)
+            self.assertEqual(runner_main(['describe', str(self.instance), '--folder', str(source), '--reason', 'R.', '--revision', '1']), 0)
         arguments = (self.searcher(), '--file', self.request())
         real, during = Runner.write_descriptions, []
 
@@ -2886,11 +2902,11 @@ Hits in unpublished work (0)
         self.assertIn(f'''Hits in approaches tried on statements of the canon (2)
 
 - approach pairing on Small.sumTwo: Pairing the odd numbers
-  the entry, {pairing} characters: view Small.sumTwo --approach pairing
+  {pairing} characters when read. Current entry: view Small.sumTwo --approach pairing
   why: A pairing was tried on two terms.
 
 - approach telescoping on Small.sumSucc: A telescoping sum
-  the entry, {stepping} characters: view Small.sumSucc --approach telescoping
+  {stepping} characters when read. Current entry: view Small.sumSucc --approach telescoping
   why: A telescoping of the step.
 
 Hits in unpublished work (0)
@@ -2965,11 +2981,7 @@ Read:
         self.assertIn('why: Read here.', self.whole(text))
         self.assertNotIn('Guessed.', self.whole(text))
 
-    def test_a_hit_whose_entry_the_canon_no_longer_holds_is_left_out_of_the_answer(self):
-        # An approach entry stays in the canon once it is written, whether or not its statement is settled since,
-        # and a later text of the same key takes its place. Should the canon still not hold an entry that a
-        # reader named, as where its file was removed by hand after the part was read, the answer leaves the hit
-        # out rather than point to an entry that no command prints.
+    def test_a_hit_remains_an_account_of_the_text_read_even_if_the_source_goes_away(self):
         from canon import Canon
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
                       'The pairing is not carried out.')
@@ -2985,7 +2997,7 @@ Read:
         with patch.object(search, 'read_search_parts', side_effect=removed_meanwhile):
             code, text = self.command(self.searcher(), '--file', self.request('Has a pairing been tried?'))
         self.assertEqual(code, 0, text)
-        self.assertNotIn('approach pairing on Small.sumTwo', text + self.whole(text))
+        self.assertIn('approach pairing on Small.sumTwo: Pairing the odd numbers', text + self.whole(text))
 
     def test_an_assessment_that_several_entries_of_a_statement_share_is_given_to_the_light_session_once(self):
         # Publication writes beneath each entry review's commentary on it (canon.apply_written), and one review can
@@ -3049,7 +3061,7 @@ Read:
         for answer_, why in zip(self.answers(text), ('It tried the pairing the request asks about.',
                                                      'Its obstacle, the middle term, is one an induction meets as well.')):
             self.assertIn('- approach pairing on Small.sumTwo: Pairing the odd numbers\n'
-                          f'  the entry, {size} characters: view Small.sumTwo --approach pairing\n'
+                          f'  {size} characters when read. Current entry: view Small.sumTwo --approach pairing\n'
                           f'  why: {why}\n', answer_)
             self.assertEqual(answer_.count('view Small.sumTwo --approach pairing'), 1)
             # No text of the entry stands in the answer: the command prints it.
@@ -4525,7 +4537,7 @@ END LEVEL
         session, output = self.writer('organizer', 'sorganizer')
         write_json(session / 'input.json', {**read_json(session / 'input.json'),
                                             'task': {'batch': [], 'batch_frozen': True}})
-        write_json(output / 'organization.json', {**PASS, 'batch': []})
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'description_revision': 0})
         write_json(output / 'change.json', {'title': 'The small cases described', 'description': 'What the folder holds.'})
         self.describe(output, 'folder', 'Small.Sums', 'Base cases: the sum for small numbers of terms.\n')
         self.purposes(output, *[('Small.Sums', 'a base case for an induction')] * 3)
@@ -4737,20 +4749,18 @@ END LEVEL
             self.assertEqual(read_json(out / key / 'request.json')['instance'], str(instance.resolve()))
             self.assertEqual(first == key, instance == self.instance)
 
-    def test_the_operator_is_told_that_describe_reads_no_receipt_when_the_reader_could_not_be_had(self):
+    def test_the_operator_is_told_which_results_describe_can_verify(self):
         candidate = self.root / 'described'
         self.describe(candidate, 'module', 'Small.Root', 'The statement the research is to settle.\n')
         self.purposes(candidate, ('Small.Root', 'the root statement'))
         self.script([{'answer': answer(answers=[])}])
         code, text = self.command(self.instance, '--descent-test', candidate)
         self.assertEqual((code, len(self.calls())), (0, 2), text)
-        # The operator has no `prepare`, and `describe` records what it publishes as tested: the command says
-        # that, and not what it says to a session.
+        # A direct operator publication can carry evidence from this instance.
         self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Repeat the command to retry '
                       'untested levels once the reader is available.\n'
                       'Untested levels: Small. Test each target listed as unavailable before publishing its description. '
-                      'The operator command '
-                      '`describe` marks every description it publishes as tested without checking the receipt.\n'
+                      'The describe command can verify results saved in this instance only.\n'
                       f"Receipt: {candidate.resolve() / 'descriptions' / 'tests.json'}\n", text)
         self.assertNotIn('`prepare`', text)
         self.assertNotIn('index --due', text)

@@ -103,10 +103,36 @@ def new_model(instance, index=None, axioms=None):
 
 # ----------------------------------------------------------------------------- events
 
-def add_concerns(model, values, source):
+def concern_status(item):
+    states = set(item['by_target'].values())
+    item['status'] = next(iter(states)) if len(states) == 1 else 'mixed'
+
+
+def add_concerns(model, values, source, installed=()):
     for item in values:
         cid = source + '/' + item['id']
-        model['concerns'][cid] = {**deepcopy(item), 'id': cid, 'source': source, 'status': 'pending', 'earlier': []}
+        versions = {name: proof_version(model, name) if version == 'candidate' else version
+                    for name, version in item['proof_versions'].items()
+                    if version != 'candidate' or name in installed}
+        # A declined proposal stays in the assessment alone. After retirement, direct an
+        # outstanding question to the surviving declaration without judging its proof.
+        if not versions:
+            continue
+        targets, earlier, statements = [], [], []
+        for name, version in versions.items():
+            target = name
+            if proof_version(model, name) is None:
+                target = next((n for n, old in model['retired'].items() if name in old), name)
+            if target not in targets:
+                targets.append(target)
+            if version == 'statement':
+                statements.append(target)
+            elif version != proof_version(model, name) and target not in earlier:
+                earlier.append(target)
+        model['concerns'][cid] = {**deepcopy(item), 'proof_versions': versions, 'targets': targets,
+                                  'id': cid, 'source': source, 'status': 'pending', 'earlier': earlier,
+                                  'statements': statements, 'by_target': dict.fromkeys(targets, 'pending'),
+                                  'answers': {}}
 
 
 def installed_proofs(kind, applied):
@@ -142,26 +168,33 @@ def proof_version(model, name):
 
 
 def proof_changed(model, name, moved_from=None):
-    """Note on the concerns and findings published so far that an element holds another proof than the one it had.
-
-    A concern is about the proof it was raised about, and a finding about the proof it judged. A concern keeps
-    under `targets`, and a finding under `elements`, the elements it named, and each names under `earlier` those
-    of them whose present proof came in after it: the frontier view lists a concern against the others only,
-    and the view of an element marks such a concern and such a finding (frontier_notes, canon_tool.view). Replay
-    applies the publications in their order, so the concerns and findings in the model at this point are those
-    that earlier publications carried; those of the publication that brings the proof are added after it.
-
-    With `moved_from`, the proof `name` holds now is the one that stood under that declaration until an
-    organizer retired it. A concern or a finding about that proof names `name` in its place and stays one about
-    the present proof, and one about the proof `name` had until then is about an earlier one."""
+    """Carry a moved proof's reviews with it. Keep unresolved doubts about a displaced proof
+    visible for investigation without treating them as findings against its successor."""
     for item, key in ([(concern, 'targets') for concern in model['concerns'].values()]
                       + [(finding, 'elements') for finding in model['findings']]):
         named = item[key]
+        if key == 'targets' and moved_from in item['answers']:
+            item['answers'][name] = item['answers'].pop(moved_from)
+        if name in item['statements'] or moved_from in item['statements']:
+            if moved_from in named:
+                item[key] = list(dict.fromkeys(name if n == moved_from else n for n in named))
+                item['statements'] = list(dict.fromkeys(name if n == moved_from else n for n in item['statements']))
+                if key == 'targets':
+                    item['by_target'][name] = item['by_target'].pop(moved_from)
+            continue
         if name not in named and moved_from not in named:
             continue
         unapplied = item['unapplied'] if key == 'elements' else []
         follows = moved_from in named and moved_from not in item['earlier'] and moved_from not in unapplied
         item[key] = list(dict.fromkeys(name if target == moved_from else target for target in named))
+        if key == 'targets':
+            states = item['by_target']
+            incoming = states.pop(moved_from, None)
+            if name in states and states[name] != 'cleared':
+                states[name] = 'pending'
+            if incoming is not None and (incoming != 'cleared' or name not in states):
+                states[name] = incoming
+            concern_status(item)
         # One finding can cover both the moving proof and a declined replacement at its destination.
         # Show the current proof's finding under the shared name. The assessment retains both targets.
         if follows and name in unapplied:
@@ -181,31 +214,39 @@ def apply_findings(model, findings, source, followup=True, installed=()):
     for number, finding in enumerate(findings):
         # Check at this event, after its own replacements. A submitted version can become stale while
         # the review waits. A proposal that never entered cannot change the incumbent's verdict.
-        targets = set(finding.get('invalidates', [])) | set(finding.get('validates', []))
         versions = finding.get('proof_versions', {})
         matched, unapplied = set(), set()
-        for name in targets:
-            version = versions.get(name)
-            if version == 'candidate':
+        for name, version in versions.items():
+            if version == 'statement':
+                matched.add(name)
+            elif version == 'candidate':
                 (matched if name in installed else unapplied).add(name)
             elif type(version) is not int:
                 raise ValueError(f'{source}: no valid proof version for {name}')
             elif version == proof_version(model, name):
                 matched.add(name)
-        affected, present = set(targets), set(matched)
-        for cid in finding['concerns']:
-            concern = model['concerns'][cid]
-            affected.update(concern['targets'])
-            # A related concern cannot make a mismatched explicit action current.
-            present.update(set(concern['targets']) - set(concern['earlier']) - targets)
-        model['findings'].append({'source': source, 'reason': finding['reason'], 'status': finding['status'],
-                                  'elements': sorted(affected), 'earlier': sorted(affected - present - unapplied),
-                                  'unapplied': sorted(unapplied),
-                                  'questions': list(finding.get('reopens', []))})
         for cid in finding['concerns']:
             item = model['concerns'][cid]
-            item['status'] = finding['status']
-            item['finding'] = {'review': source, 'reason': finding['reason']}
+            for name in matched.intersection(item['targets']):
+                item['by_target'][name] = finding['status']
+                item['answers'][name] = {'review': source, 'reason': finding['reason'], 'status': finding['status'],
+                                         'version': proof_version(model, name) if versions[name] == 'candidate' else versions[name]}
+            concern_status(item)
+        withdrawn = set(finding.get('withdraws', []))
+        for ids in finding.get('reopens', {}).values():
+            # Another answer can arrive after the last check, including through a merge.
+            withdrawn.update(ids)
+        removed = {}
+        if withdrawn:
+            for qid, question in model['questions'].items():
+                if canonical_question(model, qid) == qid and withdrawn.intersection(question['resolutions']):
+                    removed[qid] = sorted(withdrawn.intersection(question['resolutions']))
+                    question['resolutions'] = [r for r in question['resolutions'] if r not in withdrawn]
+        model['findings'].append({'source': source, 'reason': finding['reason'], 'status': finding['status'],
+                                  'elements': sorted(versions), 'earlier': sorted(set(versions) - matched - unapplied),
+                                  'statements': [n for n, v in versions.items() if v == 'statement'],
+                                  'unapplied': sorted(unapplied), 'questions': list(removed), 'withdraws': removed})
+
         def unjudged(name):
             # An element the instance began with has no verdict. A complete Lean proof among these stood
             # as accepted, and a finding that restores its confirmation restores that.
@@ -235,17 +276,14 @@ def apply_findings(model, findings, source, followup=True, installed=()):
                 # it was.
                 verdict.update(accepted=finding['accepted'], reason=finding['reason'])
             verdict.update(correct='confirmed', later_review=source)
-        for qid in finding.get('reopens', []):
-            question = model['questions'].get(canonical_question(model, qid))
-            if question:
-                question['resolutions'] = []
+
         if followup and withdrawals and not finding['concerns']:
             base = local = f'withdrawal-{number}'
             suffix = 0
             while f'{source}/{local}' in model['concerns']:
                 suffix += 1
                 local = f'{base}-{suffix}'
-            add_concerns(model, [{'id': local, 'targets': withdrawals,
+            add_concerns(model, [{'id': local, 'proof_versions': {n: proof_version(model, n) for n in withdrawals},
                                   'reason': finding['reason'],
                                   'evidence': 'The source review explicitly withdrew these confirmations.'}], source)
 
@@ -331,12 +369,13 @@ def change_event(model, event, files):
         if verdict is None:
             continue
         model['resolution_verdicts'].append({'question': resolution['question'], 'change': cid,
+                                             'id': cid + '/' + resolution['id'],
                                              'resolved': verdict['resolved'], 'reason': verdict['reason']})
         if verdict['resolved']:
             question = model['questions'].get(canonical_question(model, resolution['question']))
             if question:
                 question['resolutions'].append(cid + '/' + resolution['id'])
-    add_concerns(model, assessment.get('concerns', []), cid)
+    add_concerns(model, assessment.get('concerns', []), cid, installed)
     apply_findings(model, assessment.get('findings', []), cid, installed=installed)
 
 
@@ -382,7 +421,8 @@ def organization_event(model, event, files):
         # The concerns and the findings about that proof go with it; those about the proof the statement's own
         # declaration had are about an earlier proof.
         proof_changed(model, item['into'], item['alternative'])
-        model['retired'].setdefault(item['into'], []).append(item['alternative'])
+        prior = model['retired'].pop(item['alternative'], [])
+        model['retired'].setdefault(item['into'], []).extend([*prior, item['alternative']])
     # `batch` are the changes this organizer answers for, those that made it due, as the runner wrote them at the
     # publication (Runner.make_pack, Runner.publish). A publication of descriptions by the operator answers for
     # none and has no text.
@@ -624,6 +664,34 @@ def statement_of(model, name):
     return name
 
 
+def proof_premises(entry, entries, cache=None):
+    """The first theorem on each path through definition bodies. Keep direct uses intact for navigation."""
+    found = set()
+    for name in entry['uses']:
+        if name not in entries:
+            continue
+        if is_statement(entries[name]):
+            found.add(name)
+            continue
+        if cache is not None and name in cache:
+            found.update(cache[name])
+            continue
+        reached, seen, pending = set(), {name}, list(entries[name]['uses'])
+        while pending:
+            used = pending.pop()
+            if used in seen or used not in entries:
+                continue
+            seen.add(used)
+            if is_statement(entries[used]):
+                reached.add(used)
+            else:
+                pending.extend(entries[used]['uses'])
+        if cache is not None:
+            cache[name] = reached
+        found.update(reached)
+    return sorted(found)
+
+
 def settle(model, *, settlement_only=False):
     """Attach verdicts, compute every element's standing and which statements are settled.
 
@@ -631,7 +699,8 @@ def settle(model, *, settlement_only=False):
     names is settled. A statement with several proofs is settled as soon as one of them is.
     A statement and its negation that both carry settled proofs are contested, and nothing rests on
     either until a review locates the failure. Definitions and library declarations have no standing
-    and do not enter the computation. Beside settlement it computes what the views call proved, where
+    of their own. Follow proof references through definitions to their theorem premises.
+    Beside settlement it computes what the views call proved, where
     review found a proof correct without accepting it as well (`sound`, `proved`, `disproved`).
 
     With settlement_only, stop after computing settlement and formal settlement.
@@ -640,8 +709,10 @@ def settle(model, *, settlement_only=False):
     model and question fields and appends to each element's concerns and findings."""
     elements = model['elements']
     allowed = set(model['allowed_axioms'])
-    proofs = {}
+    proofs, definitions = {}, {}
     for name, element in elements.items():
+        if is_statement(element):
+            element['premises'] = proof_premises(element, elements, definitions)
         element['verdict'] = model['verdicts'].get(name)
         element['standing'] = standing_of(element)
         # Formal: a statement whose proof, by Lean's own account of its axioms, depends on allowed axioms only
@@ -665,7 +736,7 @@ def settle(model, *, settlement_only=False):
         element['refutes'] = target if target in elements and model['pairs'].get(f'negation|{name}|{target}') else None
 
     def named(element):
-        return [elements[u]['statement_of'] for u in element['uses'] if u in elements and is_statement(elements[u])]
+        return [elements[u]['statement_of'] for u in element.get('premises', ())]
 
     def settled_without(excluded, standings=('accepted',)):
         # A proof waits for each distinct statement it names, regardless of which proof supplies it.
@@ -728,7 +799,8 @@ def settle(model, *, settlement_only=False):
             p in settled and elements[p]['formal'] for p in element['proofs'])
         # A statement whose negation is settled is refuted: no work on it remains, and a proof that
         # names it cannot become settled, so the statement that proof belongs to needs another one.
-        element['refuted_by'] = sorted(refuted.get(name, [])) if name not in excluded else []
+        element['refuted_by'] = sorted(r for r in refuted.get(name, [])
+                                       if elements[r]['statement_of'] not in excluded) if name not in excluded else []
     if settlement_only:
         if model['root'] not in elements:
             raise ValueError('the root declaration is missing from the canon: ' + model['root'])
@@ -807,6 +879,12 @@ def settle_root(model):
         state = 'unresolved'
     model['root_state'] = state
     model['frontier'] = frontier(model)
+    # Show unfinished counterarguments separately. Only the positive frontier governs the attempt gate.
+    proposals = {e['statement_of'] for e in elements.values()
+                 if e['refutes'] and elements[e['refutes']]['statement_of'] == name}
+    model['refutation_frontier'] = frontier(model, sorted(
+        n for n in proposals if not elements[n]['statement_settled'] and not elements[n]['contested']
+        and any(has_proof(elements[p]) for p in elements[n]['proofs'])))
     model['remaining'] = sorted({row['name'] for row in model['frontier']
                                  if row['kind'] != 'repeat' and not row['refuted_by'] and not row['settled']
                                  and (row['standing'] in REMAINING or row['names_refuted'])})
@@ -819,8 +897,7 @@ def refuting_proofs(model, statement, formal=False):
     declaration of that negation holds each proof. With formal, only the formal ones."""
     elements = model['elements']
     found = set()
-    for refuter in elements[statement]['refuted_by'] or [
-            n for n, e in elements.items() if e['refutes'] and elements[e['refutes']]['statement_of'] == statement]:
+    for refuter in elements[statement]['refuted_by']:
         for proof in elements[elements[refuter]['statement_of']]['proofs']:
             if elements[proof]['settled'] and (elements[proof]['formal'] or not formal):
                 found.add(proof)
@@ -888,9 +965,7 @@ def rests_on(model, name):
             continue
         reached.add(statement)
         for proof in elements[statement]['proofs']:
-            for used in elements[proof]['uses']:
-                if used in elements and is_statement(elements[used]):
-                    pending.append(elements[used]['statement_of'])
+            pending.extend(elements[u]['statement_of'] for u in elements[proof]['premises'])
     return reached
 
 
@@ -928,13 +1003,13 @@ def formalizable(model):
             element = elements[proof]
             if (element['settled'] and not element['formal']
                     and all(elements[elements[u]['statement_of']]['statement_formal']
-                            for u in element['uses'] if u in elements and is_statement(elements[u]))):
+                            for u in element['premises'])):
                 ready.append(proof)
                 break
     return ready
 
 
-def frontier(model):
+def frontier(model, starts=None):
     """The view from the root downward: each statement that is not settled, with all of its proofs.
 
     A row is a statement, a proof of it, or a repeat of a statement already shown. A step whose one
@@ -987,9 +1062,7 @@ def frontier(model):
         # those steps name is passed through or shown once: a second line would say what the first says, and
         # following every chain of steps to it would take a time that grows with the number of chains. `row` is
         # the row of the proof at which this descent began.
-        for used in elements[proof]['uses']:
-            if used not in elements or not is_statement(elements[used]):
-                continue
+        for used in elements[proof]['premises']:
             statement = elements[used]['statement_of']
             target = elements[statement]
             if target['statement_settled'] or statement in met:
@@ -1008,7 +1081,8 @@ def frontier(model):
                     row['premises'].append(statement)
                 open_statement(statement, depth)
 
-    open_statement(elements[model['root']]['statement_of'], 0)
+    for start in [elements[model['root']]['statement_of']] if starts is None else starts:
+        open_statement(start, 0)
     return rows
 
 
@@ -1195,7 +1269,12 @@ def frontier_lines(model, board=()):
         for element in row['elements']:
             holders[element] = holders.get(element, 0) + 1
     lines = []
-    for row in model['frontier']:
+    proposals = model.get('refutation_frontier', [])
+    for index, row in enumerate(model['frontier'] + proposals):
+        if index == len(model['frontier']):
+            lines += ['', '## Proposed refutations', '',
+                      'These arguments aim to disprove the root. Their missing steps are shown separately from '
+                      'the work counted by list --remaining.', '']
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
         held = holders.get(row['name'])
         tail = f" · listed on the board in {held} pipeline{'s' if held != 1 else ''}" if held else ''
@@ -1206,26 +1285,31 @@ def frontier_lines(model, board=()):
 
 
 def frontier_notes(model, investigation=None):
-    """What stands beside the lines of the frontier: contested statements and the concerns not yet cleared.
-
-    A concern is listed against the elements whose present proof it was raised about, and it is not listed
-    once every proof it was raised about has been replaced (proof_changed)."""
+    """Contested statements and unresolved concerns, including those awaiting a fresh reading."""
     lines = []
     if model['contested']:
         lines += ['', 'Contested: accepted arguments support both sides. Until review resolves the conflict, '
                   'neither side can serve as a premise for settlement. Affected statements: '
                   + ', '.join('`' + s + '`' for s in model['contested']) + '.']
-    pending = [(concern, [name for name in concern['targets'] if name not in concern['earlier']])
-               for concern in model['concerns'].values() if concern['status'] != 'cleared']
-    pending = [(concern, targets) for concern, targets in pending if targets]
+    pending = []
+    for concern in model['concerns'].values():
+        groups = {}
+        for name, status in concern['by_target'].items():
+            if status != 'cleared':
+                if name in concern['statements']:
+                    status += ', about the statement'
+                elif status == 'pending' and name in concern['earlier']:
+                    status = 'raised about an earlier proof, check the current proof'
+                groups.setdefault(status, []).append(name)
+        pending.extend((concern, names, status) for status, names in groups.items())
     if pending:
         lines += ['', '## Concerns', '']
-        if any(concern['status'] == 'confirmed' for concern, _ in pending):
+        if any('confirmed' in item['by_target'].values() for item in model['concerns'].values()):
             lines += ['A confirmed concern means review found a defect. Check the current verdict on each proof.', '']
-        for concern, targets in pending:
+        for concern, targets, status in pending:
             tail = f"; comprehensive review {investigation(concern['id'])}" if investigation else ''
             lines.append(f"- {concern['id']} on {', '.join('`' + t + '`' for t in targets)}: "
-                         f"{concern['reason']} ({concern['status']}){tail}")
+                         f"{concern['reason']} ({status}){tail}")
     return lines
 
 
@@ -1254,6 +1338,9 @@ def question_outcome(model, question):
     for number in question['annotations']:
         finding = model['findings'][number]
         lines.append(f"- Later review ({finding['status']}): {finding['reason']} — {finding['source']}")
+        for qid, ids in finding['withdraws'].items():
+            if canonical_question(model, qid) == question['canonical']:
+                lines.append('- Resolutions withdrawn by this review: ' + ', '.join(ids))
     return lines
 
 

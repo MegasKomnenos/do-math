@@ -308,13 +308,13 @@ For each miss, compare the description with the ones the reader chose. If the pu
 
 ### Submit the descriptions
 
-Set `$revision` to the publication number you read in `index`. If you omit it, the command uses the current revision.
+Set `$revision` to the publication number `index` showed when you read the descriptions and reports. If someone else changed the same text, compare the two edits, combine what still applies and submit against the revision you just checked.
 
 ```powershell
 python $runner describe $instance --folder $folder --reason "Point readers to the definition of oddSum" --revision $revision
 ```
 
-The command checks names and format and copies the texts. It leaves `descriptions/tests.json` out of the publication. The canon marks operator descriptions as tested even without a receipt, so later readers can’t tell which purposes passed. Keep the purposes, descriptions and `tests.json` together outside the instance, even if you used `--out` for working files.
+The command copies the texts and checks `descriptions/tests.json` against the test run saved in the instance. It publishes verified results in `knowledge/descriptions/<id>/tests.json`. Only a passing result on the exact text counts. If you ran the test with `--out`, keep its results separately. You can still publish the descriptions, but the command can’t verify results stored outside the instance.
 
 ## Confirm a direct publication
 

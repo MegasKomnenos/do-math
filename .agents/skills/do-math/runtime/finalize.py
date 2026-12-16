@@ -792,20 +792,11 @@ class Run:
             # into a file that is in place, so the seed is links to the files of the instance where links can be made.
             shutil.copytree(cache, Paths(self.work).cache, dirs_exist_ok=True, copy_function=link_or_copy,
                             ignore=shutil.ignore_patterns('.*', '*.tmp'))
-        original = self.work / 'first'
-        collisions = package.private_collisions(posed_index, {*definitions, posed_module})
-        if collisions:
-            try:
-                challenge = package.checked_challenge(self.work, original / 'lean', definitions, meta['root'],
-                                                      posed_index, lean['calibration_expect_mb'], 'finalize',
-                                                      self.work / 'stage' / 'challenge')
-                write_text(original / 'Challenge.lean', challenge)
-            except (OSError, RuntimeError, ValueError) as error:
-                raise Refusal(f'Could not combine the private declarations in the original problem. {error}')
-            finally:
-                end_brokers(Paths(self.work))
-        else:
-            challenge = package.challenge_text(original / 'lean', definitions, posed_module)
+        if not (source / 'canon' / 'Challenge.lean').is_file():
+            raise Refusal('Packaging needs the approved Challenge.lean from initialization. '
+                          'This research has no challenge. Use paper.py for a standalone paper.')
+        package.export_commit(instance, first, ['canon/Challenge.lean'], self.work / 'first', strip='canon/')
+        challenge = package.read_text(self.work / 'first' / 'Challenge.lean')
         measured = package.challenge_measure(challenge)
         self.state = {'run': {'instance': str(instance), 'name': self.name, 'commit': commit, 'first': first,
                               'config': identity},
@@ -819,10 +810,6 @@ class Run:
                             version=version, measured=measured)
         self.decide('Stage 0: start', f'This run uses commit `{commit}`, the head of the research repository '
                     f'when packaging began. Fixed definition modules: ' + (', '.join(definitions) or 'none') + '.')
-        if collisions:
-            self.decide('Challenge.lean', 'Lean identified private declarations with the same name in '
-                        + ', '.join(sorted(collisions)) + '. Only the combined problem file renames these '
-                        'declarations and their references. The original modules are unchanged.')
         self.record_decisions()
         # state.json last: a start that ends before this line leaves a folder without it, which the next start removes
         # (above) and begins anew. Written before the log and the decisions, it would let that start continue a run
@@ -2290,8 +2277,7 @@ class Run:
         for name, text in build.items():
             write_text(lean / name, text)
         toolchain = build['lean-toolchain'].strip()
-        # Challenge.lean holds the root as it was posed: in the module of the first commit that held it (start).
-        first, root_module = self.work / 'first' / 'lean', self.state['posed_module']
+        first = self.work / 'first' / 'lean'
         decision = read_json(self.work / 'lib' / '0-selected' / 'decision.json')
         title = read_json(self.work / 'lib' / '6-draft' / 'plan.json')['title']
         records = package.read_records(self.package / 'records')
@@ -2305,9 +2291,7 @@ class Run:
             # The root stands in Challenge.lean as it was posed. The main theorem is stated after it only when it
             # is another theorem: with the root as the main theorem, the root would be declared there twice.
             both = main != self.root and main in compared
-            saved = first.parent / 'Challenge.lean'
-            challenge = (package.read_text(saved) if saved.is_file()
-                         else package.challenge_text(first, self.definitions, root_module))
+            challenge = package.read_text(first.parent / 'Challenge.lean')
             if both:
                 challenge = package.with_main_statement(challenge, entries[main]['statement'])
             texts = {'Challenge.lean': challenge,

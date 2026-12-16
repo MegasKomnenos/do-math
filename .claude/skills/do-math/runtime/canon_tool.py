@@ -21,7 +21,7 @@ from canon import (supporting_files, BESIDE_CANDIDATE, EXTRACTION, PREPARED, Can
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINS, canonical_question, event_names, frontier_lines, frontier_notes, is_statement,
-                       library_counts, line_standing, proof_version, question_aliases, question_lines, question_outcome,
+                       library_counts, line_standing, proof_premises, proof_version, question_aliases, question_lines, question_outcome,
                        question_proposal_lines, replay, resolved_question_lines, root_words, status_parts)
 from runtime_support import LEAN_DEFAULTS, read_json, require_current_instance, write_json
 from settings import allowed_axioms
@@ -233,7 +233,8 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     if part:
         title = part.capitalize()
         return sections.get(title) or f'The record has no text under "{title}".'
-    statements = [u for u in element['uses'] if u in model['elements'] and is_statement(model['elements'][u])]
+    statements = (element['premises'] if is_statement(element) else
+                  [u for u in element['uses'] if u in model['elements'] and is_statement(model['elements'][u])])
     objects = sorted({u for u in element['uses'] + element['statement_uses']
                       if u in model['elements'] and not is_statement(model['elements'][u])})
     span = index['span']
@@ -270,6 +271,10 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
                 pointers.append(f"              Another proof settles the premise named by {used}. See view {claim['name']}.")
         lines.append('rests on      ' + ('; '.join(premises) or '(none)'))
         lines.extend(pointers)
+        indirect = sorted(set(statements) - set(element['uses']))
+        if indirect:
+            lines.append('via definitions  ' + ', '.join(indirect) +
+                         f' (trace the bodies with list --uses {name} --deep)')
         if len(statement['proofs']) > 1:
             lines.append(f"proofs        {with_standing(model, statement['proofs'], proof_words)}")
             if statement['statement_settled'] and not statement['statement_formal']:
@@ -340,12 +345,14 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
                      'judgment. A concern ID identifies the issue.')
     for cid in element['concerns']:
         concern = model['concerns'][cid]
-        # The proof the element has now came in after the concern (knowledge.proof_changed).
-        earlier = ', raised about an earlier proof' if name in concern['earlier'] else ''
-        lines.append(f"concern       {cid} ({concern['status']}{earlier}): {concern['reason']}")
+        scope = (', about the statement' if name in concern['statements'] else
+                 ', raised about an earlier proof' if name in concern['earlier'] else '')
+        lines.append(f"concern       {cid} ({concern['by_target'][name]}{scope}): {concern['reason']}")
     for number in element['findings']:
         finding = model['findings'][number]
-        if name in finding.get('unapplied', []):
+        if name in finding['statements']:
+            note = ', about the statement'
+        elif name in finding.get('unapplied', []):
             note = ', about an uninstalled proposal'
         elif name in finding['earlier']:
             note = ', about an earlier proof'
@@ -423,7 +430,7 @@ def proof_inventory(instance, index, model):
         other = item['proofs'][1]
         proof = elements[other]
         if (other == model['root_declaration'] or proof['module'] in fixed or proof['standing'] == 'no_proof'
-                or name in proof['uses']):
+                or name in proof['premises']):
             continue
         count = len(set(proof['used_by']) | set(proof['mentioned_by']))
         same = item['module'] == proof['module']
@@ -489,8 +496,10 @@ def question_view(instance, model, qid, history=False):
     # What review and the organizers wrote for the sessions that read this question later (knowledge.new_model).
     for item in model['resolution_verdicts']:
         if canonical_question(model, item['question']) == qid:
+            standing = ('not accepted' if not item['resolved'] else
+                        'accepted' if item['id'] in question['resolutions'] else 'accepted, later withdrawn')
             lines += [f"Review of the resolution proposed by change {item['change']} "
-                      f"({'accepted' if item['resolved'] else 'not accepted'}): {item['reason'].strip()}", '']
+                      f"({standing}): {item['reason'].strip()}", '']
     for item in model['question_merges']:
         if canonical_question(model, item['into']) == qid:
             lines += [f"Question {item['from']} was merged into this one by {item['organization']}: "
@@ -577,6 +586,7 @@ def entry_info(index, name, written):
     entry = index['entries'][name]
     return {'kind': entry['kind'], 'statement': entry['statement'], 'statement_hash': entry['statement_hash'],
             'lean_proof': entry['lean_proof'], 'written_proof': written, 'uses': entry['uses'],
+            'premises': proof_premises(entry, index['entries']),
             'statement_uses': entry['statement_uses'], 'axioms': entry['axioms']}
 
 
@@ -728,25 +738,15 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         left = modules_after(candidate, index['modules'], deleted, added)
         result['descriptions'] = {'modules': change['module_lines'], 'folders': change['folder_descriptions']}
         if change['module_lines'] or change['folder_descriptions']:
-            # The revision of the canon these descriptions are written or confirmed against: the sequence of
-            # the latest publication, the number `index` shows. It becomes the revision of each description
-            # when the change is published (canon.apply_written). The revision of the result above is that of
-            # the Lean library, which a publication without a Lean part leaves as it is, and a report about a
-            # description can come with such a publication.
             model = replay(instance, index)
-            result['descriptions']['revision'] = model['sequence']
-            # A description of a module or folder that the canon already has answers the reports listed
-            # against it, from the revision of this preparation on (canon_index.open_reports). This is the
-            # moment at which the session has to have those reports, so they are named here: each with
-            # whether a description prepared now answers it. A report that the runner kept at this very
-            # revision is not answered by this preparation and stays listed. A name that is both a module and
-            # a folder has two descriptions, and a report against it stays listed until both have reached it
-            # (canon_index.open_reports). So this preparation answers such a report only when it carries
-            # both, or when the one it does not carry already stands in the canon at a revision that
-            # reaches the report. Whether a name is a module, a folder or both is asked of the canon as this
-            # change leaves it, because the list is read from that canon once the change is published: a
-            # module that the change gives a module beneath it is then a folder as well, and a name whose
-            # module the change deletes is then a folder alone.
+            revision = organization.get('description_revision') if organizer else model['sequence']
+            if type(revision) is not int or not 0 <= revision <= model['sequence']:
+                result['errors'] = ['Set description_revision in organization.json to the revision shown '
+                                    'by index when you read the descriptions.']
+                return result
+            result['descriptions']['revision'] = revision
+            # A report is answered only if the author consulted a revision that contained it.
+            # Where a folder and module share a name, both descriptions must reach that revision.
             # A report names a place in the index even if a rearrangement changes its kind.
             existing = set(index['modules']) | set(canon_index.folders_of(index['modules']))
             carrying = {'modules': set(change['module_lines']), 'folders': set(change['folder_descriptions'])}
@@ -757,7 +757,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
 
                 def answered(report):
                     name, needs = report['description'], report['needs']
-                    return model['sequence'] >= needs and all(
+                    return revision >= needs and all(
                         name in carrying[key] or (summary[key].get(name) or {}).get('revision', -1) >= needs
                         for key in canon_index.KINDS.values() if name in after[key])
 

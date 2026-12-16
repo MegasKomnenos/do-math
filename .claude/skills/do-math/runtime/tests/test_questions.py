@@ -296,7 +296,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertEqual(body, ACCOUNT)
         self.assertEqual(review, f'Change {cid} (revision 2): {ENTRY_REVIEW}')
         self.assertIn('canon/questions/op-scale.md', git(self.instance, 'ls-files', '--', 'canon/questions'))
-        self.event('v1', 'review', comprehensive([finding('The account assumes the conclusion.', reopens=['op-scale'])]))
+        self.event('v1', 'review', comprehensive([finding('The account assumes the conclusion.', reopens={'op-scale': [cid + '/res']})]))
         model = replay(self.instance)
         self.assertEqual(model['questions']['op-scale']['state'], 'open')
         self.assertEqual(model['questions']['op-scale']['resolutions'], [])
@@ -419,13 +419,32 @@ class QuestionKnowledgeTests(QuestionCase):
                 self.assertEqual(shown.splitlines()[0], 'op-b · resolved')
                 self.assertIn(ACCOUNT.strip(), shown)
 
+    def test_a_review_queued_before_a_merge_leaves_the_other_answer_in_force(self):
+        from check import findings_check
+        from knowledge import apply_findings
+        self.ask('op-a', 'op-b')
+        a = self.account('op-a', resolution_id='first') + '/first'
+        b = self.account('op-b', resolution_id='second') + '/second'
+        review = finding('The first proof assumes the bound.', reopens={'op-a': [a]})
+        findings_check([review], replay(self.instance))
+        self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}])
+        model = replay(self.instance)
+        with self.assertRaises(Invalid):
+            findings_check([review], model)
+        apply_findings(model, [review], 'queued')
+        self.assertEqual(model['questions']['op-b']['resolutions'], [b])
+        self.event('v1', 'review', comprehensive([finding('The first proof assumes the bound.', withdraws=[a])]))
+        question = replay(self.instance)['questions']['op-b']
+        self.assertEqual((question['state'], question['resolutions']), ('resolved', [b]))
+
     def test_a_finding_that_reopens_through_an_alias_reopens_the_surviving_question_and_stays_beside_it(self):
         self.ask('op-a', 'op-b')
         self.account('op-b', resolution_id='res')
         self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}])
         model = replay(self.instance)
         self.assertEqual(model['questions']['op-b']['state'], 'resolved')
-        self.event('v1', 'review', comprehensive([finding('The account covers one regime only.', reopens=['op-a'])]))
+        ids = list(model['questions']['op-b']['resolutions'])
+        self.event('v1', 'review', comprehensive([finding('The account covers one regime only.', reopens={'op-a': ids})]))
         model = replay(self.instance)
         self.assertEqual((model['questions']['op-b']['state'], model['questions']['op-b']['resolutions']), ('open', []))
         section = self.part(self.frontier(model), 'op-b')

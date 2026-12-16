@@ -95,14 +95,14 @@ def read_json(path):
     return json.loads(_read(lambda file: file.read_text(encoding='utf-8-sig'), path, 2.0))
 
 
-INSTANCE_SCHEMA = 3
+INSTANCE_SCHEMA = 4
 
 
 def require_current_instance(instance):
     """Check the format before a command uses an existing research directory.
 
-    Earlier runners stored different schedules and queued reviews without proof versions.
-    Even an idle instance can have work waiting for its original runner.
+    Earlier reviews did not identify the argument behind each concern. Even an idle
+    instance can have work waiting for its original runner.
     """
     metadata = read_json(Path(instance) / "instance.json")
     if not isinstance(metadata, dict) or metadata.get("schema") != INSTANCE_SCHEMA:

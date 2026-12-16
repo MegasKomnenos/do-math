@@ -271,7 +271,7 @@ If `matching_statements` lists a new theorem alongside another declaration, Lean
 
 A `match_check_failed` value identifies a failed comparison build. Check its diagnostics and search for related work yourself. Even a successful comparison can miss equivalent formulations.
 
-Look up each added or replaced theorem under `entries` in `output/prepared.json`. Check its `axioms`. The `uses` list can include definitions as well as theorems. Compare the theorems there with the premises of the argument. If a written proof relies on a premise missing from `uses`, check how the Lean body refers to it.
+Look up each added or replaced theorem under `entries` in `output/prepared.json`. Check its `axioms` and compare `premises` with the argument. If a premise is missing, trace the references in `uses` and check how the Lean body names it.
 
 On success, look under `replaced_texts` in the printed summary. It lists the approach entries and question accounts that would replace existing texts. It omits records.
 

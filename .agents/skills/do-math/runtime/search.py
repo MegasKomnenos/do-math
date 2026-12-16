@@ -68,7 +68,7 @@ import traceback
 
 import canon_index
 from canon import (LEAN_TOKEN, NAME_COMPONENT, PREPARED, REVIEW_SECTION, Canon, CanonError, declaration_text,
-                   history_files, name_path, parse_record, path_name, read_approach, read_approaches, sha256_text)
+                   history_files, name_path, parse_record, path_name, read_approaches, sha256_text)
 from canon_tool import context, head, modules_after, publication_under_way
 from cli_adapter import build_command, provider_for_model
 from knowledge import ROOT_QUESTION, event_names, is_statement, replay
@@ -251,8 +251,8 @@ ACCEPTED = ('The reviewer selected the candidate for publication. The producerâ€
             '`log --full` and the current verdict with `view <element>`.')
 NOT_TESTED_SESSION = ('`prepare` accepts a recorded unavailable result. If the description is published without '
                       'a passing result, `index --due` lists it as untested.')
-NOT_TESTED_OPERATOR = ('Test each target listed as unavailable before publishing its description. The operator command `describe` marks '
-                       'every description it publishes as tested without checking the receipt.')
+NOT_TESTED_OPERATOR = ('Test each target listed as unavailable before publishing its description. '
+                       'The describe command can verify results saved in this instance only.')
 # What the list of the answer files that a command prints, and the message about them, says once above that list
 # (render). Sessions that read a long answer through a filter of their own, as its first lines or the lines of one
 # kind, missed what decided their matter: in one research, the lemma a session needed stood on line 934 of a
@@ -839,7 +839,7 @@ def history_units(instance, model, modules):
     return units
 
 
-def approach_units(instance, model, modules):
+def approach_units(instance, model, modules, details):
     """The approaches tried on the elements of the modules, as units: each entry under canon/approaches as its
     key and title, then each of its sections whole, on one line each, in the order of the entry. An entry that
     cannot be read as an approach is left out, as `view` leaves it out. The tag of a unit is its element with
@@ -870,7 +870,10 @@ def approach_units(instance, model, modules):
         # The entries by the assessment of review they end in, None for those that end in none, in the order of
         # the first entry of each.
         groups = {}
-        for key, entry in read_approaches(canon, name, also=inherited.get(name, ())).items():
+        for key, entry in read_approaches(canon, name, also=inherited.get(name, ()), include_text=True).items():
+            # An entry can be replaced while the reader works. Keep the metadata of the text actually read.
+            details.setdefault(name, {})[key] = [canon_index.one_line(entry['meta']['title']),
+                                                 len(entry.pop('text').removeprefix('\ufeff'))]
             groups.setdefault(entry['sections'].get(REVIEW_SECTION), []).append((key, entry))
         attributes = {'element': name, 'module': elements[name]['module']}
         statement = 'Lean: ' + canon_index.one_line(elements[name]['statement'])
@@ -995,7 +998,8 @@ def build_parts(instance, request, model, state):
                           **({'definitions': attached} if attached else {})})
             texts.append(part['text'])
     elements = model['elements']
-    for part in pack_whole(approach_units(instance, model, everything), PART_CHARS, PART_FILL,
+    details = {}
+    for part in pack_whole(approach_units(instance, model, everything, details), PART_CHARS, PART_FILL,
                            lambda tag: top_folder(elements[tag[0]]['module'])):
         # The entries of the scope that the part holds, by their statement (approach_units): a hit counts only
         # for one of them (render). A block that is cut inside counts as held by each part that holds a piece of it.
@@ -1029,7 +1033,8 @@ def build_parts(instance, request, model, state):
             texts.append(part['text'])
     return {'revision': model['sequence'], 'library': model['library'],
             'modules': {module: len(by_module[module]) for module in sorted(modules, key=tree_order)},
-            'unpublished': sessions, 'own': owner, 'own_submissions': submitted, 'parts': parts}, texts
+            'unpublished': sessions, 'own': owner, 'own_submissions': submitted, 'parts': parts,
+            'approaches': {n: v for n, v in details.items() if elements[n]['module'] in modules}}, texts
 
 
 # ----------------------------------------------------------------------------- reading a part
@@ -1570,16 +1575,6 @@ def named_in(text):
     return named
 
 
-def approach_details(canon, name, key):
-    """Read the current title and length together for a key found in the search part."""
-    try:
-        key, _, owner = key.partition('@')
-        entry, text = read_approach(canon.approaches / name_path(owner or name) / (key + '.md'))
-    except (FileNotFoundError, CanonError):
-        return None
-    return canon_index.one_line(entry['meta']['title']), len(text.removeprefix('\ufeff'))
-
-
 def last_components(elements, modules, partial=None, definitions=()):
     """Resolve a suffix only if it identifies one declaration visible to the reader.
 
@@ -1626,7 +1621,6 @@ def render(request, corpus, outcomes, model, folder):
     the search kept of the research for its answer (compact)."""
     elements = model['elements']
     parts = corpus['parts']
-    canon = Canon(request['instance'])
     questions = questions_of(request)
     files = request['files']
     canon_hits, old_hits, work_hits, tried_hits, account_hits, seen = [], [], [], [], [], set()
@@ -1637,7 +1631,7 @@ def render(request, corpus, outcomes, model, folder):
     # texts of it was read.
     read_history, missed_history, read_tried, missed_tried = set(), set(), set(), set()
     accounts, read_accounts, missed_accounts = {}, set(), set()  # the accounts of questions, as with the history
-    approaches = {}  # (element, key) -> current title and length, or None for a missing entry
+    approaches = corpus.get('approaches', {})
     not_read = []  # (what a part held, the reason it was not read)
 
     fragments = {}
@@ -1722,18 +1716,9 @@ def render(request, corpus, outcomes, model, folder):
                 if hit['name'] in elements and hit['name'] in part['elements']:
                     keep_fragment(old_hits, (asked, kind, hit['name']), hit)
             elif kind == 'approaches':
-                # Only an approach whose entry stood in the part. The entries of one statement can stand in several
-                # parts, and a light session can name one of another part, whose key it has from an entry it read:
-                # such a hit would carry the sentence of a session that did not read the entry, and
-                # would keep out the hit of the session that did. An entry stays in the canon once it is written,
-                # settled statement or not, and a later text of the same key takes its place; a hit whose entry
-                # the canon does not hold at all is no hit the answer can point to.
                 name, key = hit['name'], hit['approach']
                 if name in elements and key in part['entries'].get(name, ()):
-                    if (name, key) not in approaches:
-                        approaches[name, key] = approach_details(canon, name, key)
-                    if approaches[name, key] is not None:
-                        keep_fragment(tried_hits, (asked, kind, name, key), hit)
+                    keep_fragment(tried_hits, (asked, kind, name, key), hit)
             # Check the module and, for a split module, the declarations in this part.
             # Readers may copy names from the request or from neighboring modules outside
             # the scope. Keep only hits supported by this part and take descriptions from the canon.
@@ -1802,11 +1787,9 @@ def render(request, corpus, outcomes, model, folder):
                 f"  its history: view {hit['name']} --part history", f"  why: {hit['why']}"]
 
     def in_approaches(hit):
-        # The size of the entry tells a session, before it asks for an entry or for several in one command, how
-        # much that command will print.
-        title, size = approaches[hit['name'], hit['approach']]
+        title, size = approaches[hit['name']][hit['approach']]
         return [f"- approach {hit['approach']} on {hit['name']}: {title}",
-                f"  the entry, {plural(size, 'character')}: view {hit['name']} --approach {hit['approach']}",
+                f"  {plural(size, 'character')} when read. Current entry: view {hit['name']} --approach {hit['approach']}",
                 f"  why: {hit['why']}"]
 
     def in_accounts(hit):

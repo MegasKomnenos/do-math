@@ -31,7 +31,7 @@ In `status`, `library_counts` gives separate counts of definitions, statements a
 
 ### Follow the proposed proofs
 
-Trace each proposed proof back to the premises it still needs. The indentation shows which premises a proof needs together. The frontier can skip intermediate steps and show their premises directly. A line marked `other proof` starts a separate route to the same statement.
+Trace each proposed proof back to the premises it still needs. The indentation shows which premises a proof needs together. The frontier can skip intermediate steps and show their premises directly. A line marked `other proof` starts a separate route to the same statement. The separate **Proposed refutations** section traces incomplete arguments against the root. These additional lines don’t change `list --remaining`.
 
 A branch ends when a statement is settled or refuted. Even after settlement, there may still be a Lean proof to write. If a premise has been refuted, explain which step can no longer rely on it. Check the questions and outstanding concerns listed with the frontier.
 
@@ -59,7 +59,7 @@ If the user asks whether a proof could be simpler, read the argument and explain
 
 Explain what the explorer learned, how they learned it and why it matters. For example, finding the assumption that causes two different methods to fail can deepen our understanding even while the question stays open.
 
-For a narrower question marked resolved, use `python $canon question $instance <id> --history` to read the current account and earlier versions. Find the review that accepted the resolution and check for later findings that reopened the question.
+For a narrower question marked resolved, use `python $canon question $instance <id> --history` to read the current account and earlier versions. Check the review of each answer and any later withdrawals. A withdrawal can leave another answer in force.
 
 Compare the account with the question as worded. Check the proofs and records it cites. If the question asked for a better understanding of a phenomenon, identify what the account explains and how the evidence supports that explanation.
 
@@ -150,7 +150,7 @@ Compare the records and Lean sources for the versions in question. When a matchi
 
 Report the current verdict and trace its effects on deductions that use the proof. Another proof may still settle the statement.
 
-The runner schedules comprehensive reviews for outstanding concerns about current proofs and for new conflicts. Replacing a proof alone doesn’t trigger another review. A concern can disappear from the frontier once all the proofs it challenged have been replaced.
+The runner normally commissions one comprehensive investigation per concern. Replacing a proof leaves unanswered objections visible. Check the finding on the new argument, the status for each target and whether the investigation has already run. If further work is warranted, [request a review](../reference/operations.md#follow-a-request-to-its-effect).
 
 If the objection still applies, or a review left a concern or conflict unresolved, check [existing reviews](../reference/operations.md#find-the-current-session) and decide whether the evidence warrants [another review](../reference/operations.md#follow-a-request-to-its-effect). The runner won’t automatically assign the same case again.
 
@@ -273,9 +273,9 @@ Report `tokens` separately for each provider. Claude separates cache reads from 
 
 ### Which work accounted for the cost?
 
-The breakdowns `by_provider`, `by_model`, `by_role`, `by_purpose` and `by_work` describe the same totals from different angles. Each shows how many sources reported usage without a price (`unpriced`) and how many have missing or incomplete usage (`unmeasured`). A session using several models can appear under each model but counts only once toward a given gap overall.
+The breakdowns `by_provider`, `by_model`, `by_role`, `by_purpose` and `by_work` describe the same totals from different angles. A source is a session, a separate external invocation or an entry in the search ledger. Each breakdown shows how many sources reported usage without a price (`unpriced`) and how many have missing or incomplete usage (`unmeasured`). A session using several models can appear under each model but counts only once toward a given gap overall.
 
-An examination or search counts toward the role and work of the session that requested it. The cost of a repair, for instance, can include the peer, the reviewer and their independent readers.
+An examination or search counts toward the session that requested it. Several sessions can share a search. In that case the full cost goes to the session that initiated it, even if another session used the answer for a repair. Treat the repair subtotal as a record of charges assigned to repairs. It can include work shared with other tasks and omit work they paid for.
 
 Under `by_work`, a new repair request combined with a conflict counts toward repair. Reconciling a previous repair with a concurrent change counts toward reconciliation.
 
@@ -333,8 +333,8 @@ A `unit` is a result or object worth naming in an outline. It gets a card, and a
 
 Append `#node=<Lean name>` to the page address to select a unit. Add `&mode=direct` to limit the view to immediate neighbors. To locate a folded step, use `#step=<Lean name>` instead.
 
-When a proof names an alternative declaration, a link can lead to the statement it proves. Open the source or the declaration’s `view` to identify the proof actually used. A step outside the connections shown on the map may be absent even with `--all`. For a complete inventory, use `list` without `--units`.
+An arrow can lead to the statement even when the author used an alternative proof. In the HTML details, follow **Used in the body** to see the exact declarations, including intermediate steps. **Mentioned in the type** lists references in the statement. For a complete inventory, use `list` without `--units`.
 
 In the data for a statement card, `settled` and `formal` can both be true even if no formal proof settles the statement. A written proof may settle it while a separate Lean proof is held for improvement. Check `proof_settled` and `proof_formal` together on the **same declaration**. Also check whether a conflict excludes the statement.
 
-For an older map without these fields, look for canon views saved at the corresponding revision under the same allowed axioms. If you can’t establish which proof settled the statement then or whether it qualified as formal, say so. Redrawing the saved file adds no evidence. Read the sources and verdicts before reporting formal settlement.
+Check `allowed_axioms` in the saved JSON against the current settings. A change in permitted axioms can change a proof’s formal status without a new publication. Read the sources and verdicts before reporting formal settlement.

@@ -2155,7 +2155,7 @@ class SessionGateTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             instance = Path(tmp)
-            write_json(instance / 'instance.json', {'schema': 3})
+            write_json(instance / 'instance.json', {'schema': 4})
             folder = instance / 'sessions/s1'
             folder.mkdir(parents=True)
             self.launch(folder, process_identity(os.getpid()))
@@ -2166,7 +2166,7 @@ class SessionGateTests(unittest.TestCase):
                 main(['_session', str(folder)])
             self.assertFalse((folder / 'exit.json').exists())
             (instance / 'runner').mkdir()
-            write_json(instance / 'runner/state.json', {'schema': 3, 'sessions': {'s1': {'job': 'j1', 'status': 'ended'}}})
+            write_json(instance / 'runner/state.json', {'schema': 4, 'sessions': {'s1': {'job': 'j1', 'status': 'ended'}}})
             with self.assertRaisesRegex(KeyError, 'jobs'):
                 main(['_archive', str(instance)])
 

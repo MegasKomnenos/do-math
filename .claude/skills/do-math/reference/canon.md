@@ -334,7 +334,7 @@ If you think you’ve found a new result, search for the result itself. Use the 
 
 Use `frontier` to trace proposed proofs from the root to the premises they still need. The indentation shows which premises belong to the same argument. Each line marked `other proof` begins a separate route. When a statement appears on several routes, `shown above` points you back to its first appearance.
 
-A settled premise closes its branch. A settled refutation shows where an argument breaks down. The frontier can skip an accepted `step` with just one proof and show its premises directly. It keeps the step visible if the step has been refuted or uses a refuted premise. Use `list --uses <element>` to check direct dependencies.
+A settled premise closes its branch. A settled refutation shows where an argument breaks down. The frontier can skip an accepted `step` with just one proof and show its premises directly. It keeps the step visible if the step has been refuted or uses a refuted premise. Use `list --uses <element>` to check direct dependencies. Look under **Proposed refutations** for incomplete arguments against the root. Those additional lines don’t enter `list --remaining`.
 
 `list --remaining` selects declarations on this frontier whose own proofs need attention. The list may show the open premises of an accepted deduction and omit the deduction itself. Results outside these routes may still matter to the problem.
 

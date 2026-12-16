@@ -3036,7 +3036,7 @@ class CandidateToolTests(InstanceCase):
         agree = module_text('theorem agree (n : Nat) : oddSum n = oddSum n := by\n  sorry')
         self.fill(output, modules={'Small/Agree.lean': agree},
                   records={'Small/agree.md': record_text('The sum agrees with itself.')})
-        write_json(output / 'organization.json', {**PASS, 'batch': [], 'merge_questions': [], 'delete': ['Small.Root']})
+        write_json(output / 'organization.json', {**PASS, 'description_revision': 0, 'delete': ['Small.Root']})
         self.with_line(output, 'Small.Agree')
         code, summary = self.tool('prepare', session, '--timeout', 120)
         self.assertEqual(code, 1, summary)

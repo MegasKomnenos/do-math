@@ -263,7 +263,12 @@ def derive(model, everything=False):
     for unit in units:
         groups.setdefault(unit['group'], []).append(unit['id'])
     root_element = elements[root]
+    # An overview edge may combine several alternatives. Keep the actual references for the detail panel.
+    references = {n: {'uses': e['uses'], 'mentions': e['statement_uses'], 'standing': e['standing'],
+                      'statement': e['statement_of']}
+                  for n, e in elements.items() if item(n) in scope}
     return {'schema': SCHEMA, 'title': 'Dependency map of ' + root,
+            'references': references, 'allowed_axioms': model['allowed_axioms'],
             'root': root, 'root_label': root_element['short'] or name_parts(root)[-1],
             'root_state': model.get('root_state'), 'library': model.get('library'),
             'revision': model.get('revision'), 'sequence': model.get('sequence'),

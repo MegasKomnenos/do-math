@@ -21,7 +21,7 @@ from urllib.parse import unquote
 import zlib
 
 import canon
-from canon import (BIB_ENTRY, CanonError, IMPORT_LINE, declaration_text, header_scan, library_modules, module_file,
+from canon import (BIB_ENTRY, CanonError, declaration_text, header_scan, library_modules, module_file,
                    name_path, parse_record, path_name, sha256_text, tree_hash)
 from command_sessions import read_file as read_text
 from runtime_support import git, git_environment, popen_options, read_json, write_text as write_file
@@ -1021,116 +1021,37 @@ def axioms_printed(output):
 
 # ----------------------------------------------------------------------------- the freeze: the registry's files
 
-def private_collisions(index, modules):
-    """Source-level private names that would clash in a single module."""
-    private = {}
-    for name, info in index['hidden'].items():
-        if name.startswith('_private.') and not info['generated'] and info['module'] in modules:
-            private.setdefault(info['user'], {})[info['module']] = name
-    result = {}
-    for user, owners in private.items():
-        public = index['entries'].get(user)
-        if len(owners) > 1 or (public and public['module'] in modules):
-            for module, name in owners.items():
-                result.setdefault(module, {})[name] = user
-    return result
+ROOT_MARKER = '-- do-math: root'
 
 
-def rename_private(text, module, names, references, occupied):
-    """Change only the declaration and references resolved by Lean.
-    The .ilean locations use zero-based UTF-16 offsets. Edit from right to left."""
-    lines = [line.encode('utf-16-le') for line in text.split('\n')]
-    edits = {}
-    uses = {constant['n']: entry for key, entry in references['references'].items()
-            if (constant := json.loads(key).get('c')) and constant['m'] == module}
-    for name, user in sorted(names.items()):
-        entry = uses.get(name)
-        if not entry or not entry.get('definition'):
-            raise CanonError(f'Lean did not identify the declaration of {user} in {module}.')
-        suffix = user.rsplit('.', 1)[-1]
-        replacement = 'dmPrivate_' + hashlib.sha256(name.encode()).hexdigest()[:16]
-        while replacement in occupied:
-            replacement += '_'
-        for row, start, last, end, *_ in [entry['definition'], *entry['usages']]:
-            current = lines[row][2 * start:2 * end].decode('utf-16-le')
-            if row != last or not (current == suffix or current.endswith('.' + suffix)):
-                raise CanonError(f'Cannot identify the private name {user} at {module} line {row + 1}.')
-            key = row, 2 * end - len(suffix.encode('utf-16-le')), 2 * end
-            if edits.setdefault(key, replacement) != replacement:
-                raise CanonError(f'Ambiguous private reference in {module} line {row + 1}.')
-    for (row, start, end), replacement in sorted(edits.items(), reverse=True):
-        lines[row] = lines[row][:start] + replacement.encode('utf-16-le') + lines[row][end:]
-    return '\n'.join(line.decode('utf-16-le') for line in lines)
+def challenge_modules(text, library):
+    """The definitions are the verbatim prefix. Only the root starts a fresh module scope."""
+    if not header_scan(text.split('\n'))[1]:
+        raise CanonError('Begin Challenge.lean with module.')
+    parts = re.split(r'^' + re.escape(ROOT_MARKER) + r'[ \t]*\n', text, flags=re.M)
+    if len(parts) != 2 or not parts[1].strip():
+        raise CanonError(f'Put {ROOT_MARKER} on its own line once, immediately before the public root theorem.')
+    definitions, root = parts
+    return {'Defs.lean': definitions, 'Root.lean': f'module\npublic import {library}.Defs\n\n' + root}
 
 
-def challenge_sources(instance, first_lean, definitions, root_module, index, expect_mb, session):
-    """Get Lean's reference locations for modules with private name collisions."""
-    from lean_broker import Paths, build, job_record
-    modules = [*definitions, root_module]
-    collisions = private_collisions(index, set(modules))
-    if not collisions:
-        return {}
-    paths = Paths(instance)
-    receipt = build(paths, first_lean, [module_file(m) for m in collisions], expect_mb, session, references=True)
-    outcome = canon.wait_build(instance, receipt['build'])
+def checked_challenge(instance, text, root, index, expect_mb, scratch):
+    """Compile the independently readable problem, then compare the elaborated root after the split."""
+    write_text(scratch / 'Challenge.lean', text)
+    build = canon.start_build(instance, scratch, 'Challenge', 'operator', expect_mb, ['Challenge'], [])
+    outcome = canon.wait_build(instance, build)
     if not outcome['ok']:
-        raise CanonError('Cannot collect private names for Challenge.lean: ' + str(outcome['errors']))
-    jobs = job_record(paths, outcome['build'])['modules']
-    sources = {m: read_text(Path(first_lean) / module_file(m)) for m in modules}
-    occupied = '\n'.join(sources.values())
-    changed = {}
-    for module, names in collisions.items():
-        try:
-            refs = read_json(paths.job(jobs[module]['job']) / 'references.ilean')
-            changed[module] = rename_private(sources[module], module, names, refs, occupied)
-        except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
-            raise CanonError(f'Cannot disambiguate private declarations in {module}: {exc}') from exc
-    return changed
-
-
-def challenge_text(first_lean, definitions, root_module, main_statement=None, *, sources=None):
-    """`Challenge.lean`: the definition modules and the root's module of the first commit joined into one module.
-
-    One header with their imports from outside the library, then their bodies in import order. The
-    root stands there as it was posed, its proof left open. With `main_statement`, the statement of
-    the main theorem as the index prints it follows, its proof left open as well."""
-    local = set(definitions) | {root_module}
-    externals, bodies = [], []
-    for module in [*definitions, root_module]:
-        source = (sources or {}).get(module)
-        if source is None:
-            source = read_text(Path(first_lean) / module_file(module))
-        items, _, body = canon.split_header(source)
-        for item in items:
-            found = IMPORT_LINE.match(item)
-            if found and found[2] not in local and item not in externals:
-                externals.append(item)
-        bodies.append(body.strip('\n'))
-    text = 'module\n\n' + ('\n'.join(externals) + '\n\n' if externals else '') + '\n\n'.join(bodies) + '\n'
-    return with_main_statement(text, main_statement)
+        raise CanonError('Challenge.lean did not compile on its own. ' + str(outcome['errors']))
+    posed = next((row for row in outcome['rows'] if row['name'] == root), None)
+    original = index['entries'][root]
+    if not posed or (posed.get('match_hash') or posed['term']) != original['match_hash']:
+        raise CanonError(f'The working statement of {root} differs from Challenge.lean. '
+                         'Close local settings before the marker and supply the intended arguments explicitly.')
 
 
 def with_main_statement(text, main_statement):
     if main_statement:
-        text += '\ntheorem ' + main_statement + ' := by\n  sorry\n'
-    return text
-
-
-def checked_challenge(instance, first, definitions, root, index, expect_mb, session, scratch):
-    """Compile the original problem as one file before committing to a package."""
-    module = index['entries'][root]['module']
-    changes = challenge_sources(instance, first, definitions, module, index, expect_mb, session)
-    text = challenge_text(first, definitions, module, sources=changes)
-    write_text(scratch / 'Challenge.lean', text)
-    build = canon.start_build(instance, scratch, 'Challenge', session, expect_mb, ['Challenge'], [])
-    outcome = canon.wait_build(instance, build)
-    if not outcome['ok']:
-        raise CanonError('The combined Challenge.lean did not compile. ' + str(outcome['errors']))
-    posed = next((row for row in outcome['rows'] if row['name'] == root), None)
-    original = index['entries'][root]
-    if not posed or (posed.get('match_hash') or posed.get('term') or posed['statement']) != (
-            original.get('match_hash') or original['statement_hash']):
-        raise CanonError(f'The combined Challenge.lean changed the statement of {root}. Check the module scopes.')
+        text += '\npublic section\ntheorem ' + main_statement + ' := by\n  sorry\n'
     return text
 
 
@@ -1732,14 +1653,16 @@ def ledger(members):
                                   if q['id'] in admitted]
                        + [f"resolves {r.get('question', '')}" for r in change.get('resolutions', [])
                           if r.get('id') in resolved]
-                       + [f'reopens {q}' for f in assessment.get('findings', []) for q in f.get('reopens', [])],
+                       + [f'reopens {q}' for f in assessment.get('findings', []) for q in f.get('reopens', {})]
+                       + [f'withdraws {q}' for f in assessment.get('findings', []) for q in f.get('withdraws', [])],
                        record=folder + '/change.json')
         elif event['kind'] == 'review':
             assessment = load(folder + '/assessment.json')
             findings = assessment.get('findings', [])
             row.update(title='A comprehensive review', review=' '.join(f.get('reason', '') for f in findings),
                        elements=sorted({name for f in findings for name in f.get('invalidates', []) + f.get('validates', [])}),
-                       questions=[f'reopens {q}' for f in findings for q in f.get('reopens', [])],
+                       questions=[f'reopens {q}' for f in findings for q in f.get('reopens', {})]
+                       + [f'withdraws {q}' for f in findings for q in f.get('withdraws', [])],
                        record=folder + '/assessment.json')
         elif event['kind'] == 'organization' and event.get('source') == 'operator':
             # Descriptions of modules and folders that the operator published (the runner's describe command).

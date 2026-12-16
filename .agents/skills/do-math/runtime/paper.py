@@ -1067,7 +1067,10 @@ def check_plan(materials, plan, keys, *, prior=None):
         + [('"keywords"', word) for word in keywords]
     for where, title in titles:
         if is_text(title):
-            plain = title.replace('\\_', '_')
+            for key in cited_keys(uncommented(title)):
+                if key not in materials['bibliography_keys']:
+                    bad(f"{where} cites {key!r}, which is missing from references.bib")
+            plain = visible_names(title)
             found = sorted({m[0] for m in pattern.finditer(plain)} | {m[0] for m in LEAN_WORDS.finditer(plain)})
             if found:
                 bad(f'{where} has ' + ', '.join(found) + '. Remove references to Lean, Mathlib and canon '
@@ -1839,7 +1842,7 @@ def assemble(plan, parts, authors=(), codes=()):
     an email. Without them the manuscript has no author line. `codes` are the codes of the subject
     classification, and the key words are those of the plan; amsart prints both at the foot of the
     first page, and a manuscript that is given neither has neither."""
-    cites = any(CITE.search(uncommented(text)) for text in parts.values())
+
     title = plan['title'].strip()
     # Without an author, amsart takes the title for the running head of the even pages and puts it in capitals
     # a second time, the letters of its formulas included. The head is set here instead, on every page and
@@ -1863,7 +1866,7 @@ def assemble(plan, parts, authors=(), codes=()):
         heading = '\\section{' + section['title'].strip() + '}\\label{sec:' + section['id'] + '}'
         lines += ['', *heading.split('\n')]
         add(section['id'])
-    if cites:
+    if CITE.search(uncommented('\n'.join(lines))):
         lines += ['', '\\bibliographystyle{amsplain}', '\\bibliography{references}']
     lines += ['\\end{document}', '']
     return '\n'.join(lines), spans
@@ -1918,6 +1921,11 @@ def found_statements(plan, parts):
 def cited_keys(text):
     r"""The keys of the bibliography that the \cite commands of a text name, in their order."""
     return [key.strip() for match in CITE.finditer(text) for key in match[1].split(',')]
+
+
+def visible_names(text):
+    """Keep the printed locator of a citation. Its keys identify bibliography entries."""
+    return CITE.sub(lambda m: m[0][:m.start(1) - m.start()] + '}', text).replace('\\_', '_')
 
 
 def identifier_pattern(names):
@@ -2053,7 +2061,7 @@ def machine_findings(materials, plan, parts, instances=()):
     pattern = identifier_pattern(materials['identifiers'])
     where = ' (method, section "Presenting the mathematics without the software")'
     for name, text in texts.items():
-        plain = text.replace('\\_', '_')
+        plain = visible_names(text)
         names = sorted({m[0] for m in pattern.finditer(plain)})
         if names:
             bad(name, f'{name}: replace these Lean identifiers with mathematical names: '
@@ -4064,10 +4072,10 @@ class Paper(Sessions):
                 write_text(self.out / 'parts' / (name + '.tex'), parts[name])
                 self.parts[name] = parts[name]
 
-    def comparison_version(self, row):
-        """Identify the statement, declaration and shared notation for a skipped comparison."""
-        return sha256_text(json.dumps([row['paper_statement_sha256'], row['element'], self.plan['notation']],
-                                      sort_keys=True))
+    def comparison_context(self):
+        """A convention anywhere in the manuscript can change a statement's meaning.
+        Each reader can also consult every element record, including definitions."""
+        return sha256_text(json.dumps([self.parts, self.plan, self.materials['elements']], sort_keys=True))
 
     def assemble(self):
         """paper.tex, references.bib and the correspondence file from the parts as they stand."""
@@ -4084,6 +4092,7 @@ class Paper(Sessions):
         elements = {e['name']: e for e in self.materials['elements']}
         by_label = {item['label']: item for item in self.plan['statements']}
         rows, instances = [], self.instances()
+        context = self.comparison_context()
         for found in found_statements(self.plan, self.parts):
             if found['label'] not in by_label:
                 continue  # the machine check reports it
@@ -4099,10 +4108,10 @@ class Paper(Sessions):
                          **({'instance_of': {'key': instance['key'], 'where': instance['where']}} if instance else {}),
                          'record_statement': element['statement'], 'record_statement_from': element['statement_from'],
                          'lean_statement': lean_form(element), 'paper_statement': found['text'],
-                         'paper_statement_sha256': digest,
+                         'paper_statement_sha256': digest, 'comparison_context_sha256': context,
                          'comparison': ({'verdict': judged['verdict'], 'difference': judged['difference'],
                                          'record_disagreement': judged['record_disagreement']}
-                                        if judged and judged['sha256'] == digest else {'verdict': 'not compared'})})
+                                        if judged and judged['context'] == context else {'verdict': 'not compared'})})
         # A comparison that was not made (session) is recorded for a statement as long as its present text has no
         # verdict; the row then says why it has none.
         pending = {row['label']: row for row in rows if row['comparison']['verdict'] == 'not compared'}
@@ -4110,7 +4119,7 @@ class Paper(Sessions):
             kept = [entry for entry in self.undone
                     if entry['kind'] != 'compare' or entry['about'] is None
                     or (entry['about'] in pending
-                        and entry.get('version') == self.comparison_version(pending[entry['about']]))]
+                        and entry.get('version') == context)]
             if kept != self.undone:
                 self.undone = kept
                 if not self.dry:
@@ -4608,11 +4617,11 @@ class Paper(Sessions):
 
     @staticmethod
     def kept_verdicts(verdicts, rows):
-        """The verdicts of a comparison as `compared` keeps them, by label, each with the digest of the text of its row."""
-        digests = {row['label']: row['paper_statement_sha256'] for row in rows}
+        """Keep the comparison with the version of the manuscript and records the reader saw."""
+        contexts = {row['label']: row['comparison_context_sha256'] for row in rows}
         return {v['label']: {'verdict': v['verdict'], 'difference': v.get('difference') or '',
                              'record_disagreement': v['record_disagreement'] if is_text(v.get('record_disagreement')) else '',
-                             'sha256': digests[v['label']]} for v in verdicts}
+                             'context': contexts[v['label']]} for v in verdicts}
 
     def record_differences(self, rows, verdicts):
         """Keep differences open unless the verdict completes a restatement."""
@@ -4696,7 +4705,7 @@ class Paper(Sessions):
         lines = next(f'This section occupies {line_range(a, b)}.' for name, a, b in spans if name == section['id'])
         return self.session('compare', COMPARE_PROMPT.format(title=section['title'], spans=lines, listed=listed), files,
                             read, self.assessor, section['id'],
-                            check_versions={row['label']: self.comparison_version(row) for row in rows},
+                            check_versions={row['label']: row['comparison_context_sha256'] for row in rows},
                             check={row['label']: f"the comparison of {row['number']} (\\label{{{row['label']}}}) with "
                                                  f"the element `{row['element']}` that it states" for row in rows})
 
@@ -4779,10 +4788,8 @@ class Paper(Sessions):
                      'before': {'compared': self.compared, 'open': json.loads(json.dumps(self.open)),
                                 'rewritten': self.rewritten}}
             with self.lock:
-                # A statement is compared as it reads with the notation of the manuscript (COMPARE_PROMPT). With
-                # another notation a statement can say something else in the same words, so no verdict stands.
-                self.compared = {} if plan['notation'] != self.plan['notation'] else {
-                    label: judged for label, judged in self.compared.items() if new.get(label) == old.get(label)}
+                # assemble checks saved verdicts against the full manuscript and plan.
+                self.compared = {label: judged for label, judged in self.compared.items() if label in new}
                 for item in self.open:
                     if item['check'] == COMPARISON:
                         item['problems'] = [problem for problem in item['problems'] if problem['label'] in new]
@@ -5214,17 +5221,23 @@ class Paper(Sessions):
         self.cover_repaired()
         self.place()
 
-    def finish(self):
+    def finish(self, *, recheck=True):
         _, _, rows = self.assemble()
         # A resumed pass can start after its last typesetting with a new title page.
         if self.recipe and not (self.out / 'paper.pdf').is_file() and not any(
                 item['check'] in (MACHINE, TYPESETTING) for item in self.open):
             self.settle(0)
-        # A verdict of the comparison holds for the text that was compared. A statement without one for its present
-        # text stays open, because nothing after this point compares it: the comparison did not reach it, or a repair
-        # changed it afterwards, as a repair of the typesetting under --typeset-only can.
-        # A statement whose comparison was not made (session) is not open either: the comparison was tried within its
-        # attempts, and the run records it as not done.
+        # A last edit, including one in running prose, may have changed a convention.
+        # Compare the finished text once. Leave any difference for the reader.
+        tex, spans, rows = self.assemble()
+        if recheck and self.done.get('comparison') and not any(
+                item['check'] in (MACHINE, TYPESETTING) for item in self.open):
+            pending = [row for row in rows if row['comparison']['verdict'] == 'not compared'
+                       and 'not_done' not in row['comparison']]
+            if pending:
+                with stops_recorded(self):
+                    self.compare_rows(pending, tex, spans, record=self.record_differences)
+                _, _, rows = self.assemble()
         uncompared = [{'label': row['label'], 'number': row['number']}
                       for row in rows if row['comparison']['verdict'] == 'not compared' and 'not_done' not in row['comparison']]
         self.open = [item for item in self.open if item['check'] != UNCOMPARED]
@@ -5636,10 +5649,9 @@ class Paper(Sessions):
         passed = self.narrow_run()
         if passed:
             before = {name: read_file(self.out / 'narrow' / 'before' / (name + '.tex')) for name in self.parts}
-            old = {found['label']: found['text'] for found in found_statements(self.plan, before)}
             tex, spans, rows = self.assemble()
             rows = [row for row in rows if row['comparison']['verdict'] == 'not compared'
-                    and (row['label'] in narrow['uncompared'] or old.get(row['label']) != row['paper_statement'])]
+                    and (row['label'] in narrow['uncompared'] or before != self.parts)]
             if rows:
                 self.compare_rows(rows, tex, spans)
         # The statements that differ, for their present text. One that was not taken up, and whose text is as it
@@ -5825,7 +5837,7 @@ class Paper(Sessions):
         if not self.settle():
             return False
         tex, spans, after = self.assemble()
-        again = [row for row in after if row['label'] in labels and row['comparison']['verdict'] == 'not compared']
+        again = [row for row in after if row['comparison']['verdict'] == 'not compared']
         if again:
             self.compare_rows(again, tex, spans, record=self.record_differences)
         return True
@@ -6278,7 +6290,7 @@ def act_on_open(instance, out, tex=None, choice=None, parallel=PARALLEL, numbers
                                        if number in chosen and check == UNCOMPARED]})
     with stops_recorded(run):
         run.act()
-    return run.finish()
+    return run.finish(recheck=False)
 
 
 def last_end(log):
@@ -6406,7 +6418,7 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     with stops_recorded(run):
         if run.settle():
             run.place()  # where the elements without a number stand, when a repair has changed a part since the last check
-    return run.finish()
+    return run.finish(recheck=False)
 
 
 def main(argv=None):
