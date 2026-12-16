@@ -423,6 +423,8 @@ Even if the eighth round is skipped or reports no departures, an earlier finding
 
 Independent sessions compare the numbered statements in each section with their elements. They also check the citation details for results taken directly from the literature. If they report differences, the command requests repairs and a second comparison. If a part changes, readers first read the paper on its own again. Any remaining differences stay open.
 
+A change to a definition in one section can alter the meaning of a theorem in another without changing a word of the theorem. The command keeps a verdict only while the manuscript parts, plan and element records match the versions used for the comparison.
+
 #### Which reading problems still need attention?
 
 At **resolution**, an editor can reorganise the paper to address problems with the exposition or departures from published practice. For example, readers may need a definition two sections earlier, or two short sections may make more sense together.
@@ -433,7 +435,7 @@ If the revised manuscript still fails the machine checks or typesetting after re
 
 #### What supports the claims outside the numbered statements?
 
-The command first requests a comparison for numbered statements that have no current verdict. A change to the plan’s notation invalidates all previous statement verdicts.
+Before checking the running text, the command requests a comparison for any numbered statement without a current verdict. If the plan or manuscript now differs from the version last compared, this includes every numbered statement.
 
 The **coverage** check examines the running text, including the abstract. It also covers a display inside a proof when the command detects a reference to that display from outside the proof.
 
@@ -459,11 +461,11 @@ If the problem in words differs from the proposition in Lean, check how the pape
 
 Find the label of each numbered statement under `statements`. Use the definitions in the manuscript to compare `paper_statement`, `record_statement` and `lean_statement`. The record may lack a statement in words or borrow one from the record named by `record_statement_from`.
 
-Under `comparison`, `same` means the reader judged that the statement agrees with the declaration and includes any required direct citation. For `differs`, the reader explains where the claims or citation details diverge. With `not compared`, the command has no verdict for this text under this label. An earlier comparison may have concerned a different version.
+Under `comparison`, `same` means the reader judged that the statement agrees with the declaration and includes any required direct citation. For `differs`, the reader explains where the claims or citation details diverge. With `not compared`, there’s no verdict for the statement in its current context.
 
 A `record_disagreement` describes a difference between the written record and the Lean declaration. The paper can agree with Lean even when the record differs.
 
-Even if a statement’s wording stays the same, a change to a definition elsewhere can alter its meaning. The command keeps a comparison verdict only while the manuscript parts, plan and element records still match the versions the reader saw.
+Check the proof separately, even for a statement marked `same`. Does the argument establish the full claim under the stated hypotheses, including any boundary cases?
 
 The `cited` field names the source the plan uses in place of a proof. For a numbered result the writers plan to prove by specialisation, look for `instance_of`.
 
@@ -481,7 +483,7 @@ If a statement has no verdict, look for `not_done` inside its `comparison`. With
 
 A later check of the same item can clear a notice in `not_done`. To find earlier skips, look for `not done` events throughout `log.json`. Check the draft log separately for skipped sketch comparisons.
 
-A standalone run may leave open findings for a further pass. A typesetting-only pass can trigger a new placement check. It doesn’t repeat the readings of the article or the mathematical comparisons, even if a repair changes the prose. A changed numbered statement may therefore be marked `not compared`, while a change to running text gets no such notice.
+You can request another pass on open findings. A typesetting-only pass can trigger a new placement check, but it doesn’t repeat the readings of the article or the mathematical comparisons. If a repair changes even a paragraph of prose, all numbered statements can appear as `not compared`. The revised running text gets no corresponding warning.
 
 #### Review any changes made to finish a package
 
@@ -489,18 +491,17 @@ If a package run passes machine checks and typesetting but still has open findin
 
 Cleanup normally removes the paper and draft logs. Once they’re gone, you may have no way to reconstruct earlier skips that no longer appear in the current notices.
 
-During the closing pass, an editor restates numbered claims that still differ from their declarations. The command checks the numbered statements again after a revision. This comparison can reveal a difference even in a statement the editor left alone. It doesn’t cover changes to the proofs.
+The closing pass first requests any missing comparisons. An editor then restates the numbered claims that still differ from their declarations and adjusts their proofs as needed. After a revision, the command requests a fresh comparison of all numbered statements. This can reveal a difference in a statement the editor left alone. Check any revised proofs yourself.
 
-Check `correspondence.json` for the final verdicts. In the last `end` event, `closed` records the outcome for each `restated` statement and lists other remaining differences under `differs`. The closing pass can finish with these differences still present.
+Check `paper/correspondence.json` in the package for the final verdicts. **A successful closing pass can leave differences unresolved.** If the paper log survives, read the list in `closed` in its final `end` event. For numbered statements, check the `kind` of each entry.
 
-For unsupported claims in the running text, the command requests deletions. Check what actually disappeared before relying on the result.
+* For `restated`, compare `before` and `after`. Read `verdict` for the result of the final comparison. If it says `differs`, read `difference_after`. A verdict of `not compared` leaves the revision unchecked by that comparison.
+* For `differs`, read `difference` for a discrepancy in a statement the editor didn’t restate.
 
-For a removal, the command looks for the quoted words throughout the abstract, the text outside statements and proofs, and displays referred to from outside their proofs. It ignores differences in whitespace.
-
-If the paper log survives, look under `closed` in its final `end` event. Each `removed` entry means the quotation was absent from those passages at the removal step. Several findings can quote the same sentence. A formula can remain inside a proof after its last outside reference disappears.
+For unsupported claims or attributions in the running text, the command requests deletions. An entry of kind `removed` means the command no longer found the quotation at the removal step. It searches the abstract, the text outside statements and proofs, and displays referred to from outside their proofs, ignoring differences in whitespace. Several findings can quote the same sentence. A formula can remain inside a proof after its last outside reference disappears.
 
 Check the final manuscript for the claim itself and any argument that still needs it. A later edit can restore a passage. Deleting a claim alone triggers no further check of the surrounding prose.
 
-The command checks the running text again in sections changed by a LaTeX repair. It also checks a section if a restatement or LaTeX repair changes a display used outside its proof or introduces its first outside reference. Any new finding appears under `closed` as `uncovered` without another repair. Even a successful run can leave such concerns for the user.
+The command checks the running text again in sections changed by a LaTeX repair. It also checks a section if a restatement or LaTeX repair changes a display used outside its proof or introduces its first outside reference. New findings have kind `uncovered` and receive no further repair. Entries of kind `wide` identify remaining layout problems.
 
 See [the operator’s paper guide](../operator/paper.md) for instructions on running the command and following up on the result.

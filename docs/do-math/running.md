@@ -866,7 +866,7 @@ For any interruption or nonzero exit, preserve the output and [choose the next c
 
 Read `paper.tex` alongside `correspondence.json`. Start with `main_result`. If `settled_by` names a separate declaration, check that both results have their own numbers in the paper and that the text explains how they relate.
 
-For each numbered statement, check the linked declaration, the comparison verdict and any disagreement with the written record. Look for differences and statements marked `not compared`. Read the reasoning and check citations separately. A citation in the plan or bibliography alone can’t tell you how the paper uses a source.
+For each numbered statement, check the linked declaration, the comparison verdict and any disagreement with the written record. Look for differences and statements marked `not compared`. A change to a definition can affect a theorem whose wording stayed the same. Check that the argument proves the full claim. Follow each citation into the text to see how the paper uses the source.
 
 For a completed pass (`complete`, `open_findings` or `no_tex`), read the `end` event. The `open` list identifies outstanding findings. The `kept` list explains why disputed text remains, including any edits the program had to undo.
 
@@ -933,7 +933,7 @@ The history and archive cover the wider investigation at the commit identified i
 
 Repeat the [source inspection](../../.claude/skills/do-math/operator/results.md#inspect-the-lean-sources) on the package’s own `lean/` tree. The proof may have changed during packaging. Check which statements the program compared with `Challenge.lean` and what the final paper actually cites.
 
-Read the packaged paper alongside `solved/odd-sum/paper/correspondence.json`. If you have access to `.skill-workspace/finalize-odd-sum/`, read its `report.md`, `decisions.md` and top-level `log.json` too. Check unresolved findings, limits on access to sources and any corrections made after review.
+Read the packaged paper alongside `solved/odd-sum/paper/correspondence.json`. Even a successful closing pass can leave differences between theorems and their Lean declarations. If you have access to `.skill-workspace/finalize-odd-sum/`, read its `report.md`, `decisions.md` and top-level `log.json` too. Check unresolved findings, limits on access to sources and any corrections made after review.
 
 If an independent AI reader inspected the proposed package, read the findings. That reader saw neither the research archive itself nor the final checksum list. The writer may also have revised the README since that reading.
 

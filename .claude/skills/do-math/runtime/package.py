@@ -2164,9 +2164,10 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               'the Lean declaration and any statement in words from the records. A `same` verdict means the '
               'reader judged that the statement matches the declaration and includes any required direct citation. '
               'For `differs`, read the reported difference. A `not compared` entry means there is no verdict '
-              'on the current wording, even if a reader checked an earlier version.', '',
-              'Check the proof separately. A `record_disagreement` concerns the written record and can appear '
-              'even when the paper states the theorem correctly.', '',
+              'for the statement in the final manuscript. Even an unchanged theorem can mean something '
+              'different after a definition changes.', '',
+              'Check that the proof establishes the full claim. A `record_disagreement` concerns the written '
+              'record and can appear even when the paper states the theorem correctly.', '',
               'For a numbered statement, `cited` identifies any source the plan calls for in place of a proof. '
               'The `instances` list records proposed applications of general theorems.'
               + (' The following declarations are marked for citation: '

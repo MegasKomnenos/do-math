@@ -179,7 +179,7 @@ Before the freeze, editors can extend the library in response to gaps, requests 
 
 The draft comparison revisits each gap and the affected statements and formulas, including those linked to reported disagreements in the records. The reader compares them with the revised library and decides what to keep, rewrite or cut. Earlier comparisons of unaffected passages stand.
 
-A rewrite changes the text of a numbered statement or formula in the draft. For a separate assertion, the comparison can change which declaration supports it, but the proposed wording stays in the comparison file. Cleanup normally removes that file. Check what the manuscript actually says.
+A rewrite changes the text of a numbered statement or formula in the draft. A gap with `kind` set to `assertion` requests a claim separately, for example a step two proofs need. For such a request, check `closed_by` in the adjusted draft for the supporting declaration. Only the comparison file contains any proposed replacement wording. Cleanup normally removes that file. Check what the manuscript actually says.
 
 ### Research history and archive
 

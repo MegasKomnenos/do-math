@@ -250,9 +250,11 @@ Report separately which checks **still** lack a result. Read `not-done.json` if 
 
 #### Numbered statements
 
-For each entry in `statements`, compare `paper_statement`, `record_statement` and `lean_statement`. The record may lack a statement in words or draw it from another record named in `record_statement_from`.
+For each entry in `statements`, compare `paper_statement`, `record_statement` and `lean_statement`. Use the definitions in the final manuscript, even for a theorem whose wording never changed. The record may lack a statement in words or draw it from another record named in `record_statement_from`.
 
 Read the verdict under `comparison`. Report differences, missing verdicts and every `record_disagreement`. Even if the manuscript agrees with Lean, the record can still be wrong. Repairing the paper can’t correct the record.
+
+Check that the proof establishes the full claim under the stated hypotheses. The statement comparison gives no verdict on that argument. For a package, [trace the closing edits](../reference/paper-method.md#review-any-changes-made-to-finish-a-package) and report any remaining discrepancies even if production succeeded.
 
 #### Where the other elements appear
 

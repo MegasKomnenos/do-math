@@ -3604,6 +3604,7 @@ class OpenFindingsTests(PaperCase):
         self.assertEqual(code, 0)
         for words in ('Dry run: no session is launched and nothing is written.',
                       'finished (open_findings) with 3 open findings',
+                      'all numbered statements',
                       'as in --open-findings 2,5-7',
                       f'{paper.COMPARISON}: 1 open after 1 repair.',
                       '    1. the statement with \\label{lem:square}', '       difference: ' + self.DIFFERENCE,
@@ -5908,6 +5909,7 @@ class CoverageTests(PaperCase):
         self.assertEqual(self.close(script), 0)
         self.assertEqual(self.kinds(launched), [('restate', None), ('restate', None), *COMPARED, *PLACED])
         first, second = self.calls('restate')
+        self.assertIn('all numbered statements', first['prompt'])
         given = read_json(self.folder(first) / 'statements.json')
         self.assertEqual([(entry['label'], entry['difference']) for entry in given], [('lem:square', difference)])
         self.assertTrue({'records.md', 'elements.md', 'parts/tools.tex', 'paper-method.md'} <= set(first['given']))

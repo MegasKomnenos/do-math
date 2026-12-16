@@ -2984,6 +2984,7 @@ class RunTests(FinalizeCase):
         self.assertIn('g1 (draft, `Small.sq_step`): closed by `Small.sq_step_strict`', decisions)
         self.assertIn('r1 (records, `Small.added_six`): not closed. The lemma is wanted by the cross-part item.', decisions)
         self.assertIn('Cut from the draft: nothing. Rewritten in the comparison: g1.', decisions)
+        self.assertIn('For a claim requested separately (`kind` set to `assertion`)', decisions)
         self.assertIn('The title is long. Kept because: It names the result.', decisions)
         # A finding that carries its passage stands there whole, on one line: the log that holds it goes with the work folder.
         self.assertIn('- the introduction: "' + KEPT['quote'].strip() + '" ' + KEPT['problem'].strip()

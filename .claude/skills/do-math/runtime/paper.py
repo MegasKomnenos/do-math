@@ -3263,8 +3263,7 @@ Omit unchanged parts. Use only the supplied files.
 '''
 
 RESTATE_PROMPT = '''Restate only the numbered statements in `statements.json`. Their last comparison found differences from the \
-elements they represent. Adjust the corresponding proofs where necessary. The next comparison covers the revised statements. \
-Check the proofs yourself.
+elements they represent. Adjust the corresponding proofs where necessary.
 
 ''' + CONTEXT + '''
 
@@ -3286,7 +3285,8 @@ given under "Literature", if supplied.
 
 Check each proof against the corrected statement, including a proof deferred to another section. Change the \
 proof only as needed to establish that exact statement. Leave other proofs, unlisted statements and all running \
-text unchanged.
+text unchanged, even if a corrected definition affects them. The program will request a comparison of all numbered \
+statements in the revised manuscript. That comparison does not check the proofs.
 
 Write the complete new text of each part you change as `output/<name>.tex`, with the file name it has in `parts/`. \
 Omit unchanged parts. The command compares statement text after removing labels and comments and normalising \
@@ -4590,7 +4590,7 @@ class Paper(Sessions):
         for round_number in range(1, COMPARISON_ROUNDS + 1):
             tex, spans, rows = self.assemble()
             verdicts = self.compare_by_section(rows, tex, spans, home, 'the numbered statements of this section')
-            # A skipped section keeps any earlier verdicts for its present text.
+            # Keep earlier verdicts only for the same comparison context.
             self.compared = {**{row['label']: self.compared[row['label']] for row in rows
                                 if row['comparison']['verdict'] != 'not compared'},
                              **self.kept_verdicts(verdicts, rows)}
@@ -4725,14 +4725,10 @@ class Paper(Sessions):
                    every part of the manuscript as it now is. The plan and the parts that the
                    manuscript has until then are kept in <out>/resolve/before, and the record of the
                    state keeps under `before` the verdicts of the comparison, the open list and
-                   whether the manuscript is to be read again, as they are then. In the same record of
-                   the state the verdicts of the comparison are reduced to those whose label still
-                   states the same element, and a difference of a statement that has no number any
-                   more is dropped. A verdict holds for the text it was given for, so a statement that
-                   was only moved keeps its verdict and one that was reworded is compared in the stage
-                   `coverage`. A verdict also holds for the notation in which the statement was read:
-                   when the returned plan has another notation, no verdict is kept, and that stage
-                   compares every numbered statement.
+                   whether the manuscript is to be read again. Drop verdicts and differences for
+                   labels the new plan removes. For surviving labels, assemble checks the manuscript
+                   parts, plan and element records against the versions compared. Moving a statement
+                   can invalidate every comparison, even if its own wording stays the same.
           place    the parts and the plan of <out>/resolve take the place of those in <out>: the parts
                    of sections that are gone are removed, and the layout is made from the new plan. The
                    correspondence file follows by itself, since it is made from the plan and the parts.
@@ -4926,11 +4922,9 @@ class Paper(Sessions):
     def cover(self):
         """The stage `coverage`: the running text of every section against the elements; False as narrow_run.
 
-        First the numbered statements whose present text has no verdict are compared, once: a repair
-        after the comparison of the statements, or the session of the stage `resolve`, may have changed
-        them, and after that session changed the notation none has a verdict (resolve). One that
-        differs then is open, and is not repaired here. Then, for each section, a
-        session reports the sentences of the running text, and the formulas of a proof that are
+        First compare numbered statements without a current verdict. After a change to the
+        manuscript or plan, this includes all numbered statements. Differences stay open.
+        Then, for each section, a session reports the sentences of the running text and the formulas of a proof that are
         referred to from outside it, that assert mathematics which no element states. When the paper
         is written from a draft that carries the words of the cited works, the session also reports
         each sentence about a cited work that none of those words supports (cover_section). What is
@@ -5257,9 +5251,7 @@ class Paper(Sessions):
             depmap.say(line)
         if self.closed:
             count = lambda kind: sum(entry['kind'] == kind for entry in self.closed)
-            # A restated statement with the verdict `not compared` was found to differ by no comparison. Either the
-            # comparison after the restatement was not made (session), which a line above says, or the pass was stopped
-            # before it, and the statement is then listed below as open because its present text was not compared.
+            # A restatement with no current verdict is neither a match nor a reported difference.
             differing = sum(entry['kind'] == 'differs' or (entry['kind'] == 'restated' and entry['verdict'] == 'differs')
                             for entry in self.closed)
             print('See "closed" in the last end event of log.json for the results of the automatic closing pass.')
@@ -5605,8 +5597,8 @@ class Paper(Sessions):
     def listing(self, lines):
         """The open findings for the user: numbered, each with the check it comes from and the place it points to."""
         say = lines.append
-        does = {COMPARISON: 'a repair session will review the statement. The command requests a reading of changes '
-                            'and a new comparison of changed statements',
+        does = {COMPARISON: 'a repair session will review the statement. If the manuscript changes, the command '
+                            'requests a reading of the edits and compares all numbered statements again',
                 UNCOMPARED: 'the command will request a comparison with the element',
                 COVERAGE: 'a repair session will review the passage against the records or supplied quotations. '
                           'It can keep, cut or reword the text, or move a derivation into the proof that uses it. '
@@ -5639,8 +5631,8 @@ class Paper(Sessions):
         """Act on the findings that a finished run left open and that the user chose; then the run ends anew.
 
         The statements that differ and the sentences that no element covers go to a narrow repair, with
-        the settling and the reading of its changes (narrow_run). Then the numbered statements whose
-        text this changed, and the chosen ones that were never compared, are compared with their elements, once:
+        the settling and the reading of its changes (narrow_run). A change to any part calls for a
+        comparison of all numbered statements. Otherwise only selected missing comparisons are due:
         a statement that differs then is reported as open and is not repaired in the same pass. Last,
         the running text of every section that the pass changed is compared with the elements once
         more (cover_again), whatever the pass changed it for, so that a pass which ends with nothing
@@ -5654,8 +5646,7 @@ class Paper(Sessions):
                     and (row['label'] in narrow['uncompared'] or before != self.parts)]
             if rows:
                 self.compare_rows(rows, tex, spans)
-        # The statements that differ, for their present text. One that was not taken up, and whose text is as it
-        # was, stands as it stood; the others say why they are open.
+        # Carry a previous reason forward only if the current comparison still reports the same difference.
         _, _, rows = self.assemble()
         reasons = {entry['number']: entry['because'] for entry in narrow.get('left', [])}
         taken = {entry['finding']['label']: reasons.get(entry['number']) for entry in narrow['findings']
@@ -5690,10 +5681,8 @@ class Paper(Sessions):
         A run leaves open what its bounded repairs did not settle, and a person can act on that with
         --open-findings. A caller that has nobody to ask calls this instead. Nothing in it is repeated:
 
-          statements  every numbered statement whose present text has no verdict is compared, once. A
-                      statement that differs from its element, now or by the comparisons of the run, is
-                      restated as its element says it (restate) and compared once more. The verdict of
-                      that comparison is recorded, and nothing follows it.
+          statements  request missing comparisons. Restate each differing statement once and
+                      compare all numbered statements in the revised manuscript (restate).
           text        remove checks each finding about an unsupported claim or attribution. A quoted
                       display can stay in its proof if all references from outside that proof go.
                       Deletion alone does not trigger a new reading of the running text.
@@ -5775,8 +5764,8 @@ class Paper(Sessions):
         running prose stay the same. A proof edit can put a new display in scope for coverage.
         Each restatement is entered in `closed` before the parts are replaced, with
         the text before and the difference; `close` adds the text and the verdict after. The
-        manuscript is then checked by machine and typeset, and the restated statements are compared
-        with their elements once."""
+        manuscript is then checked by machine and typeset. Compare all numbered statements
+        without a current verdict, including ones outside the editor's assignment."""
         tex, spans, _ = self.assemble()
         labels = [row['label'] for row in rows]
         stated = lambda parts: {found['label']: found['text'] for found in found_statements(self.plan, parts)
@@ -6312,8 +6301,8 @@ def left_failing(ended):
 
     When the event is that of the run that wrote the manuscript (written_end), that run ended before its
     readings and its comparisons were complete, and no option takes the manuscript up. When it is that of a
-    later pass over a finished manuscript, the readings and the comparisons stand, and --typeset-only makes
-    the machine checks and the typesetting again (typeset_only)."""
+    later pass over a finished manuscript, --typeset-only can repeat the machine checks and
+    typesetting. Earlier verdicts may be out of date."""
     return any(item['check'] in (MACHINE, TYPESETTING) for item in ended.get('open') or [])
 
 
@@ -6323,7 +6312,7 @@ def typeset_untried(log):
     The machine checks or the typesetting can stay open (left_failing) in three places: in the run that
     wrote the manuscript, in a pass over the finished manuscript that changed it for what was open
     (--open-findings, the closing pass), and in a pass that only made them again (typeset_only). This
-    is true in the second. The readings and the comparisons stand there, and typeset_only takes the
+    is true in the second. The original run reached the readings, so typeset_only can take the
     manuscript up. A caller that conducts a run with nobody to ask (finalize.Run.paper_run) then calls
     typeset_only, once: after a pass of typeset_only that failed as well, this is false, as it is for a
     manuscript that failed in the run that wrote it.
@@ -6363,8 +6352,8 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     """Typeset the manuscript a previous run left in `out`, with the same checks and repairs.
 
     The run that wrote the manuscript has to have carried its reading and its comparison to their end,
-    since typesetting does not repeat them, and what that comparison left open stays open. A numbered
-    statement that a repair made here changes is not compared again, and `finish` reports it as open.
+    since typesetting does not repeat them, and what that comparison left open stays open.
+    If a repair changes any part, `finish` reports the missing comparisons for all numbered statements.
     When a repair has changed a part, the elements without a number are looked for in the manuscript
     as it then stands (Paper.place). `title_page` is a file that names the authors; the manuscript is
     then typeset with that author line, and without it with the one the folder already holds. `gate`

@@ -2247,9 +2247,9 @@ class Run:
                         + (', '.join(cut) or 'nothing') + '. Rewritten in the comparison: '
                         + (', '.join(rewritten) or 'nothing') + '. '
                         'For a numbered statement or displayed formula, a rewrite changes the draft itself. '
-                        'For a separate assertion, the comparison keeps or drops the link to a declaration. '
-                        'Only the comparison file contains the proposed replacement wording for that assertion. '
-                        'Cleanup normally removes this file.')
+                        'For a claim requested separately (`kind` set to `assertion`), the comparison keeps or '
+                        'drops the link to a supporting declaration. Only the comparison file contains the '
+                        'proposed replacement wording for that claim. Cleanup normally removes this file.')
         # A draft can propose an application even when the record has no header citation.
         # Report these uses separately so the operator can check them in the finished paper.
         partly = partly_opened(sources, [(entry['key'], entry['element']) for entry in draft['instances']])
@@ -2841,7 +2841,7 @@ class Run:
             'status. Readers checking attributions in the running text had source quotations only when '
             'the draft supplied them. See the exceptions '
             'below and any findings retained in `decisions.md`.'
-            + (f" No comparison of the current wording is recorded for {package.counted(facts['statements_uncompared'], 'numbered statement')}."
+            + (f" The final manuscript lacks a comparison verdict for {package.counted(facts['statements_uncompared'], 'numbered statement')}."
                if facts.get('statements_uncompared') else '')
             + (f" The removal check cleared {package.counted(count('removed'), 'finding')} because it found no "
                'match for the quoted material in the running text. Several findings can concern one passage.'
