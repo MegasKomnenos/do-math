@@ -151,11 +151,13 @@ While a build is in progress, `status` shows how many modules are at each stage.
 
 Start with the target module and follow its imports.
 
-* A `cached` module needs no new compile. The cache key depends on the Lean environment and version, the module name, its source bytes and the compiled output of its direct and indirect local imports. Two checkouts in different folders can share the same entry.
+* A `cached` module needs no new compile. Two checkouts in different folders can share a cache entry.
 * A queued module with no `job` may be waiting for its imports. Follow the names under `local` to their rows until you find the pending jobs.
 * For each job ID, check the instance’s `queued` and `running` lists. If you started with a single compile, look up its ID here too.
 
-If an edit to a proof triggered more compiles than you expected, check how the other files import it. For a file that begins with `module` and uses no `import all`, the broker compares only the public output of the imported modules. A change confined to private proof data can leave the cache entry usable. For a plain file or one with any `import all`, the broker compares the full output of every local dependency. A change to private data alone can then force a new compile.
+To explain an unexpected rebuild, check the Lean version and environment, the module name, the exact source and the compiled output of direct and indirect local imports. A change to any of these can prevent reuse.
+
+If the file begins with `module` and uses no `import all`, the broker compares only the public output of its dependencies. A change confined to private proof data can leave the cache entry usable. For a plain file or one with any `import all`, the broker compares the full output of every local dependency.
 
 ### If the build has ended
 
@@ -169,13 +171,13 @@ A failed build can prevent the change from entering the canon. Even after a succ
 
 ### If a job is queued
 
-A job may need a measurement before it can compete for resources. Check `waiting_for` in the instance’s `queued` list. If it names a **calibration** job, follow that ID first. A null value tells you only that there’s no recorded wait for calibration.
+Check `waiting_for` in the instance’s `queued` list. If it names a **calibration** job, follow that ID first. A null value means there’s no recorded wait for calibration. The job may still be waiting for resources.
 
-Calibration measures how much memory Lean needs to load the libraries the file imports directly from outside the source tree. To do this, the broker compiles a file containing just those imports. Sometimes it can estimate the cost from measurements for similar sets of imports and skip that compile.
+Calibration measures the memory Lean needs to load the file’s direct external imports. The broker can sometimes estimate this cost from similar measurements and skip the calibration job.
 
-If Lean rejects the imports, the broker records the failure in the calibration table. Compiles that match the same entry proceed on their own estimates. If the calibration job couldn’t start, crashed, was cancelled or yielded no usable measurement, the broker lets the waiting jobs proceed but can try calibrating again for a later job.
+If Lean rejects the imports, the broker records the failure. Matching compiles proceed on their own estimates. If the calibration job couldn’t start, crashed, was canceled or yielded no usable measurement, waiting jobs can still proceed and the broker may retry calibration for a later job.
 
-If the job is ready but still waiting, check what’s ahead of it. For a pool, use `shared status` even if the instance with the waiting job shows nothing running. The lists group jobs by instance. To compare their places in the queue, use `result` for each job and check `kind` and `submitted_at`.
+Next, check what’s ahead in the queue. For a pool, use `shared status` even if the instance with the waiting job shows nothing running. The lists group jobs by instance. To compare their places in the queue, use `result` for each job and check `kind` and `submitted_at`.
 
 Among jobs ready to run, calibration jobs come before ordinary compiles. Within each group, earlier jobs take precedence.
 
@@ -194,9 +196,9 @@ If **other compiles are running**, the waiting job must fit alongside them withi
 
 If **no compile is running**, neither budget prevents a job from starting. Queue order still matters, and even a lone job can wait indefinitely for enough memory on the machine.
 
-If the reservation looks high, check the figures under `reserve`. The broker counts `certain_mb` in full, adds `mean_mb` for expected growth and uses `sd_mb` to allow for uncertainty. As a job uses more memory, the broker can count more of it in full and reduce the allowance for growth.
+If the reservation looks high, inspect `reserve`. The broker counts `certain_mb` in full, adds `mean_mb` for expected growth and uses `sd_mb` and `confidence` to allow for uncertainty. As a running job consumes more memory, the broker can count more of it in full and allow less for growth.
 
-The margin for uncertainty depends on `confidence` and on how much each job’s memory use can vary. For example, four jobs with equal uncertainty get twice the margin of one job. If they all enter an expensive stage together, they can exceed that reservation. Check the actual peaks before deciding whether to change the budget.
+The jobs share a margin for uncertainty. Four jobs with equal uncertainty get twice the margin of one. If they all reach an expensive stage together, they can exceed the reservation. Compare actual peaks before changing the budget.
 
 ### Check available memory on the machine
 
@@ -208,7 +210,7 @@ You can use the job records to estimate how much space the broker needs. The fig
 2. Allow for running compiles that are still loading their imports. For each one whose `measured.current_mb` is below its `reserve.certain_mb`, add the difference. The broker reserves that much space for the running job even before it uses the memory. If usage exceeds the original reservation, `reserve.certain_mb` can rise with it.
 3. Add `min_free_memory_mb`. Compare the total with `MemAvailable` on Linux or the remaining commit on Windows. If the broker can’t read the available memory, it starts no jobs on that pass. Look for `memory_unreadable` in the shared log for a pool or the instance log for a dedicated broker.
 
-This check allows for imports that a running job is still loading, up to the amount the broker counts in full. A file can also bring in a large library through a local module. The baseline leaves that cost out, so the available memory may fall sharply after several such jobs start.
+A file can load a large library through a local module. The baseline omits those indirect imports, so several jobs can pass this check and still leave the machine short of memory as they start.
 
 Windows can have free physical RAM and little commit left. In Task Manager, subtract the current **Committed** value from its limit. If the limit is delaying compiles, see [Recovery](../operator/recovery.md) for the page file recommendation. The user decides whether to enlarge the page file and by how much. Increasing the commit limit leaves a budget derived from physical memory unchanged.
 
@@ -216,7 +218,7 @@ Windows can have free physical RAM and little commit left. In Task Manager, subt
 
 The broker samples private memory for each compile and its child processes. For a running job, compare `measured.current_mb` with `measured.peak_mb`, the highest sample so far. A final peak of zero means there was no usable sample. Brief peaks or a gap in service can cause the recorded peak to fall short of actual usage.
 
-Compare the peak with `expect_mb` to judge the caller’s estimate. The broker sets `reserve.expected_mb` to the higher of that estimate and the baseline. The broker uses measurements of the excess above the baseline to estimate how much that excess varies between jobs.
+Compare the peak with `expect_mb` to judge the caller’s estimate. The higher of that estimate and the baseline appears in `reserve.expected_mb`. Measurements above the baseline help the broker estimate how much memory use varies between jobs.
 
 In `status`, the `finished` list shows up to 20 recent jobs. Use `result` to see a job’s reason, measurements and exit code. The `calibration` and `cache` fields in the status report give paths for this instance. [Working in Lean](lean.md) explains how to compare similar compiles.
 

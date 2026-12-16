@@ -42,7 +42,7 @@ To verify the effect of a command, run `status` again. It reads the control file
 | Which controls are in force | `stopped` and `draining` reflect the control files immediately. A pass already in progress can still launch work. |
 | Whether processing has finished | `finished` records the runner’s last decision. Check for requests that arrived after that decision and work still waiting for collection. |
 | Whether the problem is solved | `root_state` gives the current result. `root_check` records the last comparison with the original proposition. That comparison can remain on file after the problem reopens. See [Results](../operator/results.md) before reporting a solution. |
-| How many tokens the run used and what it cost | `usage` gives recorded tokens and estimated costs. [Check for missing reports and prices](../operator/results.md#explain-usage-and-its-gaps). |
+| How much the run has cost so far | `usage` gives the token counts and cost estimates the clients reported. [Check for missing reports and prices](../operator/results.md#explain-usage-and-its-gaps). |
 | Who is working on what | `board` shows unfinished pipelines, descriptions, elements and questions. `questions` shows availability, holders, explorers still choosing a question and `explore_requested`. [Find the current session](#find-the-current-session) in the jobs and sessions. |
 | Why launches are on hold | Check `intake`, `research_paused`, `deferred_peers`, `attempt_dispatch`, `blocks` and `lean`. [Recovery](../operator/recovery.md) explains waits, failures, retention and restarts. |
 | How far a contribution has progressed | Trace the work through `state.pipelines`, `state.jobs` and `state.sessions`, then `state.publish_queue` and `state.publication`. A session uses a slot while `starting`, `running` or `publishing`. |
@@ -115,29 +115,31 @@ To issue a control or launch command, use `python $runner <command> $instance`.
 
 For a pause, verify `stopped` and report any work that’s still active. Leave the runner available to collect it. A host may be waiting for another turn, and a completed review can still lead to publication. For cleanup or a change of Lean, follow the additional checks in [Recovery](../operator/recovery.md#prepare-for-cleanup-or-a-change-of-lean).
 
-There’s no fixed limit on how long a drain can take. A researcher still decides when to finish the task by the usual criteria, and a successor can continue it in a new session. The runner waits for active sessions, outstanding jobs, publications and open intakes. Jobs that would start fresh research can still be pending when the drain finishes.
+A drain has no time limit. Researchers use the usual criteria to decide when to finish, and successors can continue their work in new sessions. The runner waits for active sessions, publications, open intakes and all pending jobs except those that would start fresh research.
 
-To see which jobs can wait until after the drain, look in `state.jobs` for pending attempts, explorations and formalizations. Those without `task.continues` would start fresh work. This includes retries after a session left nothing.
+To identify the jobs that can remain pending after the drain, look in `state.jobs` for attempts, explorations and formalizations without `task.continues`. These include retries after a session left nothing.
 
 To pause a drain, use `stop`. Both `stopped` and `draining` can then be true. Issue `drain` again to continue winding down. Using `resume` would also allow fresh research.
 
-Before reporting that the run has drained, check `draining`, `finished`, the remaining jobs and publications, and whether the runner has exited. Compare the `.json` filenames in `control/requests/` with `state.seen_requests`. The runner can exit before collecting a new request and still show `finished` as true. Tell the user what entered the canon and whether the root is settled.
+Before reporting that the run has drained, check `draining`, `finished`, any remaining jobs and publications, and whether the runner has exited. Compare the `.json` filenames in `control/requests/` with `state.seen_requests`. The runner can exit before collecting a new request and still show `finished` as true. Tell the user what entered the canon and whether the root is settled.
 
 To process a late request while keeping fresh research on hold, leave the drain in force and use `start`. Follow the request through to its outcome. To reopen research after a drain, use `resume`, then `start` if the runner is down.
 
 ### Check whether the problem is solved
 
-Use `root_state` and [the evidence in the canon](../operator/results.md) to report the mathematical result. A drain can finish with the problem still open. Formal settlement stops fresh attempts and explorations, but unfinished tasks and follow-up work can continue. A later review can reopen the problem. Even after `finished` becomes true, the runner may still be arranging to archive work before it exits.
+Use `root_state` and [the evidence in the canon](../operator/results.md) to report the mathematical result. A drain can finish with the problem open. A formal solution stops fresh attempts and explorations, but other work can continue. A later review can reopen the problem. Even after `finished` becomes true, the runner may still be arranging to archive work before it exits.
 
-The runner can still launch formalizers after the problem is solved. For example, one proof may settle the root formally while another relies on a lemma proved only in writing. The runner looks for work to formalize along every proposed proof of the root. Once the negation is settled, it also follows proofs of the negation. The usual controls and other reasons for waiting still apply.
+### Why are formalizers still working?
 
-To see whether a settled statement still needs formalization, [open its view](../operator/results.md#read-a-proof-in-context) and check the alternatives under `proofs`. Look for a single proof that settles the statement and is complete in Lean using only the allowed axioms. If a written proof settles the statement and the only complete Lean proof is on hold, the statement is still only informally settled.
+One proof may settle the root formally while another relies on a lemma proved only in writing. The runner looks for work to formalize along every proposed proof of the root. Once the negation is settled, it also follows proofs of the negation. Dispatch controls and other reasons for waiting still apply.
 
-To find out whether a formalizer can start, check `rests on` for each proof that settles the statement. At least one of those proofs must have all its premises from the canon formally settled. Check each premise in its own view. The declaration that settles it formally can have a different name from the one on the `rests on` line.
+For a settled statement, [open its view](../operator/results.md#read-a-proof-in-context) and check the alternatives under `proofs`. Look for a single proof that settles the statement and is complete in Lean using only the allowed axioms. If a written proof settles the statement and the only complete Lean proof is on hold, the statement still needs formalization.
+
+To see whether a formalizer can start, check `rests on` for each proof that settles the statement. At least one of those proofs must have all its premises from the canon formally settled. Check each premise in its own view. The declaration that settles it formally may have a different name from the one on the `rests on` line.
 
 ### End the processes of this run
 
-Use this procedure when the user wants to shut down a run without waiting for a drain. If they only want to replace the runner, use [Recovery](../operator/recovery.md). Ending the runner alone leaves hosts and the Lean broker running.
+Use this procedure when the user wants to shut down a run without waiting for a drain. If they only want to replace the runner, use [Recovery](../operator/recovery.md). Ending the runner alone leaves hosts and the Lean broker running. Several instances can run programs with the same name, so match each process by ID and creation time before ending it.
 
 Before canceling a session, check what the user wants to preserve. Canceling a producer normally sends its retained work to a peer, even if the producer hadn’t finished the investigation. A producer with nothing to pass on can be retried. The runner can replace a canceled peer, reviewer or organizer. [Recovery](../operator/recovery.md) explains how to trace those outcomes.
 
@@ -147,15 +149,13 @@ Before canceling a session, check what the user wants to preserve. Canceling a p
 4. Wait until no sessions are `starting`, `running` or `publishing` and no publication is active or queued. Check for remaining computations, active `lean.builds` and queued or running compilations. If the runner is still alive, match both `process.pid` and `process.birth` in `runner/process.json` to the live process. The operating system can reuse a PID. Once you’ve confirmed the match, end only that process and verify that it exited.
 5. Read `status` again. Leave a shared broker (`lean.broker.shared`) running for its other instances. For a live private broker, confirm that it answered the state request and that its builds and compilations have ended. If it didn’t answer, [investigate the broker](lean-broker.md) before relying on an empty queue. Check the process ID in `lean.broker.process.pid` and the process creation time against the live process. End only that process and verify that it exited.
 
-Always identify processes by ID and creation time. Several instances can be running programs with the same name.
-
 Canceling a session also cancels its next turn. On Windows, a host with containment enabled ends the processes in its job when it exits. On Linux or without containment, child processes can survive. Report any surviving processes and pending work.
 
 The instance remains available. When the user wants to continue, use `drain` for outstanding work only or `resume` to allow fresh research. Then use `start`.
 
 ## Follow a request to its effect
 
-The commands below save requests for the runner to process. A successful command tells you the request is on disk. To find out whether the runner acted on it, follow the request through collection and check the outcome for that command.
+The commands below save requests for the runner to process. Check first that the runner collected the request, then verify what changed. A successful command tells you only that the request is on disk.
 
 Read [Contributions](../operator/contributions.md) before submitting mathematics or asking the runner to publish questions or index descriptions. That guide also covers two commands that write directly, bypassing this queue. Use `input --file <file>` for future sessions and `message <session-ID> --file <file>` for one current session.
 

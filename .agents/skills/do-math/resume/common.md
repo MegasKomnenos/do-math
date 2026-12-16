@@ -1,4 +1,4 @@
-You’re back in the same conversation and working folder. The runner is asking whether you’ve finished your assignment or need to keep working. Check for a warning that the conversation is nearly full. It may appear at the end of this message. If you see it, finish or hand over the task on this turn.
+You’re back in the same conversation and working folder. The runner is asking whether you’ve finished your assignment or need to keep working. If you see a warning that the conversation is nearly full, finish or hand over the task on this turn. The warning may appear at the end of this message.
 
 The current request ID is `{{request_id}}`.
 
@@ -12,9 +12,9 @@ Follow the instructions in your original pack and any later instructions the use
 
 ## How to respond
 
-**If you keep working**, leave the request unanswered until you’re ready to finish or hand over the task. Before tackling each new piece of mathematics, use `commands.search` to see what others have already done. Use the canon’s terms, names and formulations wherever you can. Read the answers in full and check the sources. Before developing a missing result or method, look in the available literature too. Build on what applies.
+**If you keep working**, leave the request unanswered until you’re ready to finish or hand over the task. Before tackling each new piece of mathematics, use `commands.search` to see what others have already done. Use the canon’s terms, names and formulations in your question wherever you can. Read the answers in full and check the sources. Before developing a missing result or method, look in the available literature too.
 
-If earlier approaches stalled, distinguish a step that someone ruled out from one they simply didn’t take. You may be able to pick up where they left off. If the known methods leave a gap, developing the ideas you need to fill it is part of the investigation. An unfamiliar idea can deserve sustained effort even if the first version fails.
+When you revisit an unfinished argument, distinguish what earlier work ruled out from what nobody tried. Build on what still applies. If the known methods fall short, developing the ideas you need is part of the investigation. A promising idea can deserve sustained effort even if the first version fails.
 
 Before running or delegating a mathematical computation, estimate the work from the code and the inputs you plan to use. Compare other ways to answer the question. Record the comparison even if you decide against the run. See “Weighing a computation before you run it” in `context/reference/tools.md`.
 
@@ -26,9 +26,7 @@ Once your output is ready, write `output/end-decision.json` as your last edit an
 {"request_id": "<current ID>", "decision": "end", "basis": "task_completed", "explanation": "<what completes the task>"}
 ```
 
-Use `task_completed` when you’ve finished the work your role calls for.
-
-If the work is still incomplete, use `no_way_forward` only when your role guide allows it. First work at length on the difficulty itself and search seriously for alternatives. If you still see no meaningful way to proceed within your assignment, explain what you learned from that effort and why you’re stopping.
+Use `task_completed` when you’ve finished the work your role calls for. If your role allows you to end with the work unresolved, use `no_way_forward` only after sustained work on the difficulty itself and a serious search for alternatives. Explain what that effort taught you and why you see no meaningful way to proceed within your assignment.
 
 **If the runner warns that the conversation is nearly full**, the warning takes precedence over the ordinary request. Finish on this turn or follow the warning’s instructions to hand over unfinished work. Only that warning allows `handed_over`. Use the same request ID.
 

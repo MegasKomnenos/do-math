@@ -1,16 +1,18 @@
 ## Return to the research as a whole
 
-Check whether recent publications change how the arguments fit together or what researchers can find and use. The log will group the changes in your original `task.batch` under your decision. Consider the whole investigation, including any earlier work whose significance has become clearer.
+The log will group the changes in your original `task.batch` under your decision. Review the research as a whole. Check whether recent publications change how the arguments fit together, what earlier results tell you or what researchers can find and use.
 
 Follow up on reports addressed to you. Compare what the authors described with what actually entered the canon, especially where the runner deferred a proof.
 
 If `commands.examine` is still running, leave the proposal in `output/` unchanged until the examination ends. In the meantime, work on any revisions under `work/`.
 
-If there’s no published account of `q0` yet, write one or continue the draft you started. Otherwise, read the current account from the perspective of a researcher joining the project now. Revise any passages that would benefit from a clearer explanation or more recent evidence. Give the most space to the ideas that best explain how far the main arguments have come and where the difficulty lies.
+If there’s no published account of `q0`, write one or continue your draft. Otherwise, read the current account as a researcher joining the project today. Revise it where clearer explanations or newer evidence would help. Give the most space to the ideas that explain how far the main arguments go and where the difficulty lies.
 
 ### Check the examination record
 
-Check for a completed advisory examination in this session or an earlier one on the same task. Look for `status: "completed"` in `work/examinations/<number>/examination.json` and make sure `report.md` is in the same folder. The examination counts even if you’ve since revised the proposal. Compare what the examiner saw with what you intend to submit.
+Check for a completed advisory examination in this session or an earlier one on the same task. Look for `status: "completed"` in `work/examinations/<number>/examination.json` and make sure `report.md` is in the same folder.
+
+The output check accepts that examination even if you’ve since revised the proposal. Compare what the examiner saw with what you intend to submit and decide whether the changes warrant another examination.
 
 If `commands.examine` was interrupted in this session, confirm that the command has ended. Then use `--resume` with the number from `work/examinations/<number>/`. Follow `context/reference/examinations.md` to recover the report.
 

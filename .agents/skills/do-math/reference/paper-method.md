@@ -6,25 +6,21 @@ The paper presents a proof or refutation of your proposition in English. A mathe
 
 Before your first paper, review this method with the operator. Confirm the intended audience, the scope of the paper and the conventions for writing it. You decide whose names appear on the paper. The operator checks your permission for unattended work and account use separately. Once authorised, the team can produce the paper without pausing for editorial decisions.
 
-Several sessions work together on the article. A planner studies the argument and decides what each section must establish. For a standalone paper, the writers normally start as soon as the plan is ready.
+A planner studies the argument and decides what each section must establish. For a standalone paper, the writers normally begin as soon as the plan is ready. If you’d like to review the proposed statements and formulas before deciding whether to proceed, ask for a **draft** first. You’ll receive a plan and mathematical sketches. The writers develop the prose and proofs later.
 
-If you want to see the proposed statements and formulas before deciding whether to proceed, ask for a **draft** first. At this stage you get a plan and mathematical sketches. The writers develop the prose and proofs later.
+A publication package always includes a draft. The sketches can reveal a gap between what the writers want to say and what the Lean library proves. Before the library is frozen, the package team can still try to prove a missing result or revise the claim.
 
-A publication package always includes this drafting stage. The sketches can reveal a gap between what the writers want to say and what the Lean library proves. Before the library is frozen, the package team can still try to prove a missing result or revise the claim.
+One writer prepares the introduction and abstract first. The other writers can then see how the paper presents the result as they write their sections in parallel. Each writer decides how best to explain their part of the argument within the conventions below.
 
-One writer prepares the introduction and abstract first. The other writers can then see how the paper presents the result as they write their sections in parallel.
-
-Once the team has assembled the sections, independent readers check the manuscript. One reader works through the argument using only the article and its bibliography to see whether the written proof covers every case. Other readers compare the claims with the underlying mathematics. Even when a theorem matches its Lean statement exactly, the written proof can omit a necessary step.
-
-The sections that follow explain the choices the writers share. The writers decide how best to explain this particular argument within those conventions. The final two sections describe the evidence each session receives and how to interpret the checks on the finished manuscript.
+Once the team has assembled the sections, one independent reader checks whether the argument can be followed from the article and its bibliography alone. Others compare the claims with the underlying mathematics. A theorem can match its Lean statement exactly while the written proof omits a necessary step.
 
 ## The reader
 
 The paper is for mathematicians working at doctoral level or above in the field of the main result or a neighbouring field. They know the standard graduate texts and have experience reading proofs. When a concept goes beyond that background, define it or give a reference where you first use it.
 
-Readers may see the abstract on its own and use the introduction to decide whether to read further. The abstract needs to make sense in isolation. Readers who follow a reference straight to a theorem should find all the hypotheses and the conclusion in the statement itself.
+The abstract may be all a reader sees before deciding whether to open the paper. It needs to make sense on its own. A reader who follows a reference straight to a theorem should find all its hypotheses and the conclusion in the statement itself.
 
-Readers can work through a proof over several sittings, turn back to a definition or consult a cited work. They have no access to the research files and can’t ask the authors what they meant. When a proof relies on a published theorem, readers need to see what it establishes and why the objects in this paper satisfy its hypotheses.
+Readers can work through a proof over several sittings, turn back to a definition or consult a cited work. They have no access to the research files and can’t ask the authors what they meant. When a proof relies on a published theorem, explain what it establishes and why the objects in this paper satisfy its hypotheses.
 
 ## Where the paper comes from
 
@@ -42,9 +38,9 @@ A standalone paper draws on materials from the research instance. It can present
 
 A publication package requires a proof of the root itself. The package team works on a copy of the library so the editors can revise the proof. To check whether the paper is part of a package, look for a notice under “The account of the problem as a whole” in `materials-digest.md` or `root.md`.
 
-Find the declaration whose formal proof settles the root or its negation. This **settling declaration** usually supplies the main theorem.
+Find the declaration whose formal proof settles the root or its negation. This **settling declaration** usually supplies the main theorem. A different theorem may bring out the main idea more clearly, for instance by explaining the root as one case of a general result.
 
-A different theorem may bring out the main idea more clearly. For example, a general theorem may explain the root as one case of a wider pattern. If the paper leads with another theorem, number it and the settling declaration separately so readers can trace each to its own record. Do this even if the two statements express the same claim or one follows from the other in a single line.
+If a different theorem leads the paper, number it and the settling declaration separately so readers can trace each back to its record. Do this even if they express the same claim or one follows from the other in a single line.
 
 In a publication package, show how the root follows from the chosen main theorem. A standalone paper can present independent arguments for the two results. Check the proofs before explaining the connection.
 
@@ -58,13 +54,13 @@ When a record names a work as the direct source of a theorem, the paper cites th
 
 If the materials include an account of the problem as a whole, use it to understand the strategy. In a standalone run, the account may predate the solution. In a package, it describes the proof as it stood at selection, before any edits to the library. In either case, check the argument against the current elements.
 
-Researchers wrote the records one declaration at a time. A single mathematical idea may run through several of them. Organise the paper around those ideas and show each writer how their section contributes to the argument.
+The records describe one declaration at a time. A single mathematical idea may run through several of them. Organise the paper around those ideas and show each writer how their section contributes to the argument.
 
-The account and the bibliography may cover more ground than the paper needs. Omit unrelated discoveries, open questions and the history of the investigation. Leave out accounts of alternative approaches, whether they succeeded or were abandoned.
+Omit unrelated discoveries, open questions and the history of the investigation. Leave out accounts of alternative approaches, whether they succeeded or were abandoned.
 
 ### Check the proof you will use
 
-A statement can have several proofs. Check the proof under the name the argument actually uses. A reviewer may have asked for improvements to that proof and withheld acceptance even though another proof settled the statement. Read the full record to find the status of the proof you’re using and any reason the reviewer gave. The record can name another proof without giving its argument.
+A statement can have several proofs. Read the full record for the declaration the argument actually uses. Check the status of that proof and any reason the reviewer gave. A reviewer may have withheld acceptance pending improvements, even though another proof settled the statement. The record may name that other proof without giving its argument.
 
 For a result the paper proves, work through the argument in the supplied materials. If the record gives no proof in words or the proof is not currently accepted, reconstruct and check each step before using it. Neither a verdict on another proof nor an appeal to formal verification fills a gap in the written argument.
 
@@ -84,13 +80,11 @@ A conflict at the root prevents paper production. For a separate main theorem ch
 
 ## The components of the paper
 
-Readers should be able to find the result quickly, see why it matters and then follow the proof in detail.
+The **title** should tell a reader scanning a list of papers which objects you studied and what you proved. Be as precise as space permits. Avoid notation and references that make sense only after reading the article. Save the explanation of how you obtained the result for the article itself.
 
-In the **title**, name the object and the result as precisely as space permits. Leave the explanation of how you obtained the result for the article. The title should make sense in a list of papers. Avoid notation or references that readers can understand only after opening the article.
+Write the **abstract** as one paragraph. State the main result in words, using as little notation as possible. Leave out citations and references to sections, statements and formulas so readers can understand the abstract on its own.
 
-Write the **abstract** as one paragraph. State the main result in words, using as little notation as possible. Readers may see the abstract on its own, so leave out citations and references to sections, statements and formulas.
-
-The abstract can state just part of the theorem as long as the theorem covers every case you claim. For example, if the theorem starts at one, “for every nonnegative integer” would add the case of zero.
+You can state just part of the theorem in the abstract, provided the theorem covers every case you claim. For example, if the theorem starts at one, “for every nonnegative integer” would add the case of zero.
 
 Build the **introduction** in this order.
 
@@ -107,19 +101,17 @@ Include only the works you actually cite in the **references**. Leave out acknow
 
 ## Which elements receive a number
 
-A reader who remembers a useful lemma should be able to find it again and cite it by number. Numbering every calculation can make the important results harder to find. Leaving a major result inside a long proof can hide it just as effectively.
+The plan accounts for every element in the materials. Think about which results readers will need to find again and cite. A useful lemma can be hard to find if it’s buried in a long proof or if every intermediate calculation has a number of its own.
 
-The plan accounts for every element in the materials. Decide which results readers will need to find again and which they’ll follow most easily as steps in a proof. Each numbered statement represents exactly one element.
-
-Start with the weight in the record. A `unit` is a result or object you would name in an outline of the argument. Give it a number by default. A `step` is a deduction or auxiliary notion within an argument. It usually belongs where the proof uses it.
+Each numbered statement represents exactly one element. Start with the weight in the record. A `unit` is a result or object you would name in an outline of the argument. Give it a number by default. A `step` is a deduction or auxiliary notion within an argument. It usually belongs where the proof uses it.
 
 The **main result** is always a theorem. If a separate declaration settles the root, state it as a corollary when it follows from the main theorem in a few lines. Otherwise, state it as a theorem.
 
-For the remaining results, choose the form that best conveys their role in the argument. A result comparable in importance to the main theorem may itself be a theorem. A proposition is worth citing in its own right. A lemma helps prove another result. A corollary follows readily from a result already stated.
+Choose how to present the other results according to their role in the argument. A result comparable in importance to the main theorem may itself be a theorem. Use a proposition for a result worth citing in its own right, a lemma for one that helps prove another result and a corollary for one that follows readily from a result already stated.
 
-Number a definition when later passages need to refer to it by number. Otherwise, introduce it in the text.
+Number a definition if later passages need to refer to it by number. Otherwise, introduce it in the text.
 
-When the plan **absorbs** a step into a proof, the writer gives the argument where the proof uses it. A routine verification may take only a clause. A step that contributes an idea needs its full argument even if it has no number. Consider making it a lemma when several proofs need it or when proving it in place would obscure the larger argument.
+When the plan **absorbs** a step into a proof, give the argument at the point of use. A routine verification may take only a clause. A step that contributes an idea needs its full argument even if it has no number. Consider making it a lemma when several proofs need it or proving it in place would obscure the larger argument.
 
 The planner can leave a unit unnumbered by incorporating it into the text, citing it there or using another element in its place. Explain in the plan why you left a unit unnumbered or gave a step a number.
 
@@ -159,7 +151,7 @@ When several declarations serve the same purpose, the paper can often present th
 
 ## Matching a numbered statement to its declaration
 
-A numbered statement must express the full claim of one element. A weaker claim may follow immediately from the declaration and still fail this comparison. A reader using the correspondence file should be able to identify the precise result the library proves.
+A numbered statement must express the full claim of one element. A weaker claim may follow immediately from the declaration and still fail this comparison.
 
 Read the statement in the record alongside the Lean declaration. For a definition, check the defining expression too. Preserve the objects, hypotheses, order of quantifiers, ranges and conclusion exactly.
 
@@ -169,7 +161,7 @@ Adopt the paper’s notation and mathematical conventions wherever they preserve
 
 In Lean, subtracting a larger natural number from a smaller one gives zero. Check for such cases before using ordinary subtraction in the paper. Pay similar attention to normalisations, empty cases and values outside the ordinary domain of a function. If translation would change the claim, retain the original convention and explain it.
 
-Put every hypothesis in the statement itself. Readers who arrive through a reference can be expected to look up notation, but they can easily miss an assumption stated only at the start of the section. If a proof requires the group to be finite, for instance, the theorem must say so even if the section deals only with finite groups.
+Put every hypothesis in the statement itself. For instance, if a theorem requires a finite group, say so even in a section devoted to finite groups. A reader following a reference to the theorem may miss an assumption at the start of the section.
 
 The writer who states the settling result must also compare that numbered statement with the original question in words. This applies even if another writer gives the proof or a different theorem leads the paper. For a refutation, check that the statement negates the whole proposition.
 
@@ -201,11 +193,13 @@ For a result taken directly from the literature, look for the bibliography key t
 
 A record may mention a work simply because it poses the problem. That gives the paper a reason to cite it for background even if the answer comes from elsewhere. Before attributing a result to a work, check what the record says was actually found there.
 
-A general theorem can yield a result by **specialisation** without stating it in the form the library uses. For example, a general formula for the coefficients of a series may give the required expansion after you choose a particular function. When the brief proposes such an application, check it against the record. Cite the theorem at the specified location, give the data to substitute, verify the hypotheses and carry out the remaining argument.
+In a proof by **specialisation**, the cited work gives a general theorem and the paper derives the particular result its readers need. For example, a formula for the coefficients of a series may give the required expansion once you choose a particular function.
 
-This argument proves the particular result. Keep the statement in its particular form. Apply the same reasoning to a step absorbed into a longer proof.
+When the brief proposes such an application, check it against the record. Keep the statement in its particular form. In the proof, cite the general theorem at the specified location, give the data to substitute, verify its hypotheses and carry out the remaining argument. Do the same for a step absorbed into a longer proof.
 
-Cite only works in the paper’s bibliography. Limit each attribution to what the record supports. Reading an abstract, locating a theorem and checking its proof establish different things. A remark in the source must still be a remark when you describe it. A search can establish what the researchers found in the sources they read. It can’t establish priority across the literature. Make no claim of novelty.
+Cite only works in the paper’s bibliography. Limit each attribution to what the record supports. Reading an abstract, locating a theorem and checking its proof establish different things. If the authors mention a claim only in a remark, identify it as a remark.
+
+Make no claim of novelty. A search can tell you what the researchers found in the sources they read. It can’t establish priority across the literature.
 
 A prepared draft may include quotations from the sources alongside the record sentences they support. If you receive these pairs for comparison, check each positive attribution against a quotation from the stated location. If no location is given, the quotation can come from anywhere in that work.
 
@@ -219,15 +213,13 @@ When writing the article, check the current record for a direct source. Unless i
 
 ## Drafting the statements and formulas
 
-Drafting lets the team see what the exposition will require before writing the article. In a publication package, the team can still change the library at this point.
-
-Each section has a **sketch** based on the common plan. To prepare one, work through the argument far enough to see what the section will need to assert. Include the proposed numbered statements and any displays that other passages will use as results. Identify the claims the library can’t yet support. Leave the abstract and expository prose for the writers.
+Each section has a **sketch** based on the common plan. Work through the argument far enough to see what the section will need to assert. Include the proposed numbered statements and any displays that other passages will use as results. Identify the claims the library can’t yet support. Leave the abstract and expository prose for the writers.
 
 ### What to request
 
 A **gap** records a request for a result the paper needs but the available materials don’t supply in the required form. A later argument may need a sharper estimate, or the paper may need just two conclusions of a four-part lemma.
 
-Check the records first, including those assigned to other sections. A result stated differently may suffice. If you still need a new statement, use the library’s terminology to say exactly what you need. Explain what the closest result already gives you and why the difference matters to the argument. It’s worth recording the gap now, while the package team can still try to close it.
+Check the records first, including those assigned to other sections. A result stated differently may suffice. If you still need a new statement, use the library’s terminology to say exactly what you need. Explain what the closest result already gives you and why the difference matters. In a publication package, the editors can still try to close the gap before the library is frozen.
 
 ### How the draft is checked
 
@@ -270,7 +262,7 @@ Give the most attention to the steps where the argument could fail. Explain what
 
 If the difficulty lies in applying a standard theorem, a reference may suffice for the theorem itself. Show in detail why its hypotheses hold here. A routine verification can be brief. Reserve “clearly” or “it is easy to see” for a step that really is immediate for this reader.
 
-Develop one thought in each paragraph and show how it leads to the next. Give the reader enough explanation to follow the connection. Omit flourishes, staged surprises and announcements of importance.
+Develop one thought in each paragraph. Show how it leads to the next. If one paragraph ends with a bound and the next starts a construction, for instance, explain what the bound makes possible. Omit flourishes, staged surprises and announcements of importance.
 
 If a small example helps, place it where you introduce the idea and explain what it illustrates. Check each mathematical claim in the example as you would any other claim in the running text, even if the example appears in a remark.
 
@@ -296,13 +288,13 @@ Use the research materials for the mathematics, citations and initial wording of
 
 Before drawing up a new plan, the planner chooses six papers and reads each in full, from title to references. Papers on related subjects offer useful models of vocabulary and argument. Papers of similar length show how authors divide the exposition into sections.
 
-To prepare the study for the writers, compare corresponding passages closely. Trace how the articles introduce the result from the title through the abstract and introduction. Notice when readers learn about earlier work and the proof strategy.
+To prepare the study for the writers, compare how the authors present a result in the title, abstract and introduction. Where do readers learn how the result relates to earlier work? When do they first see the proof strategy?
 
-Pause at a sentence and ask what it does for the reader at that point in the argument. How do the other authors handle the same moment? Compare the sentences around a definition or theorem, the first and last lines of a proof, the words between displays and the transitions between sections. Pursue other questions the articles suggest. Distinguish a practice most of the authors share from a habit peculiar to one of them.
+Compare passages that serve the same purpose. Look at the sentences around a definition or theorem, the first and last lines of a proof, the words between displays and the transitions between sections. What does each sentence do for the reader at that point in the argument? Pursue other questions the articles suggest.
 
-In `study.md`, describe the practices the articles have in common, from the title through the references. If a point depends on the exact wording, reproduce the passage in the study so the writers can see it. Explain how the writing varies with the purpose of the section, for example between a long calculation and the final proof.
+In `study.md`, describe the practices the articles share, from title to references. Distinguish a habit peculiar to one author from a choice that serves a particular mathematical purpose. A long calculation, for instance, may need different treatment from the final proof. If a point turns on the exact wording, reproduce the passage in the study.
 
-Identify each article by its key in the study and explain what makes it a useful model. An editor adapting the draft plan may have only the study to guide the choice of models for a new section.
+Identify each article by its key and explain what makes it a useful model. An editor adapting the draft plan may have only the study to guide the choice of models for a new section.
 
 The planner assigns two of the six articles to each section according to what that section needs to accomplish. Each writer receives those two articles in full and relies on the study for the other four.
 
@@ -407,11 +399,11 @@ If the command has to undo changes, it can check the restored manuscript without
 
 Readers first judge whether they can follow the argument and how the writing compares with published articles. Separate comparisons with the research check the support for specific claims. What readers examine after a repair depends on how much the editors were allowed to change.
 
-In an ordinary repair, the editor can reconstruct a passage from the records. A **narrow repair** limits the editor to the passages named in the findings and the changes necessary to correct them. If a remedy would require a broader rewrite, the editor keeps the text and explains what would need to change.
+In an ordinary repair, the editor can reconstruct a passage from the records. A **narrow repair** limits the editor to the passages named in the findings and the changes necessary to correct them. If the remedy requires a broader rewrite, the editor keeps the text and explains what would need to change.
 
-Even a change meant only to shorten a proof can remove a necessary step. An argument that once established a bound for every parameter value may now justify it for just one. After a narrow repair, the command asks a reader to examine each change in context and decide whether it’s sound. The reader also decides whether the edits taken together answer each finding.
+After a narrow repair, a reader checks each edit in context for soundness. For example, a bound may have to hold for every value of a parameter. Does the shortened proof still cover them all? The reader also checks whether the edits taken together address each finding.
 
-The command undoes an unsound change and any changes linked to it through the findings. A sound change can stay even if the finding remains unanswered. If this reading is skipped, the edits stay without that judgment.
+The command undoes any unsound edit and any changes linked to it through the findings. If the remaining edits fail the machine checks or typesetting, it can undo those too. A sound change can stay even if the finding remains unanswered. If the reading is skipped, the edits stay without that judgment.
 
 #### Can a reader follow the paper on its own?
 
@@ -433,7 +425,7 @@ Independent sessions compare the numbered statements in each section with their 
 
 #### Which reading problems still need attention?
 
-Some problems call for changes that a section editor can’t make. A reader may need a definition two sections earlier, or two short sections may make more sense together. At **resolution**, an editor can reorganise the paper to address problems with the exposition or departures from published practice.
+At **resolution**, an editor can reorganise the paper to address problems with the exposition or departures from published practice. For example, readers may need a definition two sections earlier, or two short sections may make more sense together.
 
 Changes to the structure, labels, notation or titles must appear in the plan as well as the manuscript. Any fixed title stays in place. The user receives the reasons for keeping text.
 

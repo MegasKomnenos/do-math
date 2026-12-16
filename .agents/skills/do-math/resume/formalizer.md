@@ -8,7 +8,7 @@ If the build succeeded and the sources, imports and dependencies still match, yo
 
 Check every reported axiom against the list the instance currently allows, even for a proof still in your working copy. The pack and `input.json` give the list as it stood at launch. Follow “Which axioms does the instance allow now?” in `context/reference/lean.md`. If you can’t confirm permission for an axiom, identify it and leave the formal check open.
 
-If the proof is unfinished, pursue the remaining obligations. A helper lemma or a proof with an extra assumption may be useful along the way. You still need to show how to obtain the exact assigned conclusion under the original hypotheses. That can involve substantial mathematics you didn’t anticipate when you started.
+If the proof is unfinished, pursue the remaining obligations. A helper lemma or a proof under an extra assumption may help. You still need to derive the exact conclusion from the original hypotheses, even if that takes new mathematics.
 
 Difficulty expressing a step in Lean may call for a different argument. By itself, it doesn’t show that the mathematics is wrong. If you do find a defect, identify the version of the argument, the step that fails and the case in which it fails. Preserve the evidence and look for another proof of the assigned statement.
 
@@ -18,6 +18,6 @@ Tell your peer where your argument differs from the written proof, which premise
 
 If you or a predecessor submitted part of the work, check what entered the canon and what’s still pending. If you resume the investigation, update `output/report.md` as you go.
 
-Suppose you wrote a final outcome on your last turn and the turn ended successfully with your report in place. If you’re interrupted while reconsidering whether to finish, the work can go straight to a peer.
+If you’re interrupted on this turn, the runner may send your work straight to a peer. This can happen if your last turn ended successfully with a report and you wrote a final `output/outcome.json` on that turn. An outcome identical to a predecessor’s doesn’t qualify.
 
-The runner checks whether the modification time of `output/` or anything in it is later than the request. If nothing has a later timestamp, the earlier `output/outcome.json` can stand. Changes made only under `work/` won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.
+The runner checks whether `output/` or anything in it has a modification time later than this request. If nothing does, the earlier outcome can stand. Edits confined to `work/` won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.

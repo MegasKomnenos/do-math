@@ -1,8 +1,8 @@
 # Starting a run
 
-Agree with the user on a statement of the problem in words. Then check that the Lean definitions and theorem express the same problem. The researchers will try to prove or refute the proposition as stated in Lean. Both versions stay fixed for the life of the instance.
+Agree with the user on a statement of the problem in words. Check that the Lean definitions and theorem express the same problem. The researchers will try to prove or refute the proposition in Lean, and both versions stay fixed for the life of the instance.
 
-Preparation and launch are separate. Inspect the sources, then use `init` to create the instance and compile the library without starting research. Show the user what compiled and explain what access and resources the researchers will have.
+Use `init` to create the instance and compile the library without starting research. Show the user what compiled and explain what access and resources the researchers will have.
 
 **Before launching with `start` or `run`, wait for the user to confirm the proposition and authorize unattended operation.**
 
@@ -27,7 +27,7 @@ $prep = 'C:/research-input'
 
 ## State and test the proposition
 
-Before translating the user’s statement into Lean, make sure you understand what it means. Identify the objects and their domains, the assumptions, the order of the quantifiers and any conventions at the boundaries. If more than one reading is possible and the choice changes the claim, ask the user which they intend.
+Identify the objects and their domains, the assumptions, the order of the quantifiers and any conventions at the boundaries. If different readings of the user’s words would lead to different claims, ask which they intend before translating the statement into Lean.
 
 Write the statement and definitions in `root.md`. Include all known small cases the user supplied. Use English and UTF-8 throughout the instance.
 
@@ -114,7 +114,9 @@ theorem sum_eq_square (n : Nat) : oddSum n = n * n := by
 end OddSum
 ```
 
-Compare each case with the general statement. Check where each range begins and ends. For example, `Finset.range n` includes zero when `n` is positive and excludes `n` itself. Check which types Lean inferred and where it inserted coercions. In the natural numbers, subtraction stops at zero. An inequality can change meaning if Lean performs a subtraction before converting the result to an integer.
+Compare each case with the general statement. Check the endpoints of every range. For example, `Finset.range n` includes zero when `n` is positive and excludes `n` itself.
+
+Check the types Lean inferred and where it inserted coercions. Subtraction on natural numbers stops at zero. At `n = 0`, subtracting one and then converting to an integer gives zero. Converting first and then subtracting gives minus one.
 
 Check whether all the hypotheses can hold at once. A mistranslation can make the theorem vacuously true. Give an example satisfying all the hypotheses when you can. If no example is known, explain what you could check and whether existence is itself part of the problem. A failed search for an example doesn’t establish impossibility.
 
@@ -152,9 +154,9 @@ The parameter counts terms. The empty sum is zero. To extend the sum of $n$ term
 
 Give each record a `weight` in the header and a nonempty `## Description` in the body. Use `weight: unit` for the root and other results or objects a reader would name in an outline. Use `step` for a move within a proof. The map folds steps into the connections between results, and the paper can explain them within the argument.
 
-The optional `short` field gives readers a brief name for the element on the frontier. Use the sections shown above to state the claim or definition in words and explain the conventions. If the recursion starts at zero and the paper will number the terms from one, show how the indices correspond. Use each heading once. For the open root, omit `proves`, `refutes` and `## Proof`.
+Use the optional `short` field to give the element a brief name on the frontier. In the body, state the claim or definition in words and explain any conventions. For example, if your recursion starts at zero and a paper numbers terms from one, show how the indices correspond. Use each heading once. For the open root, omit `proves`, `refutes` and `## Proof`.
 
-If the problem comes from the literature, add its source and any earlier work the user named to `bibliography.bib`. In the root record’s `## Literature` section, cite the keys in square brackets. Say what each work establishes and how much you actually read. Researchers preparing a paper or package later may have no other account of where the problem came from.
+If the problem comes from the literature, add its source and any earlier work the user named to `bibliography.bib`. In the root record’s `## Literature` section, cite the keys in square brackets. Say what each work establishes and how much you read. This may be the only account of the problem’s origins available to the authors of a later paper or package.
 
 Reserve the header field `source` for a work that supplies the result itself. The paper can cite that work in place of a proof. A work that only poses the problem belongs in the literature section. See [Records](../reference/records.md) for further examples.
 
@@ -226,11 +228,11 @@ If you omit `roles`, the runner uses the table below **even if you change `model
 
 Peers and organizers request an advisory examination in a fresh conversation. The default `adversarial_models` list specifies GPT-6.2-Sol at `xhigh`. If the list is empty or none of its models produces a report, the examination command can try the requesting session’s own model and effort in a fresh conversation, unless it already tried that combination. Official review still requires both independent reports.
 
-The default `search` settings are `{"model":"claude/sonnet","effort":"medium","parallel":8}`. You can override any of these fields individually. Choose a Claude model and an effort it supports. Give `parallel` a positive integer.
+The default `search` settings are `{"model":"claude/sonnet","effort":"medium","parallel":8}`. You can override individual fields. Choose a Claude model and an effort it supports.
 
-By default, searches and tests of index descriptions share eight reader slots per instance. Separately, up to eight searches can load the research into memory at once. The same setting controls both limits. An [operator search](results.md#search-by-meaning) with its own output directory can add to this load.
+Use a positive integer for `parallel`. It controls two separate limits. By default, searches and tests of index descriptions share eight reader slots per instance, and up to eight searches can load the research into memory at once. An [operator search](results.md#search-by-meaning) with its own output directory can add to this load.
 
-If the configured reader leaves some material unread, the search can ask `codex/gpt-6.1-terra` at medium effort to read the rest. This can draw on the Codex account even when the search starts on Claude. Description tests use only the configured reader.
+If the configured reader leaves some search material unread, the search can ask `codex/gpt-6.1-terra` at medium effort to read the rest. Allow for this use of the Codex account when planning a search. Description tests use only the configured reader.
 
 ### Check the criteria for accepting proofs
 
@@ -291,15 +293,15 @@ Once you’ve corrected the problem, set `$instance` to a new path that doesn’
 
 ### Compare the two statements
 
-After `init`, ask a fresh subagent to describe the proposition in words. Give the reader only the Lean files that compiled and identify the root by its full Lean name. Leave out the conversation, `root.md`, the records and your explanation. If you’ve misread a quantifier, a reader who sees your paraphrase first might make the same mistake.
+After `init`, ask a fresh subagent to reconstruct the problem in words from the Lean declarations. Give the reader only the source files that compiled and the full Lean name of the root. Leave out the conversation, `root.md`, the records and your explanation. A reader who sees your paraphrase first may repeat a mistake you made in reading a quantifier.
 
-Ask the reader to work from the declarations, describe the objects, domains, assumptions and quantifiers, and flag misleading names or comments. Compare their account with `root.md`. If the CLI can’t provide an independent reader, tell the user you omitted this check. If the reader could inspect only part of the material, identify what they missed.
+Ask the reader to describe the objects, domains, assumptions and quantifiers and to flag misleading names or comments. Compare their account with `root.md`. If the CLI can’t provide an independent reader, tell the user you omitted this check. If the reader saw only part of the material, identify what they missed.
 
-Show the user `root.md`, the source of the root theorem and all local definitions it uses directly or indirectly. Include the elaborated `statement` from the index. In the user’s language, explain the binders, hypotheses, inferred types, coercions and notation.
+Show the user `root.md`, the source of the root theorem and all local definitions it uses directly or indirectly. Include the elaborated `statement` from the index. Explain the binders, hypotheses, inferred types, coercions and notation in the user’s language.
 
-Show the user the cases you checked. Agreement on these cases alone can’t establish that the two statements mean the same thing. Present the independent reading alongside the original statement and point out every discrepancy, even if you think the reader made a mistake.
+Present the independent reading alongside the original statement. Point out every discrepancy, even if you think the reader made a mistake. Show the cases you checked and explain the limits of those checks. Agreement on those cases alone can’t establish that the two statements mean the same thing.
 
-If the proposition needs correction, revise the preparation files, initialize a fresh instance and repeat the comparison. If researchers discover a discrepancy later, explain what the existing results actually establish. A more convenient way of representing the same objects can go into the existing library once researchers show how the representations agree.
+If the proposition needs correction, revise the preparation files, initialize a fresh instance and repeat the comparison. If researchers discover a discrepancy later, explain what the existing results actually establish. They can still introduce a more convenient representation in the same instance if they show how it agrees with the original.
 
 ### Explain what the user is authorizing
 
@@ -315,9 +317,9 @@ Explain any gaps in tool access or permissions and resolve those that would prev
 
 ## Launch and hand over
 
-Once the user has authorized the run, check whether research can start immediately. If the runner must accept any requests first, issue `python $runner stop $instance` **before** launching it. Verify that `python $runner status $instance` shows `stopped` as true. Otherwise, you can go straight to the launch commands.
+Once the user has authorized the run, check whether research can start immediately. If the runner must accept a request first, issue `python $runner stop $instance` **before** launching it. Verify that `python $runner status $instance` shows `stopped` as true.
 
-Use the following commands in either case.
+In either case, start the runner and check its status.
 
 ```powershell
 python $runner start $instance

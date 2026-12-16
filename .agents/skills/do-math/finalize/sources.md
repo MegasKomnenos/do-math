@@ -1,6 +1,6 @@
 # Check citations before the library is frozen
 
-The paper may cite an established result in place of a proof. Determine exactly what each work supplies and what the writer still needs to prove. A publication registry can identify a work. To verify an attribution, you also need to read the relevant passage and check what it says.
+The paper may cite an established result in place of a proof. Determine exactly what each work supplies and what the writer still needs to prove. A registry entry can identify a publication. To verify an attribution, read the relevant passage.
 
 Read both assignment lists. Either can be empty.
 
@@ -11,13 +11,11 @@ Use `bibliography.bib`, the complete set of records in `records/` and the curren
 
 ## What a citation can support
 
-A record can name a work in its `source` header or cite it in brackets in the text. The header tells the paper’s writers to cite the work in place of a proof. Keep or add that key only if you read a passage establishing the same conclusion under the same hypotheses. Translate notation and conventions explicitly.
+A record can name a work in its `source` header or cite it in brackets in the text. The header tells the writers to cite the work in place of a proof. Keep or add that key only if you read a passage establishing the same conclusion under the same hypotheses. Translate notation and conventions explicitly.
 
 A precise statement in an abstract can suffice if it reports an established result and gives enough context to check the hypotheses. Attribute the result to the passage you saw. Do not claim to have checked a proof you haven’t seen.
 
-A work that poses the same question or states the result as a conjecture can help establish the origin of the problem. Cite it as background in `## Literature`.
-
-If you need a mathematical deduction to get from the published result to the library’s statement, keep that result out of the header too. Even specializing one parameter or passing from a strict bound to a non-strict one requires a deduction.
+Use `## Literature` for background, such as a work that poses the problem or states the result as a conjecture. If you need a further deduction to obtain the library’s claim, cite the published theorem in this section and leave it out of the header. Even specializing one parameter or passing from a strict bound to a non-strict one requires a deduction.
 
 ## Searching
 
@@ -79,15 +77,13 @@ Check the precise claim made about each passage. A record might call a remark a 
 
 Include every sentence with a bracketed citation and any following sentence that continues the attribution. For a header citation, include the sentences in `## Literature` that locate the result. Check claims about definitions, terminology, proofs, numerical values and the correspondence between notations as carefully as you check the theorem itself.
 
-Find the passage each sentence relies on, using the stated location where given. In `sources.json`, pair the final sentence with that location and a verbatim quotation under the work’s `attributions`. Quote enough to support the entire attribution while respecting the source’s quotation limits.
-
-Keep the original language and formula notation in quotations. Write the rest of your output in English. If you read only the abstract, give the abstract as the location and quote only from it.
-
-If a passage contradicts the record, correct the record. If the text you could read leaves the attribution unsupported, narrow it to what you verified or remove it.
+Find the passage each sentence relies on, using the stated location where given. If the passage contradicts the record, correct the record. If the text you could read leaves the attribution unsupported, narrow it to what you verified or remove it.
 
 Take particular care with claims about omissions. Identify the portion you checked, quote what it says instead and limit any negative claim to that portion. A quotation alone can’t show that something is absent from the rest of a work.
 
-Record the corrected sentence exactly. The paper’s writers rely on the records. A quotation in your output can’t repair a misleading sentence in a record. If the draft includes quotations, readers checking the manuscript’s attributions compare them with those passages.
+In `sources.json`, copy each sentence exactly as it appears in the final record. Under the work’s `attributions`, pair it with the location and a verbatim quotation. Quote enough to support the entire attribution while respecting the source’s quotation limits. If you read only the abstract, give the abstract as the location and quote only from it.
+
+Keep the original language and formula notation in quotations. Write the rest of your output in English. The paper’s writers rely on the records. When the draft includes your quotations, readers use them to check the manuscript’s attributions.
 
 ## Search requests for the draft
 
@@ -107,11 +103,11 @@ If you can’t verify an exact match, use `found: false`. Describe your search a
 
 ### A stronger form for the library
 
-A published result may give a better constant, cover a wider range or require a weaker hypothesis. If the library could establish that stronger form with the mathematics it already has, propose it under `stronger`. Give the full statement in `states`, translating every hypothesis and constant into the library’s notation and conventions. Give the location in `where`.
+A published result may give a better constant, cover a wider range or require a weaker hypothesis. If the library could establish that stronger form with the mathematics it already has, propose it under `stronger`.
 
-The editor who tries to prove this version works from your words without opening the source. Add the work to `bibliography.bib` if needed and list its key in `sources.json`.
+The editor will work from your words without opening the source. Give the full statement in `states`, translating every hypothesis and constant into the library’s notation and conventions. Give the location in `where`. Add the work to `bibliography.bib` if needed and list its key in `sources.json`.
 
-Keep this work out of the `source` header of the current record. The editor can try to prove the stronger form and derive the existing result from it. If the new declaration survives, a later source check must match it to the work before the paper can cite the work for that result.
+Keep the citation out of the current record’s `source` header. The editor can try to prove the stronger form and derive the existing result from it. If the new declaration survives, a later source check must match it to the work before the paper can cite the work for that result.
 
 ### Applying a general theorem in the paper
 

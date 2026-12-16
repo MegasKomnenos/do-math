@@ -45,6 +45,4 @@ Leave an unfinished proof in place if removing it would change a retained or res
 
 Build every module named in the diagnostics. Use the broker with `lean/` as the module root. Include modules blocked by a failed dependency and those flagged for unfinished proofs. Trace the errors until each module builds successfully or the remaining change would exceed your authority.
 
-Return each changed file in full at `output/lean/<file>` and nothing else. If no permitted change applies, return no files. There’s no field for comments or a verdict.
-
-Even if you return no files, the program reconstructs the library, builds it and checks for remaining open proofs. An empty folder can’t tell the program why you made no change.
+Return each changed file in full at `output/lean/<file>` and nothing else. There’s no field for comments or a verdict. If no permitted change applies, return no files. The program will still reconstruct the library, build it and check for unfinished proofs.

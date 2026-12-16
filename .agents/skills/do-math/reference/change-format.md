@@ -2,7 +2,7 @@
 
 A candidate contains the material proposed for publication in the canon. Its **manifest** (`change.json`) identifies changes the runner can’t infer from the files alone, such as which proofs to replace. Before submission, `commands.prepare` checks the proposal against the current canon and writes a **preparation receipt** (`prepared.json`).
 
-Other work can enter the canon between preparation and publication. The receipt lets the runner check whether the texts and proofs you propose to replace have changed in the meantime. If you started from an older draft, check for changes that came in before you prepared it too.
+The receipt identifies the versions of the proofs and texts you propose to replace. The runner can then detect changes made after preparation. If you started from an older draft, check for changes that arrived before preparation too.
 
 **As a peer**, assemble the candidate in `output/`. Start by comparing the contribution with the current declarations, records and question accounts. Decide which results to add, which proofs to replace and what to preserve alongside them. Test the descriptions of new modules and prepare the whole candidate. Even a contribution that adds only an explanation to the log needs a manifest and preparation.
 
@@ -20,7 +20,7 @@ An organizer can use `replace` only to redirect permitted references. To **retir
 
 ## A peer's files
 
-Put the manifest and the files your contribution needs in `output/`. Use ordinary files and folders without filesystem links. Keep notes and working copies in `work/`. The commands that test descriptions and prepare the candidate write their own results to `output/`. The following layout shows where each kind of file goes. Omit folders you don’t need.
+Put the manifest and the files your contribution needs in `output/`. Omit unused folders and use ordinary files and folders without filesystem links. Keep notes and working copies in `work/`. The commands that test descriptions and prepare the candidate write their own results to `output/`.
 
 ```text
 output/
@@ -88,7 +88,7 @@ If you have a new Lean proof of a theorem in a protected module, give it a separ
 As a peer, use `replace` to give an existing theorem its first proof or to change its proof. Even an edit confined to the wording under `## Proof` needs a replacement. So does adding, changing or removing `proves` or `refutes`. These changes affect what the reviewer has to judge, even when the Lean declaration stays the same.
 
 1. Start with `view <element> --part source`. Copy the entire declaration, including its doc comment and attributes, into a file of its own under `replace/`. Put the new proof there. Write the name as it appears inside the existing namespace. Preserve the statement, including binder names.
-2. List the full declaration name once under `replace` in `change.json`. Give the path in `file` and add `imports` if the existing module needs new imports. Check the effect on that module and every module that imports it. An added import can create a cycle, change how Lean interprets a declaration or cause an unchanged tactic to use a different lemma. If the proof needs an import that would have one of these effects, consider a separate proof in a new module.
+2. List the full declaration name once under `replace` in `change.json`. Give the path in `file` and add `imports` if the existing module needs new imports. Check that module and every module that imports it. If an import would create a cycle, change how Lean interprets a declaration or cause an existing tactic to use a different lemma, consider a separate proof in a new module.
 3. Make the Lean proof and written record agree. Supply the full revised record unless the existing record already describes the proposed proof exactly. If the new written argument uses different premises, change the Lean body to name them too.
 4. If the work adds a new approach or takes an earlier one further, record it under the statement it addresses. Even if the reviewer declines the replacement, the entry can tell later readers what was tried. Use distinct paths for any evidence files they’ll need.
 
@@ -150,11 +150,11 @@ For a refutation, use `refutes` instead of `proves` and state the negation of th
 
 Give a stronger theorem a new name. If it implies an existing statement, you can offer the derivation as a replacement or a separate proof.
 
-If the replacement must preserve settlement and you’re adding the stronger theorem in this candidate, include its proof too. If you can only state the stronger theorem for now, leave the old proof in place. A peer can propose the derivation once the stronger theorem is settled. A formal replacement requires a formal proof of the stronger theorem.
+If you’re adding the stronger theorem to this candidate and the replacement must preserve settlement, include the theorem’s proof too. A formal replacement requires a formal proof of the stronger theorem. If you can only state the theorem for now, keep the old proof in place. A peer can propose the replacement once the stronger theorem is settled.
 
 ## Written texts
 
-Consult [Records](records.md) for headings, header fields, weight and the content of each text. To revise a text, supply the complete new version. The runner records differences from earlier versions in the history. Each text you replace can conflict with someone else’s revision, so include only the texts your contribution needs to change.
+When you revise a record, an approach entry or a question account, supply the complete new text. The runner records the differences in the history. Include only the files your proposal needs, since each one can conflict with another researcher’s edits. See [Records](records.md) for the headings, header fields, weight and content.
 
 - **Record.** You can correct an explanation, description or weight without listing the declaration in `replace`. For such an edit, leave the proof and its relationship to other statements unchanged.
 - **Approach.** Use `approaches/<Name>/<id>.md` under the statement’s own name, even if you developed another proof under a separate name. Keep the ID when revising an approach. For a new approach, choose a distinctive unused ID. The entries remain after settlement.
@@ -164,21 +164,23 @@ When revising an approach or account, read any existing `## Review` section, the
 
 ### Evidence and sources
 
-Run calculations in `work/`. Copy the code, inputs and outputs needed to reproduce them into `evidence/<Name>/`. In the record, give paths relative to the canon root, such as `evidence/Small/root/table.csv`. Give the library versions and make sure the scripts work without the session folder.
+Run calculations in `work/`. Copy the code, inputs and outputs needed to reproduce them into `evidence/<Name>/`. Give the library versions and make sure the scripts work without the session folder. In the record, use paths relative to the canon root, such as `evidence/Small/root/table.csv`.
 
-Check the contents of the evidence folder before you submit. Preparation removes Python’s `__pycache__` directories, but unrelated files can enter the canon even if no record refers to them. Leave them out.
+Choose a fresh, distinctive filename for each new piece of evidence. Reusing a path can overwrite existing evidence without leaving a copy in the element’s history.
 
-Choose a fresh, distinctive filename for new evidence. Reusing a path can overwrite existing evidence without leaving a copy in the element’s history. If the reviewer declines a proof replacement or the runner defers the proof or record at publication, the runner protects existing files for that declaration.
+If the reviewer declines a proof replacement or the runner defers the proof or record, the runner protects existing files for that declaration. It can still install new evidence files in a partial publication. Check that the record and any approach entry will point to the right evidence even if the old proof stays.
 
-The runner can still install new evidence files when it publishes only part of a candidate. Check that the record and any approach entry will point to the right evidence even if the old proof stays.
+Before submitting, remove unrelated files from the evidence folder. Preparation removes Python’s `__pycache__` directories, but it can leave other files that no record refers to.
 
 Add BibTeX entries to `bibliography.bib`, starting each entry with `@` at the beginning of a line. Check the keys first. An existing key keeps its original entry. Use the record header’s `source` field only for the work that supplies the result itself. Cite a work that poses the problem by its bracketed key under `## Literature`. Follow the [literature guide](literature.md) for source checks and the argument needed to apply a result.
 
 ### Questions and resolutions
 
-For a new question, supply exactly `id`, `statement` and `grounds` in `questions`. Use the statement to identify what researchers could explore and the grounds to explain what prompted the question and why it matters. A question about an important part of the problem can invite a better understanding of the subject without calling for a specific theorem.
+For a new question, add an entry to `questions` with exactly three fields.
 
-Start the ID with your current peer session ID and a hyphen. Then add a nonempty label made up of ASCII letters, digits, underscores or hyphens. Use distinct IDs that don’t name existing questions or aliases. If you’re continuing another peer’s work, change the prefixes of any proposed question IDs to your session ID.
+- `id` starts with your current peer session ID and a hyphen, followed by a nonempty label of ASCII letters, digits, underscores or hyphens. Use distinct IDs that don’t name existing questions or aliases. If you’re continuing another peer’s work, update the prefixes to your session ID.
+- `statement` identifies what researchers could explore. A question can ask for a better understanding of a phenomenon without calling for a particular theorem.
+- `grounds` explains what prompted the question and why it matters to the problem.
 
 For each resolution, add an entry to `resolutions`. Give the proposal its own distinct `id` and use `question` for the ID of the existing question it answers. Include the account that answers the question in the same candidate. Resolution IDs and approach IDs use the same characters as question labels and start with a letter or digit.
 
@@ -198,13 +200,16 @@ Each object must contain exactly these three nonempty strings. When you prepare 
 
 ## The blind descent test
 
-The blind descent test asks an independent reader where they would look for a result. You describe what they need to find. The reader sees the names and descriptions at one level of the proposed index and tells you which items they would open. They don’t see the contents or know which item you expect them to choose.
+The blind descent test asks an independent reader where they would look for a result. The reader sees names and descriptions at one level of the proposed index and tells you which items they would open. They see neither the contents nor the destination you have in mind.
 
-As a peer, supply a module line for each new module. For `Small.Step`, write `descriptions/modules/Small/Step.md`. Leave the other index descriptions to the organizer, even if your module is the first in a new folder. An organizer tests every module line and folder description they submit, including unchanged texts offered for confirmation. Follow [Records](records.md) to choose purposes for the test.
+As a peer, supply and test a module line for each new module. For `Small.Step`, write `descriptions/modules/Small/Step.md`. Leave the other index descriptions to the organizer, even if your module is the first in a new folder. As an organizer, test every module line and folder description you submit, including unchanged texts offered for confirmation.
 
-Describe what a researcher needs in terms and names they could already know from the canon. Put the destination in `target` and leave it out of the question. In this example, the researcher knows the definition of `Small.oddSum` and wants a recurrence.
+Follow [Records](records.md) to choose purposes for the test. Write `descriptions/purposes.json` as a nonempty array of objects, each with exactly two fields.
 
-Write `descriptions/purposes.json` as a nonempty array of objects. Each object must contain exactly two fields, `target` and `purpose`. Give each module line at least one purpose and each folder description at least three distinct purposes. If a module and folder share a name, distinguish them by appending ` (module)` and ` (folder)` to the name.
+- `target` names the destination. If a module and folder share a name, distinguish them by appending ` (module)` and ` (folder)` to the name.
+- `purpose` describes what a researcher needs using terms and names they could already know from the canon. Leave the destination out of the question.
+
+Give each module line at least one purpose and each folder description at least three distinct purposes. In this example, the researcher knows the definition of `Small.oddSum` and wants a recurrence.
 
 ```json
 [
@@ -240,9 +245,11 @@ For any organizer change, put `change.json` and its files in `output/` **before*
 
 After testing descriptions, run `commands.prepare`. Use the supplied array as it stands, or append `--expect-mb <MiB>` to specify the probable peak private memory use of the largest single compilation. Allow for `DoMathExtract` if the build needs it. The [Lean guide](lean.md) explains how to estimate memory. The default comes from `settings.lean.calibration_expect_mb`.
 
-The command checks the files and descriptions and matches records to declarations. A problem with a module or folder description can stop preparation before a build begins. For a Lean change, the command applies the proposal to a copy of the library and builds through the broker. It checks for changes to existing statements and loss of formal guarantees, including in modules that import the changed ones. It also checks any claim that one declaration states the same proposition as another or its negation.
+The command checks the files and descriptions and matches records to declarations. A problem with a module or folder description can stop preparation before a build begins.
 
-For a peer’s candidate, even a proof whose text you left untouched can cause preparation to fail if an added import changes its dependencies or whether it’s complete. Check which new import affects that proof.
+For a Lean change, the command applies the proposal to a copy of the library and builds it through the broker. It checks that existing statements stay fixed and that formal proofs stay formal, including in modules that import the changed ones. It also checks any claim that a declaration states the same proposition as another or its negation.
+
+In a peer’s candidate, even an untouched proof can fail these checks if a new import changes its dependencies or whether it’s complete. Check which import affected it.
 
 Revising an explanation or question account alone requires no build. Changing a written proof triggers a build through `replace` even if the Lean text is identical. You still need to check that the prose is faithful and the Lean body names every premise the argument uses.
 

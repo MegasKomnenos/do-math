@@ -1,6 +1,6 @@
 # Read the package as a visitor
 
-Start with `package/README.md`. Imagine you’ve just unpacked the files and have nobody to ask for help. Can you tell what the result is, what the checks establish and how to inspect and build the library? If you can follow a passage only because you’ve read the instructions for preparing the package, identify the explanation a visitor would need. Report specific obstacles and discrepancies. Leave the files unchanged.
+Start with `package/README.md`. Can someone opening the package for the first time tell what the result is, what the checks establish and how to inspect and build the library? Identify any explanation a visitor would need to follow the instructions or assess the claims. Report specific obstacles and discrepancies. Leave the files unchanged.
 
 ## Scope of the reading
 
@@ -20,14 +20,14 @@ history/timeline.md
 knowledge/MANIFEST.md
 ```
 
-Two files are missing from your copy by design. The program omits the research archive, so you can’t check its contents or checksum. You should still find the archive manifest, `knowledge/MANIFEST.md`. The program writes `MANIFEST.sha256` only after your reading.
+Your copy omits the research archive and the final checksum list. You should still find the archive manifest, `knowledge/MANIFEST.md`, but you can’t check the archive’s contents or checksum. The program writes `MANIFEST.sha256` after your reading.
 
 ## Check the README against the files
 
 Read `knowledge/MANIFEST.md`, `history/timeline.md`, `lean/formalization.yaml` and the paper in `paper/paper.tex`. Compare these accounts and the README with the library, records and other files. You needn’t review the mathematics or inspect every record.
 
 - **Files and links.** Open every package file and folder the README names and follow every local link, apart from the two omissions above and anything inside the missing archive. Flag missing local targets and links that depend on the original machine. Distinguish files the package should contain from bibliographic identifiers, public references and external dependencies. Don’t visit external sites.
-- **The result.** Find the original proposition (the root) and the main theorem in the library. They may be the same declaration. Compare their Lean statements with the ones printed in the README. Compare the result with the paper. If the names differ, check that readers can see how the root follows from the main theorem, even if the statements coincide. A path on the dependency map can reflect a mention in a statement. Look for the argument in the paper and the relevant proofs.
+- **The result.** Find the original proposition (the root) and the main theorem in the library. Compare their Lean statements with the README and the paper. If the names differ, check that readers can see how the root follows from the main theorem, even if the statements coincide. Read the argument in the paper and the relevant proofs. A path on the dependency map can reflect a mere mention in a statement.
 - **Figures.** Check every count, version and date in the README that the files let you verify. For the module count, include the library’s own `.lean` files under its namespace folder and the top-level `.lean` file of the same name if present. Exclude `Check.lean`, `Challenge.lean` and `Solution.lean`. Count the records and timeline entries too. The publication count excludes undated approaches and question accounts, while the timeline total includes them. Check the versions in `lean/lean-toolchain` and `lean/lake-manifest.json`.
 - **Build instructions.** Check that a reader can tell what to install, where to run each command and what output to expect. Make sure the commands refer to the supplied files. Look for assumptions about the original machine, such as a library installed at a particular path.
 - **Review.** Distinguish program checks, AI judgments and any reported human review. Check that readers can tell which version each review concerns. A review of an earlier proof doesn’t cover later edits. If the package gives no account of human review, you can’t tell what a person checked. Compare the README with `lean/formalization.yaml` and `paper/correspondence.json` for the scope of review, skipped checks and remaining differences.
@@ -56,6 +56,6 @@ In `file`, give the path of the affected document or supporting file. In `proble
 * For a broken link, name the file containing it and quote the reference. In the same finding, explain any checks the missing target prevented.
 * If you can’t read a required document or supporting file for another reason, give its name, leave `quote` empty and explain why you couldn’t read it and which checks this prevented.
 
-The writer can revise only “Outline of the proof” and “How the result was obtained” in `README.md`. For a problem in either section, quote text from that passage alone. The program forwards a finding to the writer only when `file` is `README.md` and the nonempty quotation matches text within one of those passages. It records other findings for the user. Give enough evidence for the user to locate and assess each issue.
+The writer can revise only “Outline of the proof” and “How the result was obtained” in `README.md`. To reach the writer, a finding must name `README.md` in `file` and include a nonempty quotation from within one of those passages. Quote just the passage at issue. The program records other findings for the user, who needs enough evidence to locate and assess each problem.
 
 If you suspected a problem but the files support the claim, omit the concern. Write `[]` only if you completed the reading and found no problems.

@@ -43,13 +43,13 @@ A step that serves only this argument can be a `private` helper. Give new public
 
 ## Decide what would close each item
 
-Start with the actual declarations, their uses and the surrounding argument. Check whether the library already supplies the result and whether the request is sound under the definitions in use. A proposed statement can be false. If you can’t justify it, distinguish a counterexample from an unfinished proof and explain what you established.
+Read the declarations, check their uses and work through the surrounding argument. Does the request hold under the definitions in use? Does the library already supply the result? If you can’t justify the requested claim, distinguish a counterexample from an unfinished proof and explain what you established.
 
 ### Requests from the draft
 
 To close a draft request, identify or supply a public declaration that establishes exactly the claim in `wanted`, including every hypothesis, quantifier, range, endpoint and constant. A weaker result may still help. If you add one, leave the item open and explain the difference in your note.
 
-The draft sometimes needs only part of a theorem. Each numbered statement must match one declaration in full. If the argument needs two conclusions of a four-part lemma, a new declaration for just those two lets readers see at once which facts matter. Give the requested conclusions a declaration of their own and derive it from the original. Keep the combined result.
+Each numbered statement in the paper must match one declaration in full. If the draft needs only two conclusions of a four-part lemma, give those two a declaration of their own. Derive it from the original lemma and keep the combined result.
 
 ### Requests from sources
 
@@ -101,7 +101,7 @@ Give one answer in `items` for every assigned ID. Explain the outcome in `note`.
 
 For a closed item, set `closed` to `true`. What goes in `declarations` depends on the request.
 
-* For a draft or source request, put the full public name of the declaration stating the requested result **first**. The program drops names missing from the merged index and sends the first surviving name for comparison. Mention supporting lemmas only in `note` so none can take the place of the requested result.
+* For a draft or source request, put the full public name of the declaration stating the requested result **first**. Mention supporting lemmas only in `note`. The program drops names missing from the merged index and sends the first surviving name for comparison. Listing a helper could send the wrong theorem.
 * For a record finding, list the declarations you changed. If removing a declaration resolved the issue and you changed no others, an empty list is enough.
 
 If you made no changes, return only the report. Give a reason for every open item. If the current library already states and proves exactly what a draft item needs, name that declaration and explain why no edit was necessary.

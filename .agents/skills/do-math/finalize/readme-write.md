@@ -1,8 +1,8 @@
 # Write the proof outline and the history for the README
 
-Write the two sections of the README that explain the proof and how the researchers reached the result. The outline helps readers decide whether to open the paper or where to look for a lemma in the Lean library. The history describes the investigation. Keep those accounts distinct, since the proof in the package can differ from the one the researchers found.
+Write two passages for the README. The proof outline should help visitors decide whether to open the paper or where to find a lemma in the Lean library. The history explains how the researchers reached the result. Keep those accounts distinct, since the proof in the package may differ from the one the researchers found.
 
-The program supplies the result, its origins, an account of the checks, build instructions and a guide to the files.
+The program supplies the statement, its origins, an account of the checks, build instructions and a guide to the files.
 
 Read all the supplied materials in full before writing. Return the outline in `output/outline.md` and the history in `output/obtained.md`. Write both as plain Markdown paragraphs. The program adds the headings.
 
@@ -16,11 +16,11 @@ If you also received `findings.json` and `previous/`, follow “Correcting the t
 
 ## The outline of the proof
 
-The README already states the result. Begin `outline.md` with the proof.
+The README already states the result. Begin `outline.md` with the proof. Follow the argument in `introduction.tex`. Identify the main difficulty and the idea that overcomes it. Show how the key results combine to prove the main theorem.
 
-Follow the argument in `introduction.tex`. Identify the main difficulty and the idea that overcomes it. Show how the key results combine to prove the main theorem. If a different theorem states the original proposition, explain how it follows from the main theorem. If the two declarations state the same claim, say so.
+If a separate theorem leads the paper, show how the original proposition follows from it. If the two declarations state the same claim, say so.
 
-Check the names in `account.md` against `declarations.md`. The account may end with a list of names that disappeared. Even if there’s no warning, check every name and statement you plan to use against the frozen list. A theorem can keep its name through several changes of proof. The list alone can’t tell you how the proof works.
+Check the names in `account.md` against `declarations.md`. The account may end with a list of names that disappeared. Even without a warning, check every name and statement you plan to use against the frozen list. A theorem can keep its name through several changes of proof, so the list alone can’t tell you how the proof works.
 
 Where a declaration name would help readers find a step in the library, put it in backticks. Use the name only if the frozen statement matches that step and the introduction supports your account of it. Omit details you can’t reconcile. Use LaTeX between dollar signs for the few formulas you need.
 
@@ -28,11 +28,11 @@ Leave the history of the discovery and alternative approaches for `obtained.md`.
 
 ## How the result was obtained
 
-In `obtained.md`, use `timeline.md` to explain how the investigation developed. Tell readers where the research began, what changed its direction and how the researchers reached a proof, as far as the timeline shows. A method they set aside or an objection a reviewer raised may help explain a later discovery. Make that connection only if the timeline does.
+Use `timeline.md` to explain in `obtained.md` where the research began, what changed its direction and how the researchers reached a proof. A method they set aside or a reviewer’s objection can help explain a later discovery. Make that connection only if the timeline does.
 
-Attribute judgments to the reviewers who made them. Leave out your own assessment. If the timeline skips a step in the discovery, say what you can establish and what you couldn’t reconstruct.
+Check the timeline before attributing a particular argument to the researchers or saying that a reviewer checked it. The selector may have supplied a new derivation. Two declarations can have the same name and conclusion in different versions of the library yet use different arguments.
 
-The selector may have supplied a new derivation of the original proposition. Two proofs can have the same name and establish the same conclusion by different arguments. Check the timeline before attributing a particular argument to the researchers or saying that a reviewer checked it.
+Attribute judgments to the reviewers who made them and leave out your own assessment. If the timeline skips a step in the discovery, say what you can establish and what you couldn’t reconstruct.
 
 Point readers to the timeline and its archive references for earlier work. If the research used a name absent from the final library, help readers find the historical reference. The archive captures a single revision, and the undated accounts alone can’t tell you when someone made a discovery.
 

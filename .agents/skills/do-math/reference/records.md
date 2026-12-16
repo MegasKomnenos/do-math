@@ -73,17 +73,15 @@ Start the first section immediately after the header. Use only the level-two hea
 
 **`## Statement`** gives the exact proposition or definition in ordinary mathematical language. Match the hypotheses, order of quantifiers, endpoints and conventions of the Lean declaration. A paper writer may use this section for the numbered statement, so keep additional observations elsewhere. In the example, the fact that both sides vanish at zero belongs in the induction.
 
-**`## Explanation`** connects the mathematical objects to their Lean representation. Explain choices such as indexing and normalization. Help readers see why the result is plausible or why a hypothesis matters. A counterexample showing what goes wrong without that hypothesis can make its purpose clear.
+**`## Explanation`** connects the mathematical objects to their Lean representation. Explain choices such as indexing and normalization. Later proofs can show why a definition uses a particular convention. If you discover why an index starts at zero while working on one proof, include the explanation in the definition’s record so readers of other proofs can find it too.
 
-Put the explanation with the object it concerns. You may have discovered why an index starts at zero while working on a particular proof. Readers of other proofs will need that explanation too, so include it in the record for the definition. When explaining a definition, look at how later proofs use it.
+Help readers see why a result is plausible or why a hypothesis matters. A counterexample can show what goes wrong without that hypothesis.
 
-**`## Proof`** gives the argument for this declaration. Name each public declaration where you use it and explain what it contributes. In the example, the recurrence from `Tri.tri_succ` and the induction hypothesis together give the identity at $n+1$. Readers can check the algebra here and look up the named theorem to check the recurrence itself.
+**`## Proof`** gives the argument for this declaration. Explain how the lemmas fit together so readers can follow the proof without opening every record it cites. Name each public declaration where you use it and say what it contributes. In the example, the recurrence from `Tri.tri_succ` and the induction hypothesis together give the identity at $n+1$. Readers can check the algebra here and follow the name to check the recurrence itself.
 
 For a complete Lean proof, explain the argument Lean actually checks. If formalization changes the argument, update the written proof. Private helpers have no separate records. Give each private lemma’s statement and proof where you use it. Explain any private definitions readers need to follow the argument.
 
-Give readers enough detail to check the difficult steps. Explain what could go wrong and how the argument addresses it. For an exact computation, describe what you computed, the range you covered and the arithmetic you used. Show why the result implies the claim.
-
-Write each proof so a reader can follow it without opening all the records it cites. When several lemmas combine to give a major result, readers may rely on this proof to see how those lemmas fit together.
+At a difficult step, explain what could go wrong and show how the proof handles it. For an exact computation, describe what you computed, the range you covered and the arithmetic you used. Show why the result implies the claim.
 
 **`## Literature`** identifies the work, version and passage cited. Use bracketed citations such as `[Example2003, Theorem 4.3]`. Explain which passages were checked and how the author’s objects and conventions correspond to those in this declaration. Distinguish what the work proves from what it poses, reports or attributes to others.
 
@@ -91,11 +89,11 @@ If a work poses the problem, cite it here even if your proof uses none of its re
 
 ## Weight: units and steps
 
-Choose the weight according to the declaration’s role in the mathematics. Think about how you would explain the proof to a colleague. Use `weight: unit` for a result you would single out as a main part of the argument. Use `weight: step` for a result you would explain along the way while proving a unit.
+Think about how you would explain the proof to a colleague. Use `weight: unit` for a result you would single out as a main part of the argument. Use `weight: step` for one you’d explain along the way while proving a unit.
 
-If you treat every intermediate calculation as a unit, readers may struggle to see the structure of the proof. If you treat every result leading up to the final theorem as a step, readers can miss the ideas that make the proof work.
+In the example, the triangular number identity is a unit. That choice makes sense if the identity connects a counting argument to a bound used throughout the library. If it merely simplifies one expression within a proof, it may be a step. The difficulty of proving it and the length of the Lean proof tell you little about that choice.
 
-The example treats the triangular number identity as a unit. That choice makes sense if the identity connects a counting argument to a bound used throughout the library. If the same identity merely simplifies one expression within a proof, it may be a step. Neither the difficulty of the result nor the length of the Lean proof tells you much about that choice.
+Check whether the units you’ve chosen let a reader see how the proof works. Making every calculation a unit can obscure the main ideas. Making only the final theorem a unit can hide them altogether.
 
 A result that combines several major theorems or connects two areas of mathematics often deserves to appear as a unit. Use a unit for a theorem from the literature that your argument relies on, even if only one proof uses it. The result of a decisive computation is also a unit.
 
@@ -121,11 +119,11 @@ A paper follows a selected proof and uses the weights of the declarations on tha
 
 ## Preparing records for research
 
-To see what a reader can learn about an element during a search, read its description alongside the Lean statement or definition. For a very long definition, the reader sees only the signature and source length alongside the description. The reader won’t see the explanation, proof or literature sections of the record.
+Read the description alongside the Lean statement or definition. That’s what a search reader sees. For a very long definition, the reader gets only the signature and source length alongside the description. The explanation, proof and literature sections of the record are missing from the search.
 
-Use the canon’s terms for the objects involved. Explain what the result says so someone approaching it from another direction can recognize it. Choose a `short` name that distinguishes it from nearby results on the frontier.
+Use the canon’s terms and explain what the result says so someone approaching it from a different direction can recognize it. Choose a `short` name that distinguishes it from nearby results on the frontier.
 
-When citing a premise, explain what it contributes. In the example above, the induction step uses the recurrence to express each sum in terms of the previous one. Readers will still need that explanation if someone replaces the proof of the recurrence. A remark that the recurrence is currently unproved could go out of date with the next publication. Leave current verdicts to the view. If a change in status matters to the history, give the revision at which it occurred.
+When citing a premise, describe its role in the argument. In the example above, the recurrence expresses each sum in terms of the previous one. That explanation will still help after someone replaces the proof of the recurrence. A remark that the recurrence is currently unproved could go out of date with the next publication. Leave current verdicts to the view. If a change in status matters to the history, give the revision at which it occurred.
 
 ### Make the premises visible
 
@@ -157,9 +155,11 @@ Ordinary listings and dependency searches include steps. Use `list --units` to d
 
 ## Approaches tried
 
-An approach entry helps the next researcher decide whether to pursue a method. Explain the idea in terms someone considering the same method on a different problem would recognize. Describe what it achieved, where the work stopped and why. File the entry under the statement’s own declaration, even if the work produced a separate proof. The entry remains searchable after another method settles the statement.
+An approach entry helps a researcher decide whether to pursue a method. Describe the idea so someone considering it for a different problem can recognize it. Explain what the method achieved, where the work stopped and why.
 
-A peer adds an entry for a new idea. If the work takes an existing idea further, replace the entire entry under its current key. Preserve the earlier contribution and its limits. If repeating the work taught you nothing new, leave the entry as it stands.
+File the entry under the statement’s own declaration, even if the work produced a separate proof. The entry stays searchable after another method settles the statement.
+
+As a peer, add an entry for a new idea. If the work takes an existing idea further, replace the entire entry under its current key. Preserve the earlier contribution and its limits. If repeating the work taught you nothing new, leave the entry as it stands.
 
 Write `approaches/<Name>/<id>.md` in the candidate. Use the same declaration path as for the record. For a new entry, choose an unused key for `<id>`. Start with an ASCII letter or digit and use only ASCII letters, digits, `_` and `-`.
 
@@ -200,11 +200,11 @@ Begin `Where it stops` by saying how far the researchers got. If the method succ
 
 In the pairing example, the addition of the sums still needs to be formalized. The entry identifies the lemma already available and explains why subtraction works over the whole range. Calling the method a failure could discourage a formalizer from trying it.
 
-If a step failed, explain exactly what the failure rules out. For instance, a bound may be too weak to justify the next step. A sharper bound might still work.
+Explain exactly what a failure rules out. A bound may be too weak to justify the next step. A sharper bound might still work. If you found a counterexample to the sharper bound, show how it satisfies the hypotheses and violates the bound.
 
-If you found a counterexample to the sharper bound, show how it satisfies the hypotheses and violates the bound. Check the example against the original problem too. If the problem imposes an extra condition that the example violates, the sharper bound may still hold in every case you need.
+Check the counterexample against the original problem too. If the problem imposes an extra condition that the example violates, the sharper bound may still hold in every case you need.
 
-Explain any limitation that applies to the method more generally. An argument that rules out the method can still save others work after a different proof settles this statement. For unfinished work, say how far the argument goes. Preserve promising ideas nobody tried and explain what would test them.
+If the obstacle applies to the method more generally, explain why. That limitation may matter to researchers considering the same method elsewhere. Preserve promising ideas nobody tried and explain how to test them.
 
 ## Writing a question account
 
@@ -217,11 +217,11 @@ Use `question <id>` to find the current wording and the ID that survived any mer
 * For a **narrower question**, the peer handling the whole exploration writes the updated account in `questions/<id>.md` even if the question stays open. If two questions you’re writing about have merged, combine the accounts in one file under the surviving ID. Check any proposed resolution against that question and the combined account.
 * For **`q0`**, that peer puts the findings in the change description so the next explorer can find them in the log. Only the organizer writes the [account of the whole problem](q0-account.md).
 
-Other assignments can also call for an account. Whenever you [propose a resolution](change-format.md) of a narrower question, include the account. If you’re repairing an account or reconciling a deferred revision, check which parts of the earlier proposal your assignment covers.
+Whenever you [propose a resolution](change-format.md) of a narrower question, include the account. If you’re repairing an account or reconciling a deferred revision, check which parts of the earlier proposal your assignment covers.
 
-Write the account in Markdown without a header. Start with what the question asks. Draw the discoveries from successive explorations together into an explanation of what researchers now understand and why. If different methods ran into the same difficulty, show where and how.
+Write the account in Markdown without a header. Start with what the question asks. Explain how the findings of successive explorations fit together. If different methods ran into the same difficulty, show where and how.
 
-State the results precisely and give their premises. Make clear which claims remain conjectures, which are interpretations and which ideas nobody tried. Point to elements, entries and other accounts where readers can follow the details. Explain the connection to the question here, even when the proof itself belongs elsewhere.
+State the results precisely and give their premises. Distinguish conjectures, interpretations and untried ideas. Point to elements, entries and other accounts for details, but explain here how the results bear on the question.
 
 ## Revising and reviewing entries and accounts
 
@@ -251,13 +251,11 @@ If a reviewer declines a proof replacement and the candidate has no approach ent
 
 ## Describing folders and modules
 
-Researchers browsing by subject use the descriptions to decide which folders and modules to open. Describe the mathematics in terms readers can recognize even if they need it for a different purpose. If a folder description mentions only the bound its author set out to prove, readers may overlook a reusable construction or a counterexample to another method.
+Researchers use the descriptions to decide which folders and modules to open. A folder described only by the bound its author set out to prove can hide a reusable construction or a counterexample to another method.
 
-Use the canon’s names for the objects and describe the results or questions about them in ordinary mathematical language. Include the assumptions and ranges that distinguish this material from nearby work. A reader who hasn’t learned the local names yet should still recognize what they need.
+Use the canon’s names alongside ordinary mathematical descriptions of the objects, results and questions. Readers who haven’t learned the local names yet should still recognize what they need. Include assumptions and ranges that distinguish this work from nearby results. Leave current verdicts to the views.
 
-Leave current verdicts to the views. A description of conjectures, reductions and counterexamples can remain accurate as individual cases are settled.
-
-For a folder, start with the subject its modules have in common. Describe which objects and questions the folder covers, how general the results are and what readers can do with them. A new result on the same subject should often fit the description without a further edit. Then check what the general description misses. A particular name or hypothesis may be the only way to recognize material that differs from the rest.
+For a folder, start with the subject its modules have in common. Describe how general the results are and what readers can do with them. A new result on the same subject should usually fit without a rewrite. Then check what the general description misses. A specific name or hypothesis may be the only clue to less typical material.
 
 ### Writing the descriptions
 
@@ -298,7 +296,7 @@ If a folder and a module share a name, specify which one the reader should open.
 Follow [the candidate instructions](change-format.md) to write the purposes file, run `descent-test` and check its receipt. One reader considers all the purposes at a given level. For each purpose, the reader names every item they would open.
 
 * **Passed** means the reader included the intended item. Look at the other choices too. If the reader also picked several unrelated items, the descriptions may still make it hard to tell where the result belongs.
-* **Failed** means the reader omitted the item, even if they chose nothing. Compare the description with any alternatives the reader chose. If the purpose misstates the need or asks for something absent, correct it. Otherwise, revise the description so that a reader with a similar need could find the material too. Copying the words of the test question may help only with that one test. Test again after either correction.
+* **Failed** means the reader omitted the intended item, even if they chose nothing. Compare the description with any alternatives the reader chose. Correct a purpose that misstates the need or asks for something absent. Otherwise, revise the description to help readers with similar questions, including those who use different words. Test again after either correction.
 * **Unavailable** means the program received no usable response for that level. The purposes for the level remain untested. Check the individual outcomes even when the command succeeds. A recorded unavailable result lets preparation proceed. Retry when the reader is available again.
 
 At publication, the runner marks a researcher’s description as tested if even one purpose passed on the current text. If every result was unavailable, `index --due` lists the description as untested. When the operator publishes a description directly, the runner marks it as tested without consulting a receipt. To tell whether a reader actually found the item, check the recorded choices.

@@ -1,18 +1,16 @@
 # Organizing the canon
 
-Your task is to shape the environment in which the researchers work. Make it easy for them to build on what the team has learned and to work together effectively.
+Make it easier for researchers to work together and build on what the team has learned. Study how the different investigations bear on the root. You may see a connection that’s hard to spot from within a single proof or exploration. When one researcher’s work could help another, show them the connection and put them in touch.
 
-Study how the investigations relate to the root. You may see a connection that’s hard to spot from within a single proof or exploration. If two researchers could use each other’s work, help them compare what they’ve found.
-
-In the [account of the whole problem](../reference/q0-account.md), show new researchers how the main arguments fit together, what they establish and why any remaining steps are difficult. Organize the library so someone approaching the problem from a different direction can find a useful result, recognize when it applies and use it in Lean.
+Organize the library so that someone approaching the problem from a different direction can find a useful result, recognize when it applies and use it in Lean. In the [account of the whole problem](../reference/q0-account.md), show new researchers how the main arguments fit together, what they establish and why the remaining steps are difficult.
 
 Your proposals go to publication after an advisory examination, without official review. You can rearrange modules, make a private lemma public, prove that two formulations agree or move an alternative proof intact under the statement’s own name. Preserve the statements, arguments, assumptions and evidence behind existing judgments. Any new research claim or change of argument outside these permissions requires a peer and official review.
 
 ## Taking up the assignment
 
-The runner requests an organizer after it publishes a configured number of changes. The operator can also request one. When your task first starts, the runner lists the changes awaiting an organizer’s decision in `task.batch`. The list stays fixed through retries and handovers.
+The runner requests an organizer after it publishes a configured number of changes. The operator can also request one. When your task begins, the runner lists the changes awaiting your decision in `task.batch`. The list stays fixed through retries and handovers.
 
-Read every change in the batch. These are the changes the log will group under your decision. Give earlier work and anything published after launch the same consideration. Decide how much attention each result deserves by what it tells you about the problem. Even if the batch is empty, you’re responsible for understanding the research as a whole.
+Read every change in the batch. These are the changes the log will group under your decision. Your responsibility extends to the whole investigation, even if the batch is empty. Consider earlier work and anything published after launch on the same terms. Give each result as much attention as its contribution to the problem warrants.
 
 ### Recovering earlier work
 
@@ -34,11 +32,9 @@ For each proposed solution, identify the results it needs and work out how they 
 
 Run `view <element>` on the statement’s own declaration to identify its proofs. For each proof you’re tracing, run `list --uses <element>` with that proof’s name. Read the argument to see how it uses each premise. Another proof of the same statement may avoid the difficulty you’re investigating.
 
-Look beyond the routes on the frontier. An exploration may have stalled for lack of a result that’s now available in different terms. An old observation may take on new significance in light of a later construction. Trace promising connections through the definitions, approach entries and accounts of related questions.
+Look beyond the frontier. An exploration may have stalled for lack of a result that’s now available in different terms. Follow promising connections through the definitions, approach entries and accounts of related questions. Check where each argument stopped. Did someone establish that a step can’t work, try it without success or leave it untried?
 
-Check where each line of work stopped and why. Did someone establish that a step can’t work, try it without success or leave it untried? A connection between two arguments may become apparent only when you work through the proofs.
-
-You needn’t reread every record each time. Follow each argument far enough to understand the relationships you’ll describe and the evidence for any changes you propose. Form your own view of the problem before you start drafting the account.
+Form your own view of the problem before drafting the account. You needn’t reread every record each time. Follow each argument far enough to understand the relationships you’ll describe and the evidence for any changes you propose.
 
 ### Keep a working report
 
@@ -86,23 +82,23 @@ If the account of `q0` is missing, write it. Otherwise, consider what a research
 
 ### Help readers recognize a result
 
-Consider where a researcher with a particular question would look in the index. Follow the folder descriptions to the module lines and then to the individual records. A folder description that mentions only one application can hide a general theorem from readers interested in other uses.
+Follow the index as a researcher with a particular question would, from folder descriptions to module listings and individual records. A folder description that mentions only one application can hide a general theorem from readers interested in other uses.
 
-Even readers who find the theorem may overlook a consequence they need. For example, once you unfold a definition, a useful bound might follow from one direction of an equivalence. Mention the bound in the element’s description so someone looking for an inequality can recognize it. The record can show how to derive it.
+Even readers who find the theorem may overlook a consequence. For example, a useful bound may follow from one direction of an equivalence once you unfold a definition. Mentioning the bound in the element’s description helps someone looking for an inequality recognize the result. The record can show how to derive it.
 
-Even for a one-line edit, check the statement, the definitions and any proof. Preserve the hypotheses as stated in Lean. If the argument suggests a stronger result, make clear how it would go beyond the theorem as stated. Keep any warning about missing support.
+Use `index --due` to find reports of missed results and descriptions that need attention. Revise misleading descriptions wherever you find them. [Organizer output](../reference/organizer-output.md) explains how to investigate a report, test whether readers can find a result and check the descriptions against the current library.
 
-Use `index --due` to find reports of missed results and descriptions that need attention. Revise misleading descriptions wherever you find them. [Organizer output](../reference/organizer-output.md) explains how to investigate a report, test whether readers can find a result and confirm descriptions against the current library.
+Even for a one-line edit, check the statement, definitions and any proof. Preserve the hypotheses as stated in Lean and any warning about missing support. If the argument suggests a stronger result, make clear how it goes beyond the theorem.
 
-Before submitting a revision, compare it with the original. If you’ve dropped a bound or a qualification, consider who relied on it. Readers may still find the right module in a test even if the new description leaves them unable to tell whether it contains a proof or only a conjecture.
+Compare your revision with the original. If you’ve dropped a bound or qualification, check whether a reader would need it to recognize the result. A reader can find the right module in a test and still be unable to tell from the description whether it contains a proof or only a conjecture.
 
 ### Make a theorem available to other proofs
 
-Finding a theorem doesn’t guarantee that a researcher can import it. Suppose the theorem’s module already depends on the researcher’s module. Adding an import in the other direction would create a cycle. Consider moving the theorem to a module both can import. The definitions and lemmas it uses must be available there too.
+A researcher may find the theorem they need in a module that already depends on theirs. Importing it would create a cycle. Consider moving the theorem to a module both can import. The definitions and lemmas it uses must be available there too.
 
-Moving a theorem can force other researchers to rebuild modules or change their imports. A candidate already frozen for review may still import the old module, even if nothing on the board mentions it. If the candidate fails to build at publication, it goes back to a peer.
+Weigh the disruption of a move against the cost of leaving the theorem where it is. Moving it can force others to change imports or rebuild modules. Even if nothing on the board mentions the theorem, a frozen candidate may still import the old module. If the candidate fails to build at publication, it goes back to a peer.
 
-Weigh that disruption against the cost of leaving the theorem where it is. A move may become more expensive as more modules come to depend on the old one. If you defer it, help readers avoid duplicating the proof by pointing to it where they’re likely to look.
+Delaying the move can make it more expensive as more modules come to depend on the old one. If you defer it, point to the existing proof where researchers are likely to look so they can avoid duplicating it.
 
 Rearranging modules may also let you dispense with a separate proof declaration. If the original module can now import the lemmas the alternative proof needs, consider whether to [move that proof under the statement’s own name](../reference/organizer-output.md#retiring-a-separate-proof). The move would displace the original proof. Check what depends on it before proposing the change.
 
@@ -110,17 +106,17 @@ Rearranging modules may also let you dispense with a separate proof declaration.
 
 A lemma worth sharing may be private. Look for it directly in `canon/lean/`, since private lemmas have no search entries of their own. Consider what the lemma establishes apart from its role in the surrounding proof. If researchers keep copying it into other proofs, they may already be using it as an independent result. A helper that serves only to break one proof into manageable steps can stay private.
 
-A reusable lemma deserves a public declaration and its own record. Preserve the proof when you make the lemma public. If a public version already exists, help readers find it. Switching existing proofs to the published theorem requires a peer and official review.
+A reusable lemma deserves a public declaration and its own record. Preserve the proof when you make the lemma public. In the same change you can [redirect references](../reference/organizer-output.md#moving-declarations-and-redirecting-references) from the private lemma to its new public declaration.
+
+If a public version already exists, help readers find it. Switching existing proofs to a theorem that was already public requires a peer and official review.
 
 ### Connect different formulations
 
-When two definitions describe the same object, looking up uses of just one can cause you to miss every result stated in terms of the other. A reviewer may have pointed out the duplication in a verdict. Read both definitions, run `list --about <element>` for each and compare the results. Search for work in both formulations. Check the domains, indexing and boundary conventions in Lean.
+When the same object has two definitions, a researcher who knows only one name can miss results stated under the other. A reviewer may have flagged the duplication in a verdict. Read both definitions, run `list --about <element>` for each and compare the listings. Search for work in both formulations. Check the domains, indexing and boundary conventions in Lean.
 
-If a connection would help researchers use results from both formulations, you may add a theorem showing how the two agree. Keep both names. A researcher looking up either one can then find the agreement and follow it to the other.
+If researchers could use results from one formulation in the other, consider adding a theorem that shows how the two agree. Keep both names so readers can find the connection from either side. Even a short proof by unfolding definitions or combining known equivalences can save others from having to reconstruct the correspondence.
 
-Even a simple unfolding of definitions or a combination of known equivalences can be worth recording if it saves researchers from having to reconstruct the connection. Consider what someone could find or use with the new theorem that they’d otherwise miss.
-
-You may develop a new argument to establish the correspondence. For propositions, use their definitions and any agreements they depend on to show how each proposition follows from the other. An equivalence proved simply by citing independent proofs of both propositions would leave the connection unexplained.
+You may develop a new argument to establish the correspondence. For propositions, use the definitions and any agreements they depend on to show how each proposition follows from the other. Simply citing independent proofs of both would leave the connection unexplained.
 
 If two definitions agree only on a restricted domain, state and prove the agreement there. Specify that domain in the description too. If you can’t prove the agreement in Lean using the allowed axioms, leave the connection open and explain the uncertainty where it matters.
 
@@ -148,7 +144,7 @@ An unpublished result may suggest a connection between investigations. If the re
 
 When a connection or conflict could affect another researcher’s work, use `commands.message` to [contact the running session](../reference/tools.md#messages). For a reconciliation, use the pipeline ID to find the peer in `sessions`. For a comprehensive review, look up the assignment in `comprehensive_reviews` and check `sessions` to make sure the reviewer is still working.
 
-Identify the questions or declarations involved. Explain what you found, where the researcher can check it and how much you verified. Make clear whether you’re proposing a move or reporting one that’s already been published. Give researchers the evidence they need to make their own decisions. Leave reviewers to judge it independently.
+Identify the questions or declarations involved. Explain what you found, where the researcher can check it and how much you verified. Make clear whether you’re proposing a move or reporting one that’s already been published. Leave reviewers to judge the evidence independently.
 
 ## Decide what to publish
 

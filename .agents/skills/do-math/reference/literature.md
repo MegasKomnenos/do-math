@@ -6,13 +6,11 @@ Before developing new mathematics to fill a gap, search both the [canon](canon.m
 
 ## What to look for
 
-When taking up a question or statement, look for the objects, terminology and results that give the problem its context. An explorer can pursue a connection for what it reveals about the subject. When you draw on a paper to prove the root, identify the step its results justify. If you’re formalizing a written argument, you may need to reconstruct the proof of a cited theorem in Lean.
-
-As a peer, check the producer’s main tools and results against earlier work. As a reviewer, determine independently what the cited sources support. Even if you find a way to complete the proof, judge the argument you were asked to examine on its own merits.
-
-**To understand an unfamiliar object**, look for the names other researchers use, the properties they study and the tools they bring to the problem. A change of vocabulary can lead you to a body of work you would otherwise miss.
+**To understand an unfamiliar object**, look for the names other researchers use, the properties they study and the tools they bring to the problem. A change of vocabulary can lead you to a body of work you would otherwise miss. In an exploration, the connection itself may be worth pursuing.
 
 **To adapt a method**, study how it works in the applications closest to your problem. Identify the step that makes the argument possible and check what it assumes. Even if that assumption fails here, the comparison may help you see what you need to develop.
+
+**To use a theorem in a proof**, identify the step it justifies. If you’re formalizing a written argument, you may have to reconstruct the proof of the cited theorem in Lean.
 
 **To judge whether a result is known**, try alternative names and formulations in several suitable databases. Follow the references in a promising paper and look for later work that cites it. Include zbMATH when available. Its classifications and reviews can help you recognize the same mathematics under a different name. Limit any claim of novelty to what your search supports.
 
@@ -24,9 +22,9 @@ Use the [canon search and listings](canon.md) to find related mathematics. Phras
 
 If you know the author or title of a work, look it up in `canon/bibliography.bib` under the instance folder. If it’s listed, search the files in `canon/records/` for its bibliography key to see how other researchers used it. The index supplied to readers by `commands.search` omits the literature sections of the records.
 
-Read the relevant records, including `## Literature` and the proof. Find out which version earlier sessions used and what they verified. Even the hypotheses of a theorem can differ between a preprint and a journal article.
+Read the relevant records, including `## Literature` and the proof. Find out which version earlier sessions used and what they verified. Even the hypotheses of a theorem can differ between a preprint and a journal article. If an earlier session checked only the statement and you need a step in the proof, open that passage yourself.
 
-If an earlier session checked only the statement and you need a step in the proof, open that passage yourself. As a reviewer, open the source of a cited theorem and read far enough to judge its use independently.
+As a peer, check the producer’s main tools and results against earlier work. As a reviewer, open the cited source and judge its use independently. Even if you find a way to complete the proof, assess the argument as submitted.
 
 If the [imported library](lean.md) already proves what you need, use its Lean declaration directly. You don’t need to add a canon element or bibliography entry just to use that declaration.
 
@@ -34,7 +32,7 @@ If the [imported library](lean.md) already proves what you need, use its Lean de
 
 Start with the mathematical terms you’ve found in the canon. A declaration’s Lean name may never appear in print, and authors may use different names for the same objects. Try the terminology you find in related papers too.
 
-Keep a log under `work/literature/` as you go. Record the mathematical question, the sources and tools you used, the exact queries and what each one returned. Include empty results, partial searches, access restrictions and failures. If a reader might assume you checked something you didn’t, say so. The next researcher can then see which possibilities remain open.
+Keep a log under `work/literature/` as you go. Record the mathematical question, the sources and tools you used, the exact queries and what each returned. Include empty results, partial searches, access restrictions and failures. Make clear what remains unchecked.
 
 When you have access to scholarly-mcp, start there. Its `search` tool queries one external source at a time. Use `commands.search` for work within the instance.
 
@@ -78,7 +76,7 @@ As a reviewer, distinguish a check you couldn’t finish from a gap you found. I
 
 ### What a citation can establish
 
-A citation can support a written proof. Formal settlement of the root or its negation still requires a complete Lean proof using only the allowed axioms throughout. A theorem can be worth using even if formalizing it will take substantial work. When two theorems serve equally well, consider whether the imported library already proves one of them and how much work each would take to formalize.
+A citation can support a written proof. Formal settlement of the root or its negation still requires a complete Lean proof using only the allowed axioms throughout. When two theorems serve equally well, check whether the imported library already proves one of them and consider how much work each would take to formalize. A theorem that saves a difficult argument may be worth using even if the formalization takes substantial work.
 
 A published proof may rely on a large computation. Check the source, formulation, hypotheses and application. If a Lean proof claims to reproduce the computation, compare what it calculates and which cases it covers with the published argument. Record what you read or reproduced and what remains unchecked.
 
@@ -124,15 +122,15 @@ If you worked through the published proof, explain it in your own words so a col
 
 ### When a deduction is still needed
 
-In the sequence example, the bound for $k\ge 1$ can carry the source key. The bound for all natural numbers needs a separate record and proof. Omit `source` from that record. Name the theorem you used for $k\ge 1$ in the Lean proof. In the record, explain how it applies and give the argument for $k=0$, crediting whoever supplied it.
+If the cited theorem requires a further deduction to give your result, record the two separately. In the sequence example, the bound for $k\ge 1$ can carry the source key. The bound for all natural numbers needs its own record and proof. Omit `source` from that record.
 
-The same distinction applies whenever a result from the literature needs a further deduction.
+Name the theorem you used for $k\ge 1$ in the Lean proof. In the record, explain how it applies and give the argument for $k=0$, crediting whoever supplied it.
 
 ### When the paper provides background
 
 A work may pose the root or another question, prove a special case or give a weaker bound. Cite it in the `## Literature` section of the relevant record, including the root’s record where appropriate. Say what the work contributes and how much you read. Use a bracketed citation such as `[Example2003]` or `[Example2003, p. 12]`. Reserve the header’s `source` field for a work that supplies the result itself.
 
-These references matter even when the proof relies on none of the earlier results. The paper’s writers may need them to explain who posed the problem and how the result relates to earlier work. A search for a theorem used in the proof may never turn up the paper that posed the problem.
+A later author looking up theorems used in the proof may never encounter the paper that posed the problem. Citing it here lets the author credit the originator and put the result in context.
 
 ### The bibliography
 

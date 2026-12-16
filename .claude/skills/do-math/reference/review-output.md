@@ -17,11 +17,11 @@ Keep drafts under `work/` until you have both complete independent reports and h
 
 Write your feedback in a separate file, normally `output/feedback.md`. In `feedback`, give the path relative to `output/`. Use forward slashes and omit `..`. Do not put filesystem links in the output. Reserve the top-level names `change.json`, `applied.json`, `provenance.json`, `verify.json` and `index_reports.json` for publication.
 
-Identify both sub-reviewers by model. Explain what you checked yourself, whose findings you adopted, how you verified them and how the evidence resolved any disagreements.
+Identify both sub-reviewers by model. Explain what you checked yourself, whose findings you adopted, how you verified them and how you resolved any disagreements.
 
-Give the evidence for the important claims, including those made in prose. Describe how far any defects extend and what you couldn’t assess. Cite specific elements, files and passages.
+Cite the elements, files and passages that support the important claims, including those made in prose. Describe how far any defects extend and what you couldn’t assess.
 
-For a candidate, explain how faithfully it represents the original work. Account for omissions and the peer’s additions. For a comprehensive review, address each part of the assignment and explain the consequences for the arguments that use the results.
+For a candidate, compare the proposal with the original work. Account for omissions and the peer’s additions. For a comprehensive review, address each part of the assignment and trace the consequences through the arguments that use the results.
 
 ### Corrections for the organizer or operator
 
@@ -49,7 +49,9 @@ Judge replacements, questions and resolutions separately from the decision to pu
 
 ### One entry for each element
 
-Use the full declaration name in `element`. Include `correct`, `accepted` and `reason` in every entry. Use `replaces` as described below.
+Use the full declaration name in `element`. Include `correct`, `accepted` and `reason` in every entry. [When to write `replaces`](#when-to-write-replaces) explains which entries need that field too.
+
+Readers may see `reason` beside the element in a view or on the frontier. Give them enough evidence to understand the judgment without opening the full feedback.
 
 | `correct` | When to use it | What the reader needs in `reason` |
 |---|---|---|
@@ -62,9 +64,7 @@ For a theorem, look under `entries` in the frozen `prepared.json`. If you see `l
 
 Set `accepted` to true only for a confirmed proof that meets the enabled acceptance criteria. Otherwise, use false. If you hold a proof for improvement, begin your reason with what you confirmed. Identify the simplification or explain which part of the result relies entirely on a large computation and still lacks an explanation.
 
-If the proof divides the problem into parts, explain whether the division separates distinct mathematical difficulties and which parts look worth pursuing. For a step that relies on a citation, identify what you read or reproduced and what you didn’t check.
-
-The reason may appear beside the element in a view or on the frontier. Write it so readers can understand the judgment without opening the full feedback.
+If the proof divides the problem into parts, explain in `reason` whether those parts pose distinct mathematical difficulties and which look worth pursuing. For a step that relies on a citation, say what you read or reproduced and what you didn’t check.
 
 The runner computes settlement from the accepted proofs and the premises named in Lean. To determine whether a proof is formal, it checks whether the Lean proof is complete and which axioms it depends on, directly or indirectly. Do not add settlement or formality fields to the verdict.
 
@@ -101,13 +101,13 @@ Read `axioms` in the summary and under each theorem in the `entries` section of 
 
 If another publication changes something your judgment relied on, verify again and check the returned build ID. Repeating the command can return the same build. If the Lean environment changed, follow the [Lean guide](lean.md) to compare the build’s `environment_key` with the current broker information. Report any mismatch and any limits on what you could check.
 
-If you confirm **any** complete Lean proof, include the following field at the top level. This applies even to a proof you hold for improvement or a replacement you decline.
+Include the following field at the top level if you confirm **any** complete Lean proof. This includes a proof you hold for improvement or a replacement you decline.
 
 ```json
 "formal_check": {"build": "<build ID returned by commands.verify>"}
 ```
 
-Use the build ID from your latest successful verification. Resolve any subsequent failure before relying on that build. The file check requires a completed build from this review session, successful builds of the modules, freshly compiled targets and a matching record of success. A successor must verify the proof in their own session. At publication, the runner builds against the latest canon.
+Use the build ID from your latest successful verification. The file check requires a completed build from this review session with successful results for every module, freshly compiled targets and a matching record of success. Resolve any subsequent failure before relying on that build. A successor must run a new verification. At publication, the runner builds against the latest canon.
 
 Verification covers the entire frozen proposal, including replacements you plan to decline. An intervening publication can prevent a build even if a proof worked in its original setting. Check whether the command could apply the proposal, whether Lean ran and what it reported. If Lean rejected the source, locate the error. A failed build alone doesn’t disprove a proposition.
 
@@ -115,7 +115,7 @@ Without a successful verification in this session, you can’t confirm a complet
 
 ### Commentary on each approach entry and question account
 
-If you select a candidate for publication, decide what readers of each approach entry or question account need to know. They may see your commentary without the assessment of the whole contribution in the log. Explain any qualifications they need at the point of use. Your commentary replaces any earlier commentary in full. Preserve earlier observations that still matter.
+If you select a candidate for publication, readers of an approach entry or question account may see your commentary without the rest of the assessment. Include the qualifications they need to use that text. Your commentary replaces the previous one in full, so preserve earlier observations that still matter.
 
 Give one `entry_reviews` object covering every such text in the candidate. Use each file’s exact path relative to the candidate root, with forward slashes, even if a question has since merged. In this example, the reviewer warns readers about the approach and judges that the account needs no comment.
 
@@ -136,13 +136,16 @@ If the runner publishes only part of the candidate, it omits the paths of deferr
 
 ### Questions and resolutions
 
-Give one judgment per proposal in the corresponding array. If there are no proposals of that kind, omit the array or use `[]`. Both arrays use `proposal` to identify the item under review.
+Give one judgment per proposal in the corresponding array. If there are no proposals of that kind, omit the array or use `[]`.
 
-For `questions`, copy the proposed question’s `id` into `proposal`. Set `verdict` to `admitted`, `declined` or `revise` and explain your choice in `reason`. For a duplicate, use `declined` and put the existing question or alias in `duplicate_of`. Use that field only with `declined`. Say where a useful refinement belongs. For `revise`, explain what needs clarification.
+**New questions.** In `questions`, set `proposal` to the proposed question’s `id`. Set `verdict` to `admitted`, `declined` or `revise` and explain your choice in `reason`.
 
-For `resolutions`, copy the resolution’s `id` into `proposal`. The manifest’s `question` field identifies the question being answered. If you select the candidate for publication, set `resolved` to true when the account answers the question as worded and false otherwise. If you exclude the candidate, use false.
+* For a duplicate, use `declined` and put the existing question or alias in `duplicate_of`. Use this field only with `declined`. Say where a useful refinement belongs.
+* For `revise`, explain what needs clarification.
 
-In `reason`, explain what supports the answer or what remains unanswered. For an open-ended question, say what the researchers can now explain about the subject and whether that supplies the understanding the question asks for. Identify any further work the candidate didn’t preserve. If the runner defers the account, it also defers the resolution.
+**Resolutions.** In `resolutions`, set `proposal` to the resolution’s `id`. The manifest’s `question` field identifies the question being answered. Set `resolved` to true if you select the candidate for publication and the account answers the question as worded. Otherwise, use false. If the runner defers the account, it also defers the resolution.
+
+In `reason`, explain what supports the answer or what remains unanswered. For an open-ended question, say what researchers can now explain and whether that supplies the understanding the question asks for. Identify any further work the candidate didn’t preserve.
 
 ```json
 "questions": [
@@ -211,9 +214,9 @@ The runner publishes this assessment under `knowledge/reviews/<id>/`. Decide sep
 
 ## Concerns and later findings
 
-A **concern** raises a doubt for investigation. A **finding** records what you established and can direct the runner to change a verdict or reopen a question. You can raise concerns and record findings in a comprehensive review or in a candidate assessment with `publish: true`. Raising a concern alone leaves proof verdicts unchanged.
+A **concern** raises a doubt for investigation and leaves proof verdicts unchanged. A **finding** records what you established and can direct the runner to change a verdict or reopen a question. You can include either in a comprehensive review or a candidate assessment with `publish: true`.
 
-For example, a peer investigating a repair request may show that the earlier reviewer was mistaken and propose no edits. Check the objection and the response against the proof yourself. If the earlier verdict needs correcting, select the candidate for publication and record the correction in a finding. Excluding the candidate would leave the verdict in force.
+### Raising a concern
 
 ```json
 "concerns": [
@@ -233,6 +236,8 @@ In `findings`, `status: "confirmed"` means you confirmed **the defect**. In `ele
 
 The status updates the named concerns. To change a proof verdict or reopen a question, specify the action separately.
 
+For example, a peer investigating a repair request may show that the earlier reviewer was mistaken and propose no edits. Check the objection and response against the proof yourself. If the verdict needs correcting, select the candidate for publication and specify the correction in a finding. Excluding the candidate would leave the verdict in force.
+
 | Field | Effect |
 |---|---|
 | `invalidates` | An array of element names. Withdraw confirmation of those proofs and explain the defect in the reason. |
@@ -243,9 +248,9 @@ The status updates the named concerns. To change a proof verdict or reopen a que
 
 When you validate a proof, always give `accepted` explicitly. Explain why the proof works and why you’re applying any hold. When a withdrawal or an explicit acceptance decision takes effect, your reason appears beside the verdict.
 
-A withdrawal can leave `accepted: true` in the saved verdict. The proof still can’t settle its statement while confirmation is withdrawn.
+After a withdrawal, you may still see `accepted: true` in the saved verdict. The proof can’t settle its statement while confirmation is withdrawn.
 
-When reading an earlier assessment, you may find a confirmation that omitted `accepted`. The file check allows this omission. In that case, restoring confirmation preserves the previous acceptance decision and can also restore the earlier reason. A proof accepted before withdrawal can regain acceptance, while a proof previously held can remain on hold.
+When reading earlier assessments, check whether the reviewer specified `accepted` when restoring confirmation. The file check allows an omission. In that case the previous acceptance decision stands, so a proof can regain acceptance or remain on hold. The earlier reason may reappear too.
 
 You may be asked to check a published proof without anyone suggesting a defect. To record the first confirmation of a sound proof in that case, use `status: "cleared"` and `concerns: []`. Name the proof in `validates`, give its version in `proof_versions` and state your acceptance decision in `accepted`.
 
@@ -309,9 +314,9 @@ A candidate review can also name the candidate’s modules, their folders and ne
 
 To request a repair, write one nonempty `output/repairs/report.md` covering every item worth sending. If you decide against a repair, leave no `repairs/` folder. Keep your observations in the relevant reasons, commentary and feedback.
 
-Write the request so a peer can work from a copy of that folder. Give the version and location of each affected claim. Explain what needs correcting and give the evidence. Distinguish defects in published work from changes proposed in this candidate. Say what the peer should check if the runner defers a proposed correction or you exclude the candidate.
+Write the request so a peer can work from a copy of that folder. Give the version and location of each affected claim, explain the defect and provide the evidence. Include supporting files under `repairs/` and give paths relative to that folder.
 
-Include any supporting files under `repairs/` and give paths relative to that folder. Make clear which points are suggestions. Leave the account of `q0` and maintenance of existing module and folder descriptions to the organizer.
+Distinguish defects in published work from changes proposed in the candidate. Say what the peer should check if the runner defers a proposed correction or you exclude the candidate. Make clear which points are suggestions. Leave the account of `q0` and maintenance of existing module and folder descriptions to the organizer.
 
 In a comprehensive review, you can request an ordinary repair. In a candidate review, check `task.repair_round`. Zero means the ordinary round is available. A positive number means it’s already been used.
 

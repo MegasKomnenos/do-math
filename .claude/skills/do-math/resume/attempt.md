@@ -1,28 +1,28 @@
 ## What would it take to solve the root now?
 
-If you’re still deciding what to investigate, start with the root and its definitions. Read the current frontier and any account of the whole problem. Check the log for more recent discoveries and follow the arguments and questions that bear on your choice.
+If you’re still choosing a direction, read the root and its definitions, the current frontier and any account of the whole problem. Check the log for more recent discoveries and follow the arguments and questions that bear on your choice.
 
-Before choosing a direction, search the canon for related work. Use the terms, Lean names and formulations you’ve found in those arguments and questions to phrase your search. If you don’t yet know the terminology, describe the objects and how they relate to one another.
+Search the canon before you choose. Use the canon’s terms, Lean names and formulations in your question wherever you can. If you don’t know them yet, describe the objects and how they relate.
 
-If you’ve begun an investigation, check what’s changed in the canon since you last looked. Compare what you’ve established so far with what a proof or refutation of the root requires. If the claim you proved or refuted was an intermediate step, keep working on the difficulty that led you to it. This applies even to the first statement you posted on the board.
+If you’ve begun an investigation, check what’s changed in the canon since you last looked. Compare what you’ve established with what a complete proof or refutation of the root requires. Even the first statement you posted on the board may have been an intermediate step. If so, return to the difficulty that led you to it.
 
-Aim for a complete proof or refutation of the root. Look for the approach that could bring you closest to one. If several arguments depend on the same difficult step, that step may deserve sustained effort even if you don’t yet see how to prove it. A different approach might let you avoid that step altogether. If the methods you know all fall short, consider what they miss and develop the ideas you need.
+Choose the work that could bring you closest to a solution. A step that several arguments depend on may deserve sustained effort even if you don’t yet see how to prove it. Another approach may bring you closer by avoiding that step entirely.
 
-Compare what you expect to contribute with the work already under way. You can tackle the same difficulty as another researcher if you take a separate approach. Contact the other researchers when it would help to coordinate your efforts. Before you begin research, use `commands.work` to post your objective and what you’re investigating unless the board already describes both accurately. Keep the entry up to date.
+Compare your plans with the work under way. If you take on the same difficulty as another researcher, use a separate approach. Get in touch when comparing plans would help. Before beginning research, use `commands.work` to post your objective and current investigation unless the board already describes both accurately. Keep the entry up to date.
 
-If the difficulty you took on divides naturally into independent parts and you’ve solved yours completely, consider whether what you’ve learned gives you an advantage in tackling any of the others. If it does, use that advantage. If you’re in no better position than a fresh session, you can finish.
+If the difficulty remains and you see a meaningful way forward, keep working. You can submit a finished part to a peer along the way.
+
+If the difficulty divides naturally into independent parts and you’ve solved yours completely, use any advantage you’ve gained to tackle another. You can finish if you’re in no better position to do so than a fresh session.
 
 If new work has made your investigation unnecessary, preserve what you’ve learned and decide whether to choose another direction or finish.
-
-If the difficulty you took on remains unresolved and you see a meaningful way forward, keep working. You can submit a finished part to a peer along the way.
 
 ### If research has begun
 
 If you or a predecessor submitted part of the work, check what entered the canon and what’s still pending. If you resume the investigation, update `output/report.md` as you go.
 
-Suppose you wrote a final outcome on your last turn and the turn ended successfully with your report in place. If you’re interrupted while reconsidering whether to finish, the work can go straight to a peer.
+If you’re interrupted on this turn, the runner may send your work straight to a peer. This can happen if your last turn ended successfully with a report and you wrote a final `output/outcome.json` on that turn. An outcome identical to a predecessor’s doesn’t qualify.
 
-The runner checks whether the modification time of `output/` or anything in it is later than the request. If nothing has a later timestamp, the earlier `output/outcome.json` can stand. Changes made only under `work/` won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.
+The runner checks whether `output/` or anything in it has a modification time later than this request. If nothing does, the earlier outcome can stand. Edits confined to `work/` won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.
 
 ### If you find no work to take on
 

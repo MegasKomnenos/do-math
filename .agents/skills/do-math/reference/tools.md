@@ -1,6 +1,6 @@
 # Tools and working files
 
-Use the commands in your pack to consult the canon, coordinate with other researchers and check your work. Your session folder is where you try out ideas and prepare your contribution. The runner makes any changes to shared files.
+Use the commands in your pack to consult the canon, coordinate with other researchers and check your work. Try out ideas and prepare your contribution in your session folder. The runner updates the shared files.
 
 If you’re [taking over a task](taking-over.md), use the paths and session ID in your own pack. A command in an earlier report may still point to the session that wrote it.
 
@@ -29,11 +29,11 @@ Leave the runner’s files untouched. These include `pack.md`, `input.json`, the
 
 ### Reading and writing long files
 
-A tool can report success while showing only the beginning and end of a file. When you need the complete text, check which ranges you received and read the missing portions in order. This applies to the guides, to reports you inherit and to every search answer. A qualification on a single line can rule out a result you meant to use.
+A tool can report success while showing only the beginning and end of a file. When reading a guide, an inherited report or a search answer, check which ranges you received. Read any missing portions in order. A single omitted condition may rule out a result you planned to use.
 
-When writing a long script, Lean module or report, use a file editor if one is available. A shell tool can cut a long command short, sometimes leaving what looks like a quoting or syntax error. If you need to write through the shell, send the text in smaller pieces and check the finished file. For a background command, check the output file for errors.
+Use a file editor for long scripts, Lean modules and reports when you can. A shell tool can cut a long command short, sometimes leaving what looks like a quoting or syntax error. If you need to write through the shell, send the text in smaller pieces and check the finished file.
 
-Before retrying, check how much of the file was written and whether you already have a job receipt. If you need to run the command again, save the complete text first. Then use a short command that reads it from the file.
+Before retrying, check how much was written and whether you already have a job receipt. For a background command, check the output file for errors. If you need to try again, save the complete text first, then run a short command that reads it from the file.
 
 ## Running a command
 
@@ -79,15 +79,13 @@ Your pack lists commands for several roles. Use the ones your assignment calls f
 
 ## Current research and coordination
 
-Your pack shows the state of the research at launch. Even your own assignment may be too recent to appear on the board in your pack. Run `commands.updates` when you take up the task, at natural pauses, before posting or revising a description and before finishing.
+Your pack shows the state of the research at launch. Even your own assignment may be too recent to appear on that board. Run `commands.updates` when you take up the task, at natural pauses, before posting or revising a description and before finishing.
 
 ### What has changed?
 
 Compare the `revision` in the update with the last one you saw. Use `log` in `commands.canon` to see recent changes published after peer work and review. Other publications can advance the revision too. For example, a comprehensive review can change a verdict, and the operator can publish questions or index descriptions directly.
 
-Check the board and messages even if the revision hasn’t changed. Between publications, researchers can change plans, revise unpublished work or send corrections.
-
-Check the current evidence for the results you rely on. A written argument can change under the same name even if the Lean text stays the same.
+Check the evidence for the results you rely on. A written argument can change under the same name even if the Lean text stays the same. Check the board and messages even between publications, since researchers can change plans, revise unpublished work or send corrections at any time.
 
 * **For the root**, check `root_state` to see whether the root or its negation is settled. Use `frontier` in `commands.canon` to see what the proposed proofs still need.
 * **For challenges to published work**, read `concerns` and look under `earlier` for challenges to superseded proofs. A concern alone leaves the verdict in force. Look in `comprehensive_reviews` for pending and running investigations of published work. These reviews have no board entry.
@@ -108,9 +106,9 @@ Check `question_leases` to see whose turn it is to take a question and who’s w
 
 Researchers write to one another with `commands.message` and read their inboxes with `commands.updates`. The operator and runner can also send [messages with tool results](#messages-delivered-with-tool-results). Those go directly into your conversation.
 
-To see who might need to hear from you, compare your work with the board and relevant unpublished reports from [search](canon.md). Even if your goals differ, changing a proof, a name or an import can affect a result another session is about to use. If comparing plans or sharing evidence would help, contact that researcher while they can still act.
+Compare your plans with the board and relevant unpublished reports from [search](canon.md). If two of you are about to develop the same argument, you may be able to divide the work or take different approaches. Even with different goals, a change to a proof, name or import can affect a result another researcher is about to use. Get in touch while they can still act on the information.
 
-If you’re about to develop the same argument, you may be able to divide the work or pursue different approaches. Check any unpublished results for yourself. They can’t serve as shared premises until they enter the canon.
+Check any unpublished results for yourself. They can’t serve as shared premises until they enter the canon.
 
 #### Find the researcher
 
@@ -174,43 +172,43 @@ Use the servers configured for this instance. Start with scholarly-mcp when it�
 
 ## Weighing a computation before you run it
 
-Before running a mathematical computation or asking someone else to run it, decide what you want to learn and estimate how much work the computation would take. Compare other ways to answer the same question. Record the comparison even if you decide against running the computation.
+Before running or delegating a mathematical computation, decide what you want to learn. Estimate the work from the code and the intended inputs, compare other ways to answer the same question and record your choice.
 
-This applies even to small calculations, solver runs and computations in Lean. You don’t need to analyze the cost of looking up a result or checking that a file compiles. If compilation also runs a calculation to decide mathematical cases, weigh that calculation first. See the [Lean guide](lean.md) for what belongs in a canon module and what goes in a scratch file.
+Do this even for small calculations, solver runs and computations in Lean. Looking up a result or checking that a file compiles requires no cost analysis. If compilation also runs a calculation to decide mathematical cases, weigh that calculation first. The [Lean guide](lean.md) explains what belongs in a canon module and what goes in a scratch file.
 
 ### What would the computation establish?
 
 Before developing a calculation, [search the canon](canon.md#writing-a-request) for the result or a method you can reuse. Use the canon’s terms, names and formulations wherever possible to explain what you need and under which assumptions. If your briefing already includes answers to that question, start there and search for anything they leave uncovered. Read each answer in full and check the sources.
 
-If a calculation would still help, consider what you could conclude from each possible outcome. A single witness can establish existence. Ruling out every witness requires covering every possibility. A search that stops before it finds a witness or rules them all out may tell you very little. Work out what evidence you’ll need to keep in each case.
+Consider what you could conclude from each outcome and what evidence you’d need to keep. A single witness proves existence. To prove there’s none, the search must rule out every possibility. If the search stops early, which cases can you still account for?
 
 ### Estimate the work from the actual code
 
-Estimate the complexity by reading the code you plan to run. Identify the operations that account for most of the work and what each costs. How often does the program perform them as the input grows? Express the count in terms of the parameters that determine it, then substitute the input sizes you plan to use.
+Read the code you plan to run. Identify the operations that account for most of the work and estimate what each costs. Express the number of times each operation runs in terms of the input parameters. Then substitute the sizes you plan to use.
 
 For example, a loop over all six-point subsets of `n` points visits $\binom{n}{6}$ subsets if it runs to completion. At 20 points, that’s 38,760 visits. To estimate the cost of the run, you still need to account for the work the loop does on each visit.
 
-For a solver, consider both the encoding and the search it calls for. The numbers of variables and clauses alone tell you little about how many cases the solver will examine. Which choices does the input force from the start? How often does one choice force others? How early can the solver detect a contradiction? A different order of choices might expose that contradiction before the search branches further.
+For a solver, the counts of variables and clauses tell you little about how many cases it will examine. Check how the encoding and the order of the choices affect the search. Which values does the input fix at the outset? How often does one choice force others, and how early can a contradiction rule out a branch?
 
-Estimate the work for each possible answer. A search that can stop at the first witness may still have to examine every remaining case if no witness exists. Consider how often the solver may repeat the same work on equivalent cases.
+Estimate the work for each possible answer. A search that can stop at the first witness may have to explore every branch if no witness exists.
 
-For example, if six labels are interchangeable and an assignment uses all six, permuting them gives 720 distinct labelings, including the original. Check whether the solver or the encoding takes advantage of that symmetry. Otherwise, the solver may repeat the same work for each labeling.
+Check how often the solver might repeat the same work. If six labels are interchangeable and an assignment uses all six, permuting them gives 720 distinct labelings, including the original. Does the encoding or the solver take advantage of that symmetry?
 
-A bound or an order of growth can be enough if it lets you compare methods at the sizes you plan to use. Explain how you obtained it. Use measurements from earlier runs when available.
+A bound or an order of growth can suffice if it lets you compare methods at the intended input sizes. Explain how you obtained it and use measurements from earlier runs when available.
 
 If a trial would help, estimate its cost first from the code and existing measurements. Run the trial only if it’s inexpensive or the measurement is necessary. Revisit the estimate before each run, especially after changing the code, input structure or input size.
 
 ### Compare alternatives and record the choice
 
-Look for ways to reduce or eliminate the most expensive part of the calculation. The structure of the problem may force a value you planned to search for. A result for one case might imply the next, or a change in the way you represent the objects could make the search much smaller.
+Look for ways to reduce or eliminate the most expensive part of the calculation. The structure of the problem may force a value you planned to search for. A result for one case might imply the next, or a different representation might make the search much smaller.
 
-Develop each promising alternative far enough to judge what it would establish and how much work it would take at the same input sizes. For example, if you can use symmetry to reduce the number of cases, show why the remaining cases suffice and include the cost of the reduction. Comparing methods may take only a line for a small calculation. For an expensive one, finding a better formulation can be substantial mathematical work in its own right.
+Develop each promising alternative far enough to judge what it would establish and what it would cost at the same input sizes. For a large search, finding a better formulation can itself take substantial mathematical work. If you use symmetry to reduce the number of cases, show why the remaining cases suffice and include the cost of the reduction.
 
 Use the cheaper method when it meets the same need. If the result matters and you find no better way, run the computation even if it will take a long time. Respect any limits the user has set. There’s no default time budget for mathematical computations.
 
-Record the comparison even if you decide against the calculation. If you go ahead, do this before running or delegating the work. Show how you derived the operation count from the code and how you used the input sizes to estimate the cost. Give the costs and benefits of the alternatives you investigated and explain your choice.
+Record the comparison even if you decide against the calculation. If you go ahead, do this before running or delegating it. Show how you derived the operation count from the code and estimated the cost at the intended input sizes. Explain what each alternative would give you, what it would cost and why you chose as you did. A small calculation may need only a line.
 
-If you discovered a symmetry or other useful property, give the argument for it. A later researcher facing the same calculation at a larger size should be able to check and reuse your result.
+Include the argument for any symmetry or other useful property you found, so a researcher facing a larger instance of the same calculation can use it.
 
 * **Producers** record the comparison in `output/report.md` once research begins. If you [took over the task](taking-over.md), put the details in your own entry under `output/notebook/` and point to it from the report. While you’re still [deciding whether to take on work](retained-work.md#ending-before-research-starts), keep the comparison in your selection notes under `work/`. Creating a report would rule out `no_research` for a successor.
 * **Peers, reviewers and organizers** use `work/report.md`.
@@ -218,7 +216,7 @@ If you discovered a symmetry or other useful property, give the argument for it.
 
 If you delegate the calculation, send the agent your comparison and the applicable limits. For any further calculation the agent proposes, ask it to estimate the cost and record a comparison of alternatives before running it. Have the agent return its estimates, alternatives, choices, results and evidence locations in its final message. Include them in your own account.
 
-The comparison helps other researchers choose a method when they face a similar problem. A reviewer judges the proof by what the calculation establishes. How you selected the method and whether you recorded the comparison have no bearing on the verdict.
+Reviewers judge what the calculation establishes and how it fits into the proof. The process you used to choose a method and whether you recorded the cost comparison have no bearing on their verdict.
 
 ## Running and recovering a job
 

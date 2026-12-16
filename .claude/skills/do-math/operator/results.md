@@ -26,7 +26,9 @@ python $canon log $instance --full --last 40
 
 The `frontier` command reconstructs the current state of the research. The file `knowledge/frontier.md` holds a saved view. Its `Revision` counts publications. If a publication intervenes, check which revision each passage describes.
 
-The index in `canon/index.json` tracks the structure of the library. Its revision can lag behind the publication count. Publishing only a question account, for instance, leaves the structural index unchanged.
+The revision in `canon/index.json` tracks the structure of the Lean library. It can lag behind the publication count. Publishing a question account alone, for instance, leaves the structural index unchanged.
+
+### Follow the proposed proofs
 
 Trace each proposed proof back to the premises it still needs. The indentation shows which premises a proof needs together. The frontier can skip intermediate steps and show their premises directly. A line marked `other proof` starts a separate route to the same statement.
 
@@ -34,25 +36,29 @@ A branch ends when a statement is settled or refuted. Even after settlement, the
 
 Read the root’s record, particularly `## Explanation`, alongside `root.md` and the Lean source. Check the change descriptions for discrepancies researchers found between the two formulations. If they differ, show the user a case that distinguishes them. Explain which version each result addresses and what remains open about the user’s problem. Changing the proposition requires [a new instance](start.md).
 
-The organizer’s account in `canon/questions/q0.md` may lag behind the research. A peer describes discoveries about the whole problem in a proposed change. Once the runner publishes that description, another explorer can take up an open `q0` even if the organizer hasn’t yet revised the account.
+### Catch up on discoveries since the last account
 
-Read the full descriptions of changes since the latest account, including work published through separate submissions. If you can’t tell how far the account goes, start at the beginning of the log. Only formal settlement of the root or its negation resolves `q0`. If that settlement no longer holds, `q0` reopens.
+The organizer’s account in `canon/questions/q0.md` may lag behind the research. Read the full descriptions of changes since the latest account, including separate submissions. If you can’t tell which changes the account covers, start at the beginning of the log.
+
+For an exploration of `q0`, the peer responsible for the whole investigation reports the discoveries in the change description. Publishing even part of that candidate releases the exploration’s hold on `q0`. Once the question is free, another explorer can take it without waiting for the organizer to revise the account.
+
+Only formal settlement of the root or its negation resolves `q0`. If that settlement lapses, `q0` reopens.
 
 ### Explain what changed
 
-Compare the current argument with the one the user last heard about. Identify the difficulty the researchers set out to resolve. Which step can they now justify? What does it let them do next? A counterexample to a proposed reduction may leave the root open. Explain exactly what it rules out and which possibilities remain.
+Compare the current argument with the one the user last heard about. Identify the difficulty the researchers took on, the step they can now justify and what it lets them do next. A counterexample to a proposed reduction may leave the root open. Explain exactly what it rules out and which possibilities remain.
 
 If an attempt changed direction, compare the objective and current investigation on the board with the mathematics in the report. A successor can inherit the previous session’s description. Look for the researcher’s reasons before attributing a change of course to a particular result.
 
-When the user asks whether a proof could be simpler, read the argument and explain what a proposed improvement would save. A count of dependencies alone can’t tell you whether another proof avoids the difficult step.
+If the user asks whether a proof could be simpler, read the argument and explain what the proposed improvement would save. A proof that cites one more lemma may avoid the hardest step.
 
 ### Check the answer to a question
 
-Explain what the explorer learned, how they learned it and why it matters. A connection between two methods can explain why both fail, even if nobody yet knows how to repair either one. An explorer can finish with an insight like this while the question remains open.
+Explain what the explorer learned, how they learned it and why it matters. For example, finding the assumption that causes two different methods to fail can deepen our understanding even while the question stays open.
 
-For a narrower question marked resolved, use `python $canon question $instance <id> --history` to read the current account and earlier versions.
+For a narrower question marked resolved, use `python $canon question $instance <id> --history` to read the current account and earlier versions. Find the review that accepted the resolution and check for later findings that reopened the question.
 
-Find the review that accepted the resolution. Compare the account with the question as worded and check for later findings that reopened it. Check the proofs and records the account cites. If the question asked for a better understanding of a phenomenon, identify what the account explains and how the evidence supports that explanation.
+Compare the account with the question as worded. Check the proofs and records it cites. If the question asked for a better understanding of a phenomenon, identify what the account explains and how the evidence supports that explanation.
 
 After a merge, an old ID opens the surviving question. Read the reasons for the merge. A resolution accepted for either question can count for the surviving one, even if its current account omits the argument that persuaded the reviewer.
 
@@ -139,9 +145,11 @@ An organizer can move an alternative proof under the original declaration’s na
 
 Compare the records and Lean sources for the versions in question. When a matching finding restores confirmation without deciding acceptance, the previous acceptance decision stands. A proof held for improvement can therefore remain on hold.
 
-Report the current verdict and trace its effects on deductions that use the proof. Another proof may still settle the statement. The runner assigns comprehensive reviews for outstanding concerns about current proofs and for new conflicts. Replacing a proof alone doesn’t trigger another review. A concern can disappear from the frontier because every proof it challenged has been replaced.
+Report the current verdict and trace its effects on deductions that use the proof. Another proof may still settle the statement.
 
-If a review left a concern or conflict unresolved, the runner won’t automatically assign the same case again. Check [existing reviews](../reference/operations.md#find-the-current-session) and decide whether the current evidence warrants [another review](../reference/operations.md#follow-a-request-to-its-effect).
+The runner schedules comprehensive reviews for outstanding concerns about current proofs and for new conflicts. Replacing a proof alone doesn’t trigger another review. A concern can disappear from the frontier once all the proofs it challenged have been replaced.
+
+If the objection still applies, or a review left a concern or conflict unresolved, check [existing reviews](../reference/operations.md#find-the-current-session) and decide whether the evidence warrants [another review](../reference/operations.md#follow-a-request-to-its-effect). The runner won’t automatically assign the same case again.
 
 ## Report a formal settlement
 
@@ -155,9 +163,9 @@ Complete Lean proofs supplied at initialization can count as accepted without of
 
 An organizer can also publish a complete formal proof directly, for example by making a private lemma public or proving that two existing formulations agree. Check the [organizer’s authority](../reference/organizer-output.md#changes-to-the-lean-library) and the publication under `knowledge/organizations/<id>/`. Read `organization.json` and `applied.json` to identify what changed. Report how the proof came to count as accepted.
 
-Lean can compile a file with unfinished proofs. Check both completeness and the axiom report in the structural index. This report covers everything the proof relies on, including imported results. The proof must use only the axioms in `lean.allowed_axioms`. The axiom `sorryAx` is always disallowed. Axioms generated by computations such as `native_decide` aren’t automatically allowed.
+Lean can compile a file with unfinished proofs. Check both completeness and the axiom report in the structural index. An unfinished auxiliary proof can count against completeness even if the axiom list is empty.
 
-An unfinished auxiliary proof can count against completeness even when the axiom list misses it. Conversely, the body of a theorem can be complete while a lemma it uses still depends on a forbidden axiom. A new proof of that lemma under the same name can change the theorem’s axiom report without changing a line of its source.
+The axiom report includes dependencies, even those from imported libraries. Replacing the proof of a lemma can change the axiom report for a theorem that uses it without changing a line of the theorem’s source. Compare every axiom with `lean.allowed_axioms`. The axiom `sorryAx` is always disallowed. Axioms generated by computations such as `native_decide` aren’t automatically allowed.
 
 ### Check the original proposition
 
@@ -212,15 +220,13 @@ Researchers file accounts of methods they’ve tried under the original statemen
 
 ### Search by meaning
 
-A search may turn up a theorem stated in different terms or a method someone tried on a related problem. Each model helping with the search sees your question and part of the material. It can’t see your conversation with the user.
+A search can find a theorem stated in different terms or a method tried on a related problem. It can start model conversations on the user’s accounts and take minutes. Check that the user authorized this use, especially for a stopped or finished run. The runner’s dispatch controls don’t pause an operator search.
 
-Use the canon’s mathematical terms, names and formulations in the question itself. Explain in plain language what you need and what you can assume. Include the Lean statement and the full names of relevant definitions when you know them. The program can point readers to declarations that use those definitions.
+Each reader sees your question and part of the material, without your conversation with the user. Explain in plain language what you need and what you can assume. Use the canon’s mathematical terms, names and formulations in the question itself. Include the Lean statement and the full names of relevant definitions when you know them. The program can point readers to declarations that use those definitions.
 
-If you don’t yet know the terminology, start by describing the objects and how they relate to one another. Use the terms you discover to refine later questions.
+If you don’t yet know the terminology, describe the objects and how they relate. Refine later questions with the terms you find.
 
-Write each question in its own nonempty UTF-8 file, up to 20,000 characters per file. If the user supplies a query to run as written, keep it intact. Ask any follow-up question in a separate file.
-
-A search can start model conversations on the user’s accounts and take minutes. Check that the user authorized this use, especially for a stopped or finished run. The runner’s dispatch controls don’t pause an operator search.
+Write one question per nonempty UTF-8 file, up to 20,000 characters each. If the user supplies a query to run as written, keep it intact. Ask any follow-up question in a separate file.
 
 To change the primary reader for a search or description test, use `--model claude/<model>`. Use `--effort <level>` to change the effort. Search can also use a Codex fallback for material the Claude reader left unread. Description tests use only the configured reader. [Starting a run](start.md) explains both accounts.
 
@@ -254,23 +260,29 @@ Unpublished work can change between publications. Check the current reports dire
 
 ## Explain usage and its gaps
 
-Use `usage` in `status` to explain how much work the system recorded and what it cost. The totals include research sessions, external examinations and sub-reviews, searches and tests of index descriptions.
+In `status`, look under `usage` for token counts and estimated costs. The totals include research sessions, external examinations and sub-reviews, searches and tests of index descriptions.
 
-The field `usage.cost_usd` gives the clients’ estimate for work they priced. It can differ from the bill. A zero can mean that no source supplied a price. The estimate imposes no spending limit.
+The field `usage.cost_usd` includes only work the clients priced. A zero can mean no source supplied a price. The estimate can differ from the bill and imposes no spending limit.
 
 Report `tokens` separately for each provider. Claude separates cache reads from `inputTokens`. Codex includes cached input in `input_tokens` and supplies no dollar figure. Adding the providers’ input counts would combine different measures.
 
-Use the breakdowns `by_provider`, `by_model`, `by_role`, `by_purpose` and `by_work` to explain the same totals from different angles. Each breakdown counts sources reporting usage without a price (`unpriced`) and sources whose usage is missing or incomplete (`unmeasured`). A session using several models can appear in the counts for each model but counts only once toward a given gap overall.
+### Which work accounted for the cost?
 
-An examination or search counts toward the role and work of the session that requested it. For example, the cost of a repair can include what the peer, reviewer and their independent readers used.
+The breakdowns `by_provider`, `by_model`, `by_role`, `by_purpose` and `by_work` describe the same totals from different angles. Each shows how many sources reported usage without a price (`unpriced`) and how many have missing or incomplete usage (`unmeasured`). A session using several models can appear under each model but counts only once toward a given gap overall.
 
-Under `by_work`, a peer who handles a new repair request alongside a conflict counts toward repair. If the peer only reconciles a previous repair with a concurrent change, that work counts toward reconciliation.
+An examination or search counts toward the role and work of the session that requested it. The cost of a repair, for instance, can include the peer, the reviewer and their independent readers.
+
+Under `by_work`, a new repair request combined with a conflict counts toward repair. Reconciling a previous repair with a concurrent change counts toward reconciliation.
+
+### How to read the counts
 
 The `sessions` field counts session entries. The `external_invocations` field counts distinct external conversations.
 
-The `usage.search` field counts each search and each test of index descriptions once per key. The usage figures include all recorded runs for that key. The `light_sessions` field counts recorded attempts to run a reader, including failed starts. One reader can answer several questions in separate turns, even when they come from different searches.
+Under `usage.search`, the runner counts each search or description test once by its key in the search log. If the same search takes several runs, the totals include usage from all the recorded runs.
 
-The search figures include tokens, reported cost, ledger lines without cost and total session time in seconds. When several readers work in parallel, their times can add up to more than the elapsed time. The overall totals already include this work.
+The `light_sessions` field counts attempts to run a reader, including failed starts. One reader can answer several questions in separate turns, even across searches.
+
+Search figures include tokens, reported cost, ledger lines without cost and total session time in seconds. Parallel readers’ times can add up to more than the elapsed time. The overall totals already include this work.
 
 ### Account for missing information
 

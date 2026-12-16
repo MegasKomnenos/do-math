@@ -2,7 +2,7 @@
 
 A publication package presents a proof of the root in a Lean library and an accompanying paper. A dependency map shows how the results fit together. A timeline and archive document the wider investigation.
 
-The archive preserves the research at a particular Git commit. While preparing the library, editors can simplify the selected proof or develop a different argument. Check the finished proof separately from the history of the research.
+The archive preserves the research at a particular Git commit. Editors can simplify the proof selected for the package or develop a different argument. Check the finished proof separately from the history of the research.
 
 In the repository containing this skill, `runtime/finalize.py` writes the package to `solved/<name>/` and adds a listing to `README.md`. It leaves those changes in the working tree. Committing them, pushing them or submitting the package to a registry requires separate authorization.
 
@@ -42,7 +42,7 @@ The program also lists every author under `project.responsible_maintainers`. Con
 
 The program doesn’t verify identities. If the user chooses an empty author list, tell them that the package will name neither authors nor responsible maintainers. Both are required for registry submission.
 
-In describing human review, distinguish checking the Lean statement against the problem from checking the argument. Identify the version each person read and ask what the user wants to publish about the review. Permission to launch research provides no evidence of human review. A review of the original research covers only the version the reviewer saw.
+When describing human review, distinguish a check of the Lean statement against the problem from a check of the argument. Permission to launch research tells you nothing about either check. Identify the version each person read and ask what the user wants to publish about the review.
 
 * With `status` set to `none`, the public README records no human review and the YAML uses `agent-reviewed` with an explanation of its scope. Both omit any supplied human reviewers and notes.
 * For any other nonempty `status`, the program includes that text, `reviewers` and `notes` in the YAML. Supply names and a description of the review that are also suitable for publication in the README.
@@ -101,9 +101,9 @@ Allow time for a long foreground run. If you run the command in the background, 
 
 Set `$work` to the absolute path of `.skill-workspace/finalize-<name>/` under the repository root. Follow `log.json` for completed steps, checks and calls. Read `decisions.md` for editorial choices and the reasons behind them. Inspect the actual prompts and outputs in `sessions/` while they’re available.
 
-Work on the archive and timeline can proceed alongside edits to the proof. If several steps fail, the report describes one failure. Check `log.json` for others.
+During a quiet period, check the broker with `python "$skill/runtime/lean_broker.py" status $work`. For a delay in a model session, check the log for that stage. The draft and paper have separate logs under `draft/` and `paper/`.
 
-During a quiet period, check the broker with `python "$skill/runtime/lean_broker.py" status $work`. If a model session is taking a long time, check the log for that stage. The draft and paper have separate logs under `draft/` and `paper/`.
+Work on the archive and timeline can proceed alongside edits to the proof. If several steps fail, the report describes one failure. Check `log.json` for others.
 
 For a usage, capacity or credit limit, look for `refused` and `refused_until` in the session log entries. The command can retry the same model up to twelve times, recreating the session folder each time. If the provider gives no reset time, each wait lasts `retry_max_seconds`. The waits can add up to hours. The runner’s `unblock` command has no effect here.
 
@@ -139,13 +139,13 @@ To see how the argument in the package took shape, trace the selected proof from
 
 ### Selection and the original proof
 
-The selector compares ways to present the solution and chooses a main theorem and a proof of the root. Among proofs that meet the research standards, insight comes first, followed by elegance and brevity. Look in `decisions.md` for the chosen proof, any runner-up and the reasons for the choice.
+The selector chooses a main theorem and a proof of the root. Among arguments that meet the research standards, the selector gives priority to insight, then considers elegance and brevity. Read `decisions.md` for the choice, any runner-up and the reasons for the ranking.
+
+The selector draws possible main theorems from `digest.md`. Each needs an accepted proof of its own, complete in Lean using only the allowed axioms, with all its premises from the canon settled. A theorem other than the root can meet these conditions even if a conflict excludes its statement from settlement.
+
+The command checks the proposed ways to derive the root from a main theorem. Only the selected option has to pass. A failed option may still appear in the comparison, even as the runner-up. If you can’t verify that an alternative passed, describe it as a proposal.
 
 Check whether an independent reader examined the factual claims in the first decision. A correction can prompt a second decision even if the ranking stays the same, for example when it affects text that will appear in the package. The reader’s findings and option IDs refer only to the first decision. There’s no further independent reading of the selection.
-
-The selector receives a list of possible main theorems in `digest.md`. Each theorem needs an accepted proof of its own. The proof must be complete in Lean, use only the allowed axioms and have all its premises from the canon settled. A theorem other than the root can meet these conditions even if a conflict excludes its statement from settlement.
-
-The selector proposes ways to derive the root from a main theorem. The command checks each option and requires the selected one to qualify. An option that failed can still appear in the comparison, even as the runner-up. If you can’t verify that an alternative passed, describe it as a proposal.
 
 If the main theorem and the root have different Lean names, the selected argument must show how the root follows from the main theorem. The selector may use the root declaration’s existing proof or supply a new derivation.
 
@@ -159,19 +159,19 @@ Compare `this proof` with the full `statement` line. The label `contested` can a
 
 ### Library edits, draft and freeze
 
-The program first reduces the library to the declarations the selected proof needs. An editor can restore material the program left out. A reviewer studies the reduced library and divides it into parts. Editors then work in parallel to simplify the proofs. Once the program merges their changes, another editor can rearrange the library by subject.
+The program reduces the library to the declarations it identified for the selected proof. If the reduced library fails to build or contains unfinished proofs, an editor can restore missing declarations and delete unusable material.
 
-A proposed change can work on its own and still fail when combined with others. If the combined library fails its checks, the program tries adding the parts one at a time. It can discard a part that fails or touches a file another part already changed. A discarded edit leaves the earlier work in place.
+Look in `decisions.md` for the names of restored declarations and the lines the editor deleted. The program checks that the public declarations it kept are intact. It compares the remaining lines with the source before reduction, ignoring blank lines and trailing spaces. You still need to judge whether the deletions were justified.
 
-Check `decisions.md` for the declarations the editor restored and the lines they deleted. The program can check that an editor deleted lines without adding or changing others. It can’t tell whether every deletion was justified. Review those choices and any simplifications or changes of organization that the program discarded.
+A reviewer divides the reduced library among editors who simplify the proofs in parallel. If the combined library fails its checks, the program tries adding the parts one at a time. It can discard a part that fails or touches a file another part already changed. A later editor can rearrange the library by subject.
 
-When a declaration changes, check the written record against the revised Lean statement and proof. Read the independent comparisons, corrections, source findings and outstanding requests.
+Check which simplifications and changes of organization survived. For each changed declaration, compare the written record with the revised Lean statement and proof. Read the independent comparisons, corrections and outstanding requests.
 
-While the working files are available, open `draft/draft.json` in the work folder. Look under `gaps` for what the planned argument still needs and under `citations` for requests to search for sources.
+#### What the draft still needs
 
-Only requests naming declarations still in the library go to the source reader. Check what that reader found and how the final manuscript uses the sources. A request alone doesn’t show that anyone found or cited a source.
+While the working files are available, open `draft/draft.json`. Look under `gaps` for what the planned argument still needs and under `citations` for requests to search for sources. Only requests naming declarations still in the library go to the source reader. Check what the reader found and how the manuscript uses it.
 
-Before the freeze, editors can extend the library in response to gaps, requests from record writers and findings about sources. A source may state the exact result, prove a stronger form or give a general theorem the writers can specialize. Check whether the paper can cite the result directly, needs a further argument or must supply a proof of its own.
+Before the freeze, editors can extend the library in response to gaps, requests from record writers and findings about sources. A source may establish the exact result or prove a more general theorem. Check whether the paper can cite the result directly, needs a further deduction or must supply a proof of its own.
 
 The draft comparison revisits each gap and the affected statements and formulas, including those linked to reported disagreements in the records. The reader compares them with the revised library and decides what to keep, rewrite or cut. Earlier comparisons of unaffected passages stand.
 
@@ -185,15 +185,15 @@ For a change of verdict, [match the finding to the proof](results.md#check-which
 
 ### Exposition and independent checks
 
-The map follows the frozen library. The paper uses the revised draft and the MSC 2020 subject codes the selector chose for the registry (`registry.msc2020` in the selection decision). Once the library is frozen, any correction has to come from the paper.
+The map follows the frozen library. The paper uses the revised draft and the MSC 2020 subject codes the selector chose for the registry (`registry.msc2020` in the selection decision).
 
-In the final pass, the command can remove unsupported passages and restate claims that differ from their declarations. Comparison findings and layout problems can remain. Check what the editors removed, restated or kept, why they kept it and what still lacks support.
+Once the library is frozen, the writers have to bring the paper into agreement with it. In the final pass, the command can remove unsupported passages and restate claims that differ from their declarations. Check what the editors removed, restated or kept, why they kept it and which mathematical or layout problems remain.
 
-When the visitor check runs, a separate AI session reads the proposed package as a visitor would. It sees neither the research archive itself nor the final checksum list. A writer can then revise the README’s proof outline and account of the investigation without another independent reading. Findings about other files may remain unresolved. Read the final texts yourself.
+When the visitor check runs, a separate AI session reads the proposed package as a visitor would. It sees neither the research archive itself nor the final checksum list. A writer can then revise the README’s proof outline and account of the investigation without another independent reading. Findings about other files may remain unresolved.
 
-If a safeguard stops every attempt at a reading, check the report to see how that affected this package. Production may continue despite skipped checks of the selection, records, timeline, proposed package or paper. If a required task produces no usable output, the run can stop.
+Check which version each reader saw and read the final texts yourself. An inherited record may never have gone to a new reader, and a citation may have changed after comparison.
 
-Check which version each reader saw and what changed afterward. An inherited record may never have gone to a new reader, and someone may have edited a citation after the comparison.
+If a safeguard stopped every attempt at a reading, check the report for the effect on this package. Production can continue despite skipped checks of the selection, records, timeline, proposed package or paper. If a required task produces no usable output, the run can stop.
 
 ## Check and report the delivered files
 

@@ -8,19 +8,17 @@ Read the question and any account of it. Check what’s changed since your last 
 
 For `q0`, read the accounts of the narrower questions together. Look for connections you might miss by following any one of them. Check the change log for discoveries since the latest account of the whole problem. If there’s no account or you can’t tell which changes it covers, start at the beginning of the log. Include discoveries published through a submission after a conflict.
 
-Return to the idea that caught your interest. What have you learned about it, and what still puzzles you? An unexpected example may be worth following even if you can’t yet see how it might help solve the root. If several methods failed in much the same way, understanding why may suggest an entirely different approach.
+Return to what caught your interest. What have you learned, and what still puzzles you? A pattern you’ve noticed or a lemma you’ve proved may be worth pursuing even if you can’t see how it might help solve the root. Give the idea time to develop. Consider what else you might learn from a different angle.
 
-Finding a pattern or proving a lemma can give you more to explore. Give a promising idea time to develop. Consider what you might learn by pursuing it further and what you might learn by looking at the question from a different angle.
-
-Once you can explain how your understanding has changed and why, you can finish if further work is no longer deepening that understanding. Use `task_completed` for a finished exploration even if the question remains open. Give the evidence for what you learned, explain its limits and describe any leads you didn’t pursue.
+Once you can explain how your understanding changed and why, you can finish if you’re no longer learning from the investigation. Give the evidence for what you learned, explain its limits and describe any leads you didn’t pursue. Use `task_completed` for a finished exploration even if the question remains open.
 
 ### If research has begun
 
 If you or a predecessor submitted part of the work, check what entered the canon and what’s still pending. If you resume the investigation, update `output/report.md` as you go.
 
-Suppose you wrote a final outcome on your last turn and the turn ended successfully with your report in place. If you’re interrupted while reconsidering whether to finish, the work can go straight to a peer.
+If you’re interrupted on this turn, the runner may send your work straight to a peer. This can happen if your last turn ended successfully with a report and you wrote a final `output/outcome.json` on that turn. An outcome identical to a predecessor’s doesn’t qualify.
 
-The runner checks whether the modification time of `output/` or anything in it is later than the request. If nothing has a later timestamp, the earlier `output/outcome.json` can stand. Changes made only under `work/` won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.
+The runner checks whether `output/` or anything in it has a modification time later than this request. If nothing does, the earlier outcome can stand. Edits confined to `work/` won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.
 
 ### If you’re still choosing a question
 

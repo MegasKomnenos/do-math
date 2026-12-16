@@ -26,15 +26,15 @@ If you already have a run folder, [check how the last pass ended](#choose-the-ne
 
 The command selects a declaration whose formal proof settles the root or its negation. By default, this **settling declaration** supplies the paper’s main theorem.
 
-The default preview omits the declaration’s name. To see which proof the command would choose, use [`question q0`](results.md#find-the-evidence) to get the current list of qualifying proofs. If the original root declaration qualifies, the command chooses it. Otherwise, it takes the first name in the sorted list. You can find the saved list under `questions.q0.root_settlement.proofs` in `knowledge/state.json`.
+The default preview omits the declaration’s name. To see which proof the command would choose, use [`question q0`](results.md#find-the-evidence) to list the qualifying proofs. The command prefers the original root declaration if it qualifies. Otherwise, it takes the first name in the sorted list. The saved list is under `questions.q0.root_settlement.proofs` in `knowledge/state.json`.
 
-Use `--main <declaration>` to lead with another theorem. For example, a stronger theorem may explain the result better than a direct proof of the root. Check how the two statements are related. The command allows a theorem the settling proof never uses. Make sure the manuscript gives the two declarations separate numbers even if they state the same proposition. If the paper derives one from the other, verify that step.
+Use `--main <declaration>` to lead with another theorem. A stronger theorem, for example, may explain the result better than a direct proof of the root. The command allows a theorem the settling proof never uses, so check how the two statements are related. The manuscript must give the two declarations separate numbers even if they state the same proposition. If the paper derives one from the other, verify that step.
 
-If you choose a different main theorem, the command keeps that choice when you resume or write from a draft. If the draft used the default, a change to the canon may lead the command to choose a different settling proof when you write the paper. Recheck the argument before relying on the sketches.
+The command keeps an explicit choice of main theorem when you resume or write from a draft. If the draft used the default, a change to the canon may lead to a different choice of settling proof. Recheck the argument before relying on the sketches.
 
-The command gathers the declarations and records for the paper into a set of files called the **materials**. It follows references in proofs and statements, starting from both results if they differ. When a record names a direct source for a theorem, the paper cites that source in place of a proof. In that case, the command follows only the references in the theorem’s statement.
+The **materials** are the declarations and records the command gathers for the paper. It follows references in proofs and statements, starting from both results if they differ. When a record names a direct source for a theorem, the paper cites that source in place of a proof. The command then follows only the references in the theorem’s statement.
 
-Check the proof actually used at each step. A different proof may settle the statement while the named proof remains on hold. Identify both proofs when explaining the difference.
+Check the proof used at each step. If that proof is on hold and a different proof settles the statement, identify both when explaining the difference.
 
 #### Check the standing of a separate theorem
 
@@ -58,15 +58,15 @@ A new paper has no author line if you omit the file or supply an empty author li
 
 By default, the command looks for `tectonic`, `latexmk` and `pdflatex` in that order. Obtain permission before installing TeX. To specify an engine, put `--tex` last because it takes the rest of the command line.
 
-If you specify a recognized engine by itself, the command uses the standard sequence for that engine. Any other command, including an engine with extra arguments, runs once with `paper.tex` appended. It must produce `paper.pdf` and `paper.log` and resolve references and the bibliography. The command checks for a PDF. Check the references yourself. Without the log, the line-width checks can miss problems.
+A recognized engine specified on its own runs the standard sequence. The program runs any other command just once with `paper.tex` appended, even if the command is a recognized engine with extra arguments. Choose a command that resolves the references and bibliography and produces both `paper.pdf` and `paper.log`. The program checks for a PDF. Verify the references yourself and check for the log, since the line-width checks can miss problems without it.
 
 ### Draft or write from a draft
 
-A draft shows what the proposed article would need from the library. The command writes `plan.json`, `study.md` and `draft.json`. Open `draft.json` to read the proposed statements, formulas and gaps. A gap identifies something the paper would need to say that no declaration supplies.
+A draft shows what the proposed article needs from the library. The command writes `plan.json`, `study.md` and `draft.json`. Open `draft.json` for the proposed statements, formulas and gaps. A gap identifies something the paper needs to say that no declaration supplies as written.
 
-Check the comparisons of the section sketches with the library. If a writer inadvertently misstated a theorem, the comparison can supply a correction. If the writer used only one conclusion of a theorem that proves several, the draft can keep that wording and record a gap. The paper would need a declaration for that conclusion alone to give it a number of its own.
+Check how the section sketches compare with the library. A comparison can correct an inadvertent misstatement. But suppose a theorem has several conclusions and the writer wants to give just one a number of its own. The draft can keep that wording and record a gap, since the paper needs a declaration for that conclusion alone.
 
-Report any `not done` events in the draft’s `log.json`. A skipped comparison leaves that section’s sketch as submitted.
+Report any `not done` events in the draft’s `log.json`. A skipped comparison leaves the sketch as submitted.
 
 Look in the `citations` array of `plan.json` for requests to search the literature. The command copies each request’s `element`, `result` and `reason` into `citations` in `draft.json`. These fields identify the declaration, the result to look up and why a source would help.
 
@@ -130,9 +130,11 @@ Follow `log.json`, `state.json` and the files under `sessions/`. The plan gives 
 
 After assembly and machine checks, readers assess the manuscript on its own and alongside published papers. Other readers compare the numbered statements with their records and Lean declarations. Editors then address outstanding findings.
 
-The **coverage** check asks whether the library supports the claims in the running text. The **placement** check asks whether unnumbered elements in the plan actually appear in the arguments or citations where the writers intended to use them. A reader checks placement when revisions change a section or the plan for using those elements.
+The **coverage** check asks whether the library supports the claims in the running text. The **placement** check asks whether unnumbered elements appear in the arguments or citations where the writers meant to use them. A reader checks placement when revisions change a section or the plan for using those elements.
 
-A narrow repair targets particular passages. A reader checks the changes in context, and the command can undo an unsound change along with related edits. Check the `changes` event to see which edits survived. Reviewing those passages alone can’t establish that anyone reread the entire final text.
+For a repair confined to particular passages, a reader checks the edits in context. Look for a `changes` event. It records which edits the reader judged sound and whether the edits together addressed each finding.
+
+The `undone` list identifies the edits the command selected for reversal, including any linked to an unsound edit through the same findings. If the remaining edits fail the checks, the command can undo those too. Check `paper.tex` to see which changes survived. The reader assessed only the edited passages.
 
 A `resolve` event records how an editor addressed findings from the readings. If the revised manuscript still fails the machine checks or typesetting after repairs, the command restores the previous plan and sections. Look for `resolve undone` and check why the changes were reversed.
 
@@ -206,11 +208,11 @@ Replace the example numbers below with the user’s selection from the current l
 python $paper $instance --out $out --open-findings "2,5-7"
 ```
 
-For a numbered statement that differs from its declaration, the command requests a correction. For a statement that lacks a verdict, it requests a comparison. An editor can remove or reword an unsupported assertion or move its derivation into the proof that uses it.
+For a numbered statement that differs from its declaration, the command requests a correction. For one that lacks a verdict, it requests a comparison. An editor can remove or reword an unsupported assertion or move its derivation into the proof that uses it.
 
-The command requests a new comparison of changed numbered statements and checks coverage again in changed sections. These checks can reveal further problems even if you chose only one finding.
+Even a pass on one finding can uncover others. The command requests a new comparison for each changed numbered statement and checks coverage again in changed sections.
 
-If you select a wide line or the pass changes a section, the command can typeset the manuscript again and attempt repairs on any wide lines in the sections. Those repairs don’t reach the title, headings, author details or bibliography. A wide line there may appear in the next report too.
+If you select a wide line or the pass changes a section, the command can typeset the manuscript again and try to fix any wide lines in the sections. Lines in the title, headings, author details and bibliography are outside the scope of these repairs and may reappear in the next report.
 
 Check the latest event for remaining issues and `open_because`. If findings remain, list them again because their numbers can change. Do not edit the manuscript by hand.
 
@@ -268,6 +270,6 @@ The command compares claims about cited works with retained quotations only when
 
 #### Findings still relevant to the user
 
-Review the findings under `kept` in the final `end` event with the user. Include the reasons for retaining text. A finding can appear here because an editor defended the passage or because the command had to undo a revision. Report `open` separately, including mathematical and layout issues.
+Discuss the findings under `kept` in the final `end` event with the user. Explain why each passage stayed as written. An editor may have defended it, or the command may have had to undo a revision. Report the mathematical and layout issues under `open` separately.
 
 For a statement marked `not compared`, look inside `comparison` in `correspondence.json`. A `not_done` entry records a skipped check. Without that entry, the lack of a current verdict is itself an open finding. This can happen when a later repair changes the statement.

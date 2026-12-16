@@ -15,21 +15,21 @@ Follow [Operations](../reference/operations.md) to set the paths and check what 
 
 ## Reach the right sessions
 
-Each new research session receives an initial prompt called its **pack**. Use `input` for a standing instruction. The runner adds it to every research pack it assembles while the instruction is in force, so specify which work it governs. If the user meant it for just one conversation, [message that session](#message-a-current-session) instead.
+Each new research session receives an initial prompt called its **pack**. Use `input` for a standing instruction. The runner includes it in every pack it assembles while the instruction is in force, so specify which work it governs.
 
-An existing conversation keeps its original pack even when it resumes. When a new condition applies to both current and future sessions, save it with `input` first. Then check which current sessions need a message.
+An existing conversation keeps its original pack even when it resumes. If a condition applies to both current and future sessions, save it with `input` first. Then check which current sessions need a message. If the user meant it for just one conversation, [message that session](#message-a-current-session) directly.
 
-If the user wants to limit the time spent on a computation or the resources it can use, pass that limit on as a condition. Researchers compare the costs and benefits of different methods, but the guides set no time limit on a calculation. An instruction alone puts no technical limit on execution or spending.
+Pass on any limits the user sets on computations or resource use. The guides require researchers to weigh costs and benefits but set no time limit on a calculation. An instruction alone can’t enforce a limit on execution or spending.
 
 ### Preserve what the user meant
 
-Read earlier instructions on the same subject. Quote the user’s English exactly. If the user wrote in another language, translate faithfully into English and make clear that the passage is a translation of the user’s words. Keep the original with your preparation materials outside the instance and omit its path from the input. If your choice of translation would change the requirement, ask the user to clarify.
+Read earlier instructions on the same subject. Quote the user’s English exactly. For another language, translate faithfully into English and label the translation. Keep the original with your preparation materials outside the instance and omit its path from the input. Ask the user to clarify if the choice of translation would change the requirement.
 
-Include the user’s reasons. If the user gave none, say so. Ask for a reason if researchers need it to apply the condition. Clearly label any context or interpretation you add yourself. Explain what prompted the instruction and what you’ve already changed at the user’s request.
+Include the user’s reasons and say when they gave none. Ask for a reason if researchers need it to apply the condition. Explain what prompted the instruction and what you’ve already changed at the user’s request.
 
-Take care with examples of your own. A reviewer may infer a rule from the example and apply it to cases the user never meant to cover. If the user asks for a simpler proof, for instance, a remark about the cost of formalizing lemmas could lead reviewers to count dependencies. Citing one more lemma might eliminate a long calculation.
+Preserve the scope of the instruction and make clear which decisions the user left to the researchers. Label any context, examples or interpretation you add yourself.
 
-Keep the scope of the condition as the user stated it. If you need to add an example, identify it as yours. Where the user leaves a choice to the researchers, make that clear.
+Suppose the user asks for simpler proofs. If you add a remark about the work it takes to formalize each lemma, a reviewer may start counting lemmas. Yet citing one more lemma could eliminate a long calculation.
 
 When correcting an input, including a mistranslation, identify the earlier input. Explain what changes, what still applies and which of your own explanations you retract. Withdrawing your explanation leaves the user’s instruction in force unless the user has changed it.
 
@@ -51,7 +51,7 @@ During a run, use `status` to find sessions already under way. For each session,
 
 ### Message a current session
 
-[Find the current session](../reference/operations.md#find-the-current-session) by job and role. If you’re passing on a new condition, message each affected session that missed it at launch. Specify which work the condition governs and when it took effect. For a standing instruction, say that future sessions will receive it at launch and include the same text you saved with `input`. Identify earlier inputs by their filenames in the pack.
+[Find the current session](../reference/operations.md#find-the-current-session) by job and role. Send a new condition to each affected session that missed it at launch. Specify which work it governs and when it took effect. For a standing instruction, include the exact text you saved with `input` and explain that future sessions will receive it at launch. Identify earlier inputs by their filenames in the pack.
 
 Set `$sessionId` to the session ID and `$message` to the path of a nonempty file. For Claude, keep each message within 9,900 characters. That leaves room for the sender line under the 10,000-character limit. If you split a longer instruction, number the parts and say how many to expect.
 
@@ -109,9 +109,9 @@ A conflict can still arise after the last exchange. Before reporting the result,
 
 ## Submit mathematics for review
 
-Use `submit` for work one peer can develop and one reviewer can assess as a single change. This might be the user’s own mathematics or something you found in a notebook that no one is preparing for publication. A proof in a passing remark, a test nobody ran or a promising idea someone set aside can all be worth submitting. A standing instruction can point researchers to that material, but it won’t add the result to the searchable library.
+Use `submit` for work one peer can develop and one reviewer can assess as a single change. You can send the user’s mathematics or recover a result from a researcher’s notebook. Even a proof in a passing remark or a promising test nobody ran can be worth submitting. A standing instruction can draw attention to that material, but it won’t add it to the searchable library.
 
-Group material that needs to be assessed together. Separate submissions can proceed in parallel. Combining unrelated changes increases the chance that another publication will affect one of the texts you want to replace. Resolving a conflict can take another peer and another review. If one part relies on a result from another, consider [ordered intake](#bring-in-a-development-in-order).
+Group material that needs to be assessed together. Separate submissions can proceed in parallel. Combining unrelated changes makes it more likely that another publication will affect one of the texts you want to replace. Resolving a conflict can take another peer and another review. If one part relies on an earlier result, consider [ordered intake](#bring-in-a-development-in-order).
 
 ### Prepare the material for a peer
 
@@ -147,9 +147,9 @@ For a new instance, submit the intake after `init`. Obtain [confirmation of the 
 
 For a live run, the hold begins only when the runner accepts the intake. If the user wants to pause launches while you prepare the submission, [set and verify a stop](../reference/operations.md#verify-a-pause-or-a-drain) first. A stop also pauses conversations between turns. A turn already under way can continue.
 
-If one peer and one reviewer can handle the whole development, prepare a single folder. Otherwise, prepare a folder for each part in dependency order. Use the [submission layout](#prepare-the-material-for-a-peer) for each folder.
+If one peer and one reviewer can handle the whole development, prepare a single folder. Otherwise, put the parts in dependency order and prepare a folder for each. Follow the [submission layout](#prepare-the-material-for-a-peer).
 
-Each peer receives only their own part. Say which part it is, how many there are and where the work came from. Name the exact declarations it needs from earlier parts. Write one reason that makes sense to every peer.
+Each peer receives only their own part. Identify its place in the sequence, the total number of parts, its sources and the exact declarations it needs from earlier parts. The same reason goes to every peer, so explain why you’re submitting the development as a whole.
 
 ```powershell
 python $runner intake $instance --folder $part1 --folder $part2 --reason "Bring in the user's construction before research begins"
@@ -209,17 +209,15 @@ For a replacement, compare both sets of assignments and address any overlap befo
 
 ## Place a question for explorers
 
-Choose an important part of the problem that researchers would benefit from understanding better. Perhaps several proofs fail at the same step, or a pattern in the examples is still unexplained. You can ask for a definite answer or simply invite a closer look at the phenomenon.
+A question gives successive explorers a common starting point. You can ask for a definite answer or invite them to study an important feature of the problem, such as a pattern in the examples or a step where several proofs fail. Leave room for unexpected connections. An exploration can yield a useful insight while the question stays open.
 
-The question gives successive explorers a common starting point. Leave them room to follow unexpected connections. An exploration can yield a useful insight and still leave the question open.
-
-You can publish a question directly, without a peer or reviewer. Check the wording carefully. Publishing a question neither assigns an explorer nor directs an attempt to follow that route. There’s no command to withdraw a published question.
+You can publish a question directly, without a peer or reviewer. Doing so neither assigns an explorer nor directs an attempt to follow that route. Check the wording carefully because there’s no command to withdraw a published question.
 
 Start with the open questions on the frontier. The question `q0` already covers the whole problem. Use [the canon commands](results.md#look-up-a-result-or-follow-its-dependencies) to check earlier accounts, merged questions, `questions --resolved` and `questions --proposals`. Read the grounds and the reviewers’ reasons. If a similar question already exists, check what it covers before adding another.
 
-The frontier lists the `statement`. Researchers open the question to see the `grounds`. Make the statement understandable on its own. Use the canon’s names for the objects and specify what you or the user would like to understand about them. If an analogy with a simpler model prompted the question, make clear which objects you want explored.
+The frontier shows the `statement` on its own. Use the canon’s names to identify the objects, the setting and what you or the user would like to understand. If an analogy with a simpler model prompted the question, make clear which objects you want explored.
 
-In `grounds`, explain what prompted the question and why the subject matters to the problem. An analogy or a promising lead can justify looking into a subject even if the connection is still conjectural. Use the top-level `reason` to explain why you’re publishing this set of questions.
+Researchers open the question to read the `grounds`. Explain what prompted it and why it matters to the problem. A conjectural connection can be worth investigating. Make clear what the evidence establishes and what you still suspect. Use the top-level `reason` to explain why you’re publishing this set of questions.
 
 Set `$file` to the path of a UTF-8 JSON file with exactly these keys and nonempty values. Replace the example text with your own.
 
@@ -242,7 +240,7 @@ Use a nonempty array. Each ID must match `[A-Za-z0-9][A-Za-z0-9_-]*` and be uniq
 python $runner questions $instance --file $file
 ```
 
-A competing publication can take an ID and cause the runner to refuse the entire request. [Check what appeared](#confirm-a-direct-publication). Even if the runner publishes the question, an explorer may have to wait for a session slot, an intake to finish or a drain to end. Formal settlement stops fresh explorations.
+A competing publication can take an ID and cause the runner to refuse the entire request. [Check what appeared](#confirm-a-direct-publication). Even after publication, an explorer may have to wait for a session slot, an intake to finish or a drain to end. Formal settlement stops fresh explorations.
 
 ## Publish index descriptions
 

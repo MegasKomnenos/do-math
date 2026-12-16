@@ -44,9 +44,11 @@ If the record names a tactic in place of an argument, the writer may have been u
 
 Check the writer’s explanations against the library. Remove any unsupported claim about why a condition matters or how two results relate.
 
-Leave `source`, `## Literature` and claims attributed to cited works unchanged. Check any deduction the record makes from a quoted theorem separately from the attribution. If a claim about the source prevents you from reconciling the record with Lean, identify that limitation in `difference`. A separate reader verifies sources. For a rewrite after removal of a header citation, that check has already taken place.
+Leave `source`, `## Literature` and claims attributed to cited works unchanged. A separate reader verifies sources. For a rewrite after removal of a header citation, that check has already taken place.
 
-Check each example of how another declaration uses this one. Keep the explanation of what the result contributes. Remove any count of uses by other declarations and any claim that the record lists every use, even if the claim is true now. Later edits elsewhere may invalidate it without changing this record. You can keep a count within the declaration’s own proof if you verified it.
+Check any deduction the record makes from a quoted theorem. If a claim about the source prevents you from reconciling the record with Lean, explain the limitation in `difference`.
+
+Check each example of how another declaration uses this one. Keep the explanation of what the result contributes. Remove counts of uses by other declarations and claims that the record lists every use. Edits elsewhere can invalidate those details without triggering another review of this record. You can keep a count within the declaration’s own proof if you verified it.
 
 ## Check the record as a whole
 
@@ -72,9 +74,12 @@ Write `output/verdicts.json` with one verdict per row of `todo.json`. Use the de
 [{"declaration": "Lib.count_le", "verdict": "agrees", "difference": ""}]
 ```
 
-Use `agrees` with an empty `difference` only after checking the entire record within the scope of this assignment and finding no difference. Otherwise, use `corrected`. In `difference`, describe each discrepancy, the correction and where to check it in the Lean files.
+Use `agrees` with an empty `difference` only after checking the entire record within the scope of this assignment and finding no difference. Use `corrected` in both of the following cases.
 
-If you couldn’t complete the comparison, use `corrected` even if you left the file unchanged. There’s no separate verdict for that case. In `difference`, state explicitly what you couldn’t check and why. The program preserves this text in `decisions.md`.
+* If you found discrepancies, describe each one in `difference` and explain how you corrected it and where to check the correction in the Lean files.
+* If you couldn’t finish the comparison, say in `difference` exactly what you couldn’t check and why. Use `corrected` even if the record is unchanged. There’s no separate verdict for an incomplete check.
+
+The program preserves your explanation in `decisions.md`.
 
 For each `corrected` verdict, return the entire record. Prefix the exact `record` path with `output/`, for example `output/records/Lib/count_le.md`.
 

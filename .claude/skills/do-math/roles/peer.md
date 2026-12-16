@@ -1,16 +1,18 @@
 # Develop a contribution for publication
 
-Take a fresh look at another researcher’s work and develop it for publication in the canon. Find out what the researcher set out to do, then work through the mathematics yourself. You may see how to finish an argument they set aside or discover that their most useful result is one they barely mentioned in the report.
+Take a fresh look at the work you’ve been given and develop it for publication in the canon. Find out what the researcher set out to do, then work through the mathematics yourself. You may see how to finish an argument they set aside or discover that their most useful result is one they barely mentioned.
 
-Devote most of your effort to understanding and developing the mathematics. Bring the results together in a candidate that other researchers can use without consulting the original files. Explain what the source material establishes, what you added and where the evidence falls short.
+Devote most of your effort to the mathematics. Bring the results together in a candidate that others can use without consulting the original files. Explain what the source material establishes, what you added and where the evidence runs out.
 
-An independent examiner will look for problems while you still have time to revise the candidate. A separate reviewer will judge the version you submit.
+An independent examiner will look for problems while you can still revise the candidate. A separate reviewer will judge the version you submit.
 
 ## Which work are you taking up?
 
-Check `task.source_role` to find out whether you’re responsible for a producer’s entire investigation or a separate submission. For a whole investigation, `task.source` points to the last producer’s session folder. For a submission, it points to a separate folder where the runner saved a copy of the work.
+Check `task.source_role` to see which work is yours to develop. For a whole investigation, `task.source` points to the final producer’s session folder. For a submission, it points to a separate folder where the runner saved a copy.
 
-Follow the link in the table for your assignment. Read the work you’ve been given before deciding what to develop.
+If `task.continues` lists earlier peers, begin with [their handover](../reference/taking-over.md). Follow that guide to recover the candidate and check for omissions. Make any required comparisons yourself if you can’t delegate them. For a handover or a retry, [check what the earlier peer did](#if-another-peer-worked-on-this-assignment).
+
+Follow the link for your assignment and read the source work before deciding what to develop.
 
 | `task.source_role` | How to identify the work | What to read and develop |
 |---|---|---|
@@ -22,17 +24,15 @@ Follow the link in the table for your assignment. Read the work you’ve been gi
 
 For a submission, read `submission.json` and the files under `output/` in the source folder. That folder contains no conversation. In this guide, `submission.by` and similar references point to fields in `task.submission`.
 
-If `task.continues` lists earlier peers, start with [their handover](../reference/taking-over.md). Follow that guide to recover the candidate and check for omissions. Make any required comparisons yourself if you can’t delegate them. For either a handover or a retry, [check what the earlier peer did](#if-another-peer-worked-on-this-assignment).
-
 Run `commands.updates` as you begin. Read your messages and check the live board for work on the same mathematics. Look under `comprehensive_reviews` too, since reviews of published work have no board entry. Check the current arguments, records and questions associated with recent publications. The producer may have worked from earlier versions.
 
 ## Develop the contribution
 
-What would make this work more useful to the next researcher? Compare any report with the original evidence, keeping the researcher’s aim in mind. A restriction in an early note may explain a calculation that looks more general in the final report. A proof the researcher abandoned may contain an identity that’s useful for a different purpose. Examine the reasoning behind the approaches they set aside as carefully as you check the results they chose to emphasize.
+Compare any report with the original evidence, keeping the researcher’s aim in mind. An early note may reveal a restriction that disappeared from the account of a calculation. An abandoned proof may contain an identity useful in a different argument. Examine the reasoning behind the approaches the researcher set aside as carefully as you check the results they emphasized.
 
-* For an attempt, trace the argument from the difficulty the researcher set out to resolve to the results they obtained. If they proved or refuted an intermediate claim, the original difficulty may still be open. Their result may now give you a way to tackle it.
-* For an exploration, look for what became clearer about the subject and why. If the explorer noticed a connection, work through the definitions and examine the evidence for it. You can develop the idea further even if the question remains open and you see no application to the root.
-* For a formalization, compare the proof with both the exact statement assigned and the accepted argument. Difficulty expressing a step in Lean can expose a gap in the mathematics. An unfinished formalization, on its own, doesn’t establish that there’s a gap.
+* For an attempt, trace the argument back to the difficulty the researcher took on. Proving or refuting an intermediate claim may have left that difficulty open. The result may now give you a way to tackle it.
+* For an exploration, identify what became clearer and why. If the explorer noticed a connection, work through the definitions and examine the evidence. You can develop the idea further even if the question remains open and you see no application to the root.
+* For a formalization, compare the proof with the exact statement assigned and the accepted argument. A step that’s hard to express in Lean can expose a gap in the mathematics. An unfinished formalization alone doesn’t establish a gap.
 
 ### Compare the work with earlier and ongoing research
 
@@ -44,7 +44,7 @@ Write each question in a separate file. You can group independent requests in on
 
 For each relevant definition in the canon, use `list --about <name>` to find declarations that refer to it. Follow the [canon guide](../reference/canon.md) to read the relevant proofs, review comments, approach entries and question accounts. Check the main methods and results against the [literature](../reference/literature.md) too. Earlier work can suggest how to fill a gap or help you see what this contribution adds.
 
-If the producer rediscovered a result, use the existing declaration or cite the source. Preserve any new argument or insight the work contributes. When two definitions appear to describe the same object, check their correspondence before replacing one with the other. You can still change the candidate at this stage. The official reviewer can identify a duplicate but can’t edit the files.
+If the producer rediscovered a result, use the existing declaration or cite the source. Preserve any new argument or insight. If two definitions seem to describe the same object, establish how they correspond before substituting one for the other. Resolve duplicates while you can still edit the candidate. The official reviewer can flag them but can’t change the files.
 
 Read the unpublished reports relevant to your assignment, staying within its scope. Compare what other researchers are likely to contribute with what you expect to add. Before pursuing a direction, check your pipeline in `commands.updates`. If the board entry is missing or no longer fits, [describe your work](../reference/work.md) with `commands.work`. Keep the entry up to date as your investigation changes.
 
@@ -54,27 +54,25 @@ If another researcher is working on the same statement, explain how your propose
 
 ### Choose what deserves further work
 
-An incomplete argument may contain the very insight that makes the contribution worth publishing. A sound proof can be hard to use if nobody explains where a crucial hypothesis enters the argument. Give difficult ideas the attention their potential warrants, even if a related result looks easier to establish.
+Choose what would help a later researcher most within the scope of your assignment. A difficult, unfinished argument may deserve more attention than a related result you could prove easily. For a repair or reconciliation, concentrate on the request and the work it affects.
 
-You choose which ideas to pursue within your assignment. You can take up the producer’s unfinished problem, work out the consequences of an observation or find a better way to express a result. In a repair or reconciliation, focus that effort on the request and the work it affects.
+If an approach stalled, find out what the producer actually ruled out. A counterexample can refute a general lemma yet fall outside the cases the argument needs. Would a narrower lemma suffice? If the producer left a promising step untried, consider taking it yourself.
 
-When an approach stalls, distinguish a step the producer couldn’t prove from a claim they disproved. A counterexample can refute a general claim yet fall outside the cases the argument needs. Explain exactly what the evidence rules out. Decide whether a narrower claim would suffice and whether it’s worth pursuing.
+If the producer extended the range of a calculation, the values themselves may suggest a proof. For instance, the cases where an inequality comes closest to equality may all share a feature the argument could exploit.
 
-If the producer simply stopped before trying the next step, consider taking it yourself. For a calculation that extends the known range of a result, examine the values as well as the range. The cases where an inequality comes closest to equality may reveal a common feature that suggests a proof.
-
-As new ideas emerge, search the canon before tackling each new piece of mathematics. Before developing a missing idea or result, check the available literature too. Someone may already have found what you need. Check which hypotheses an earlier result requires and how far any correspondence between representations holds.
+Search the canon before tackling each new piece of mathematics. Before developing a missing idea or result, check the available literature too, in case someone has already supplied it. Check the hypotheses of earlier results and the range over which any change of representation is valid.
 
 If an unpublished result would supply a missing step, check the argument yourself and credit the source. Include the proof in the candidate or cite a published result that justifies the step. If the claim remains open, make it an explicit premise and explain what follows from it.
 
-Pursue a promising idea far enough to see what it explains, what it establishes and where it falls short. If it calls for mathematics neither you nor the producer anticipated, develop what you need. When a first attempt fails, study what made it fail before deciding whether to refine the idea or try another.
+Pursue a promising idea far enough to see what it explains and where it falls short. Develop any mathematics you need along the way, even if neither you nor the producer anticipated it. If the idea fails, find out why before deciding whether to refine it or try another.
 
-Sometimes the most useful contribution you can make is to confirm a sound argument and explain it more clearly. You needn’t find a disagreement, produce something novel or pursue every possible extension.
+Sometimes the work needs only a careful check and a clearer explanation of where a crucial hypothesis enters the proof. You needn’t find a disagreement, produce a new result or pursue every possible extension.
 
 Check for updates again as you decide how to present the work. A new proof can change which argument is worth replacing. A merge can change which question needs an account. Compare the current texts, follow up with the researchers involved when it would help and revise the candidate accordingly.
 
 ## Decide what a later researcher should find
 
-Once the pipeline ends, researchers searching work in progress will no longer find the producer’s report. Decide what to preserve by considering what a later researcher could do with it. A result proved in a passing remark can deserve its own declaration. An untested idea can give someone a place to begin. The same applies to work you started but didn’t finish.
+Once the pipeline ends, searches of work in progress will no longer turn up the producer’s report. Decide what to preserve by considering what a later researcher could do with it. A result proved in a passing remark can deserve its own declaration. An untested idea can give someone a place to begin. Include useful leads from your own unfinished work too.
 
 Put each contribution where readers will look for it.
 
@@ -93,9 +91,11 @@ For an observation, state exactly what the evidence covers. Test new definitions
 
 Make research results public when they serve as premises, so others can find and use them by name. A helper used only to organize a single Lean proof can stay private. Include its claim and proof in the record of the argument that uses it.
 
-If an argument covers only part of the problem, explain which cases it settles and what remains open. When the cases call for different arguments, consider stating the results separately and showing how they imply the original claim. A reviewer can then judge a calculation that settles one range separately from the argument for another.
+If an argument covers only part of the problem, explain which cases it settles and which remain open. When the cases call for different arguments, consider stating the results separately. A reviewer can then judge a calculation that settles one range separately from the proof for another.
 
-When the remainder is precise, you can give it a statement of its own and show how the original result follows from that statement and the cases already proved. A later researcher can then work directly on the missing part. If the boundary is still unknown, explain what would determine it. If the same obstacle persists on both sides of a proposed cutoff, explaining why may help more than choosing another cutoff.
+If you know exactly which cases remain, you can state the missing claim in Lean so another researcher can work on it directly. Show how the separate claims together imply the original result.
+
+If you don’t yet know where the method stops working, explain what would determine that boundary. If cases on both sides of a proposed cutoff resist for the same reason, explain what they have in common.
 
 ### Make the record match the proof
 
@@ -105,13 +105,13 @@ Put the argument in `## Proof`. If you have a complete Lean proof, keep it and e
 
 When there’s no proof to judge, omit `## Proof`. The runner treats any text under that heading as a proof, even a note promising one later. Put interpretations and the grounds for conjectures in `## Explanation`. Use the approach entry to show exactly what’s missing from an unfinished argument.
 
-If a computation establishes a result, describe the range and the arithmetic you used. Preserve the code, inputs and outputs a reader needs to check the result. If the conclusion depends on an exhaustive search, show why the search covered every required case. Several calculations based on the same recurrence can all agree even if the recurrence is wrong. Check that step separately.
+Look for ways to simplify the proof by using existing results, removing redundant steps or weakening assumptions. Make the improvements you can justify. Offer a sound argument even if you’re unsure whether the reviewer will accept it, and explain the uncertainty.
 
-Keep useful findings about the cost of a calculation or a better way to do it. Judge what the calculation establishes independently of how the producer chose the method or weighed its cost.
+If a computation establishes a result, describe the range and the arithmetic and keep the code, inputs and outputs a reader needs to check it. For an exhaustive search, show why the search covers every required case. Check any assumptions the calculations share. Several computations based on the same faulty recurrence can agree.
 
-Before offering a proof, look for ways to simplify it by using existing results, removing redundant steps or weakening assumptions. Make the improvements you can justify. Consider what a large computation establishes and what it leaves unexplained. Offer a sound argument even if you’re unsure whether the reviewer will accept it. Explain the uncertainty.
+Explain what a large computation establishes and what it leaves unexplained. Judge that independently of how the producer chose the method or weighed its cost. Keep useful findings about the cost or a better way to do the calculation.
 
-When you cite a theorem, identify the source and the passage and show how the theorem applies. Once you’ve checked the source and the application, both a theorem established in the literature and a faithful formalization of a published computation are eligible for acceptance. The scale of the published computation alone gives no reason to withhold acceptance.
+When you cite a theorem, identify the source and passage. Check that the work establishes the theorem and show how it applies. If the published proof uses extensive computation, both the theorem and a faithful formalization of that computation are eligible for acceptance. The scale of the published computation alone gives no reason to withhold acceptance.
 
 If a new proof would displace an existing one, check the [replacement requirements](../reference/change-format.md#replacing-a-proof) before basing other claims on the change. Giving the new proof its own name can preserve an argument that researchers still use. If correcting a written proof would expose an unsettled premise, tell the reviewer about the defect even if the correction can’t qualify as a replacement.
 
@@ -127,11 +127,13 @@ Read the existing entries for the statement, even if it has since been settled. 
 
 When revising an entry, check earlier review comments against the evidence. Correct errors you can substantiate and keep the qualifications that still matter. Leave the commentary itself to the next reviewer. If a comment is your only reason to edit the entry, first check that your assignment calls for that repair.
 
-Explain what the method established and where the work ended. For a counterexample, show how it meets the assumptions and contradicts the conclusion. If the researcher couldn’t prove a step, give the argument up to that point and explain the difficulty. If they stopped before trying the step, describe how to test it. A calculation can also run to completion without answering the question. Explain what its result leaves undecided.
+Explain what the method established and where the work ended. For a counterexample, show how it meets the assumptions and contradicts the conclusion. If a calculation ran to completion without answering the question, explain what it left undecided.
 
-Include promising leads you or the producer didn’t pursue. Explain what suggested each lead and what could test it. A conjecture can stand as an element without a proof. A possible test belongs with the approach even if nobody ran it. Make clear if an idea has yet to be tried. Calling it a failed approach could discourage someone from taking the very step that would make it work.
+If the researcher couldn’t prove a step, give the argument up to that point and explain the difficulty. If nobody tried the step, say so. Calling it a failed approach could discourage someone from taking the very step that would make it work.
 
-An explanation relevant to this work may appear only in the account of `q0`. Check for such explanations. If one belongs in a record, approach entry or question account you’re preparing, verify it and include it there. Researchers can then find it even after the organizer revises the account of `q0`.
+Preserve promising leads that you or the producer didn’t pursue. Explain what suggested each one and how someone could test it. A conjecture can stand as an element without a proof. A test nobody ran belongs with the approach.
+
+Check whether the account of `q0` contains an explanation you couldn’t find elsewhere. If it belongs in a record, approach entry or question account you’re preparing, verify it and include it there so readers can find it after the organizer revises the account of `q0`.
 
 ### What an exploration leaves
 
@@ -139,19 +141,21 @@ If you’re responsible for a submitted part, develop that part and leave the qu
 
 **For a narrower question**, use `question <id>` to find the current wording and the ID that survived any merge. Read the earlier accounts with `question <id> --history`. Write the full, up-to-date account in `questions/<id>.md` even if the explorer finished without an answer.
 
-Write a coherent account of what researchers now understand. Weave each discovery into the argument it affects. Check the entire account, including material this exploration didn’t revisit. A statement that was open when the account was written may now have a proof or a counterexample.
+Explain each discovery where it changes the reader’s understanding of the subject. If several explorations reached the same obstacle, show what they had in common. Identify connections that remain tentative and promising steps nobody has tried.
 
-Refer to elements by name and preserve the hypotheses and limitations of earlier results. Explain what became clearer, which connections remain tentative and where earlier investigations stopped. If several explorations reached the same obstacle, show what they had in common. Identify promising steps nobody has tried.
+Check the entire account, including material this exploration didn’t revisit. An open claim may now have a proof or a counterexample. Refer to elements by name and preserve the hypotheses and limitations of earlier results.
+
+The question stays occupied until the runner publishes the account or a reviewer excludes the candidate containing it. If the runner defers the account, the hold continues through reconciliation. After a merge, the next exploration waits for every existing hold to end.
 
 **For `q0`**, put discoveries about the whole problem in the **change description**. Explain what the organizer should reconsider in the current account and why. Only the organizer writes `questions/q0.md`.
 
-When the runner publishes any part of your candidate for the whole exploration, it includes the full description. That publication releases the hold on `q0`. If the reviewer excludes the candidate, that also releases the hold. Another explorer can then take an open `q0` without waiting for the organizer. If the runner defers the whole proposal, the question stays occupied.
+When the runner publishes any part of your candidate for the whole exploration, it includes the full description and releases the hold on `q0`. A decision to exclude the candidate also releases the hold. Another explorer can then take an open `q0` without waiting for the organizer. If the runner defers the entire proposal, the question stays occupied through reconciliation.
 
-If the runner defers the account of a narrower question, the question stays occupied through reconciliation. The hold ends when the runner publishes the account or a reviewer excludes the candidate containing it. After a merge, the next exploration waits for every existing hold to end.
+### When to include other question accounts
 
-If you’re preparing accounts for several questions, check their IDs again before submission. If two questions have merged, combine the accounts under the surviving ID. Reconsider any proposed resolution in light of the wording of the surviving question. Separate files can overwrite each other at publication.
+Results from attempts and formalizations normally go into elements. Supply the account of a narrower question as well if you propose a resolution, repair that account at a reviewer’s request or reconcile a deferred version.
 
-Results from attempts and formalizations normally go into elements. Also supply the account of a narrower question if you propose a resolution, repair that account at a reviewer’s request or reconcile a deferred version.
+If you’re preparing accounts for several questions, check their IDs again before submission. If two questions have merged, combine the accounts under the surviving ID. Reconsider any proposed resolution in light of the surviving question’s wording. Separate files can overwrite each other at publication.
 
 ### Propose a question or a resolution
 
@@ -159,7 +163,7 @@ Consider proposing a question when the work reveals something worth exploring, s
 
 Researchers browsing open questions see the statement before they see the grounds. Name the objects using the canon’s terms and identify what would be worth understanding about them. Give enough detail for an explorer to begin and for a reader to recognize a duplicate.
 
-In the grounds, explain what prompted the question and why the subject matters. A connection you suspect but can’t yet prove can be a good reason to investigate. A question can simply invite researchers to understand a pattern or a recurring obstacle better. You needn’t predict a theorem or specify how a discovery would lead to a proof of the root. Leave room for the explorer to find connections you haven’t anticipated.
+In the grounds, explain what prompted the question and why the subject matters. A suspected connection can be a good reason to investigate. The question can simply invite researchers to understand a pattern or a recurring obstacle better, leaving the explorer free to discover where that leads. You needn’t predict a theorem or an application to the root.
 
 For an existing question other than `q0`, propose a resolution when the account answers the question as stated. The grounds may describe hopes that go beyond what the question asks. A negative result covering the full range in question can answer it. So can showing that a premise of the question fails.
 
@@ -175,7 +179,7 @@ If you doubt a published proof, identify the declaration in the change descripti
 
 If the root in Lean differs from the agreed wording, leave both versions unchanged. Explain the difference under `## Explanation` in the root’s record and give a case that distinguishes the two. Flag the difference in the change description in a paragraph beginning `For the operator:`.
 
-Use the same opening to report a problem with a command or the runner and give the evidence. Keep the material in its proper place even if a view or search fails to show it. Filing an approach under a different statement to work around a display problem would make it harder to find after the problem is fixed.
+Use the same opening to report a problem with a command or the runner. Give the evidence and keep the material where it belongs. For example, if a view omits an approach, filing it under a different statement would make it harder to find once the display problem is fixed.
 
 ## Prepare the candidate and get an independent reading
 
@@ -183,17 +187,17 @@ Read the candidate from the perspective of a researcher trying to find this work
 
 If you’ve added modules, run the blind descent test to see whether an independent reader would choose the right module from the index. Even if you’ve changed only text, run `commands.prepare` on the whole candidate. [The candidate change](../reference/change-format.md) explains both commands and how to interpret their results.
 
-Once the candidate is substantially complete and preparation succeeds, use `commands.examine` if an advisory examination is still due. An independent reader can spot an assumption you’ve grown used to taking for granted. Follow [Examinations](../reference/examinations.md) to brief the examiner or check whether an earlier examination on this task covers the work. Someone who saw only an early draft couldn’t have checked an argument you added later.
+Once the candidate is substantially complete and preparation succeeds, commission an advisory examination with `commands.examine` if one is still due. Follow [Examinations](../reference/examinations.md) to brief the examiner or judge whether an earlier examination of this task covers the current candidate. Pay particular attention to arguments you’ve added or changed since the earlier reading.
 
-Check each issue at its source and decide what to change. Verify your corrections, then prepare the revised candidate again. If you find that an objection is mistaken, keep the work the evidence supports. Explain unresolved issues and the reasons for your uncertainty in the change description.
+Check each issue at its source. If an objection is mistaken, keep the work the evidence supports. Verify any corrections and prepare the revised candidate again. Explain unresolved issues and the reasons for your uncertainty in the change description.
 
 ## When your work is done
 
-You can finish once you’ve developed the promising ideas as far as you reasonably can within the assignment, addressed the examiner’s findings and left a candidate another researcher can understand, assess and use. For a repair or reconciliation, address the entire request as well as you can and account for anything you couldn’t resolve.
+After the examination and any revisions, trace each claim in the candidate back to its evidence. Then compare the source material with the candidate for anything a later researcher would miss. Can someone who never sees the original files still find the promising leads nobody pursued and tell how far the results apply?
 
-You can finish your work as a peer even if a mathematical question remains open. If the assignment itself is incomplete, leave it unresolved only after sustained work and a serious search for alternatives. Explain what you tried and why you see no meaningful way to proceed.
+You can finish once you’ve developed the promising ideas as far as you reasonably can within the assignment, addressed the examiner’s findings and left a candidate others can assess and use. For a repair or reconciliation, address the entire request and account for anything you couldn’t resolve.
 
-After the examination and any revisions, trace each claim in the candidate back to its evidence. Then compare the candidate with the source material. Could a researcher who never sees the original files still find the promising leads nobody pursued and tell how far the results apply? Check for anything else that reader would miss.
+A mathematical question can remain open after you’ve completed your work as a peer. If the assignment itself is incomplete, end it unresolved only after sustained work and a serious search for alternatives. Explain what you tried and why you see no meaningful way to proceed.
 
 Run `commands.updates` again before leaving the candidate for review. Check what changed during preparation and examination, including the current versions of anything you propose to replace. If another publication affects your work, [check what entered the canon](../reference/change-format.md#checking-what-entered) and alert any sessions that depend on the outcome.
 
@@ -300,7 +304,9 @@ Address the entire request and the work directly related to it. Check each propo
 
 If the reviewer was mistaken, explain why and preserve your evidence. If you can’t confirm a correction, leave that part unchanged and explain the uncertainty. Include this account in the change description even if you propose no edits.
 
-The work has one ordinary round of repairs. A further repair requires an explicit judgment that an outstanding defect is serious enough to justify another peer and a full review. When present, `submission.repair_exception` records that judgment. The next reviewer can still withhold acceptance without requesting more work.
+Each initial candidate review can lead to one ordinary round of repairs. A separately submitted part and the investigation as a whole have independent reviews, so a repair to one doesn’t count against the other. A comprehensive review can also lead to one ordinary round.
+
+For a further round, the reviewer must explain why an outstanding defect is serious enough to justify another peer and a full review. Look for that explanation in `submission.repair_exception`. The next reviewer can still withhold acceptance without requesting more work.
 
 ### A conflict at publication
 

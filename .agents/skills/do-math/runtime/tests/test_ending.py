@@ -496,13 +496,13 @@ class EndingTests(InstanceCase):
         self.assertTrue(describe(directory, 'Small.root')['described'])
         state = self.run_host(directory)
         self.assertEqual(state['authorization']['basis'], 'resumption_limit')
-        self.assertIn('already has a work description. You cannot use no_research',
-                      read_json(directory / 'turns/0001/request.json')['previous_error'])
+        rejection = read_json(directory / 'turns/0001/request.json')['previous_error']
+        self.assertIn('already has a work description. You cannot use no_research', rejection)
+        self.assertIn('Omit disposition and availability from output/outcome.json.', rejection)
+        self.assertIn('Keep output/report.md up to date for the peer', rejection)
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
-        self.assertIn('already has a work description. You cannot use no_research', told)
-        # The two problems stand as two sentences.
-        self.assertIn('omit disposition and availability from output/outcome.json. End decision check: End decision belongs to '
-                      'another request.', told)
+        # The next turn receives the full rejection followed by a separate decision error.
+        self.assertEqual(told, rejection + ' End decision check: End decision belongs to another request.')
 
     def test_a_defect_of_the_program_met_while_an_opt_out_is_read_ends_the_host_and_is_not_told_to_the_session(self):
         # What a session wrote wrongly in outcome.json fails with a ValueError, and a file that cannot be read

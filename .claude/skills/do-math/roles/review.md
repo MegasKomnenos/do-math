@@ -9,9 +9,7 @@ Check `task.kind` to see which work you’re reviewing.
 
 In either kind of review, judge whether each conclusion follows from the stated premises. A deduction can be correct even if a premise is still open. For each proof you confirm, decide whether to accept it or hold it for improvement. A held proof can still be worth publishing.
 
-Give a difficult argument time to become clear. Unfamiliar notation can make a sound step hard to see, just as a familiar method can make an unsupported step look routine. Be as careful in rejecting a proof as in confirming it.
-
-Once you’ve examined the whole assignment, decide whether a correction would justify another round of peer work and a full review.
+Examine the whole assignment even if you find a serious error early on. Then decide whether a correction would justify another round of peer work and a full review.
 
 ## Establish what you are reviewing
 
@@ -50,13 +48,13 @@ The producer’s report may also name a request the runner refused to collect. C
 - For `role: "review"`, check every item in the repair request against the evidence and the candidate. A peer may have good grounds to dispute a proposed correction. If there’s a `repair_exception`, read it to find out which defect prompted this round.
 - For a reconciliation, including one combined with a repair, use the `reconciliation` field in `submission.json` to find `output/<reconciliation>/conflicts.json`. Where available, compare the original proposal with the versions from preparation and from the time of the reconciliation report. Check what has changed since then.
 
-  If `change` is null, none of the proposal entered the canon. Otherwise, check what the runner installed. Judge all resubmitted work afresh, even if it’s unchanged. Check what the new candidate preserves from both contributions. Earlier verdicts on published work stand unless a reviewer changes them in a separate finding.
+  In `conflicts.json`, a null `change` means the runner deferred the entire proposal. Otherwise, `change` identifies the partial publication. Check what the runner installed and what the new candidate preserves from both contributions. Judge all resubmitted work afresh, even if it’s unchanged. Earlier verdicts on published work stand unless a reviewer changes them in a separate finding.
 
 #### Which earlier judgments to consult
 
-Check the current verdicts on premises to determine how far an argument reaches. For a revised approach entry or question account, read the previous text and its published commentary too. Check which warnings still apply. If you learn of an objection from a repair request before reading the proof, treat the objection as a claim to investigate.
+Check the current verdicts on premises to determine how far an argument reaches. For a revised approach entry or question account, read the previous text and its published commentary too. Check which warnings still apply.
 
-Form your own judgment before consulting the peer’s advisory reports under `work/examinations/` or the review that `task.previous_review` identifies in the peer’s input. Then compare the earlier assessments with what you found. Check which version each reader saw and resolve disagreements from the evidence.
+Form your own judgment before consulting the peer’s advisory reports under `work/examinations/` or the review named by `task.previous_review` in the peer’s input. If a repair request alerts you to an objection first, treat it as a claim to investigate. Then compare earlier assessments with what you found, taking account of which version each reader saw.
 
 #### If the frozen copy has changed
 
@@ -78,13 +76,15 @@ The order of the IDs won’t tell you which side a proof supports. Use the proof
 
 ### Coordinating during review
 
-As you trace a proof or assess an account, check for updates to the results and evidence it relies on. If it would help to share evidence or locate a source together, find the running session in `sessions` and use `commands.message` as described in the [tools guide](../reference/tools.md#messages). Identify the declaration or question, the version and the passage the recipient can check. A peer revising a proof may need to know exactly which step relies on an unstated hypothesis.
+As you trace a proof or assess an account, check for changes to the results and evidence it relies on. If sharing evidence or locating a source together would help, find the running session under `sessions` and use `commands.message` as described in the [tools guide](../reference/tools.md#messages). Identify the declaration or question, the version and the passage the recipient can check.
 
-Check any information you receive independently. A later explanation can help you understand a submitted argument, but it can’t supply a missing step in the frozen proof. Keep your provisional judgments and the independent reports out of the exchange. If you hand the task over, preserve relevant evidence in `work/report.md`. Your successor sees only their own inbox in updates.
+Check any information you receive independently. A later explanation can help you understand a submitted argument, but it can’t supply a missing step in the frozen proof. Keep your provisional judgments and the independent reports out of the exchange.
+
+If you hand the task over, preserve relevant evidence in `work/report.md`. Your successor sees only their own inbox in updates.
 
 ## Obtain both independent reports
 
-Obtain one report from Claude Opus and one from GPT-6.2-Sol, even for a repair that changes only the wording. You need both reports in addition to your own examination. A peer’s advisory report can’t substitute for either. Independent readers may notice different weaknesses in the same argument. What matters for your verdict is whether the evidence bears out each finding, however many readers agree.
+Obtain one report from Claude Opus and one from GPT-6.2-Sol, even for a repair that changes only the wording. You need both reports in addition to your own examination. A peer’s advisory report can’t substitute for either.
 
 If you’re taking over or retrying a review, look for completed reports in the handover, earlier conversations and folders used for `commands.subreview`. Verify each reader’s model and effort. Check that each report covers your assignment and the proof versions you’re judging. Keep the reports that qualify and commission any that are missing.
 
@@ -106,13 +106,13 @@ If you hand the task over, use `work/report.md` to tell your successor where to 
 
 ## Judge each claim on its evidence
 
-First establish exactly what the author claims. Compare the Lean declaration with the intended mathematics and the record. Trace the objects and definitions, domains, hypotheses and quantifiers. For example, proving that each input has a witness of its own doesn’t establish that one witness works for every input.
+Compare each Lean declaration with the record and the mathematics the author intended. Check the definitions, domains, hypotheses and quantifiers. For example, proving that each input has a witness of its own doesn’t establish that one witness works for every input.
 
-Check whether the hypotheses can hold together. An impossible combination makes an implication vacuously true. Look at how coercions affect the types of the quantities being compared. Check boundary conventions such as natural-number subtraction, default values and the indexing of a sequence. Inspect the source if the printed signature hides an argument or notation. Compiling a copy can help you determine how Lean interpreted the source.
+Check whether the hypotheses can hold together. Inconsistent hypotheses make an implication vacuously true. Look at the types Lean uses after coercion and check conventions at the boundaries, such as how subtraction works on natural numbers or where a sequence starts. Inspect the source for implicit arguments, notation and default values. Compiling a copy can help you see how Lean interpreted it.
 
-For a proposed solution, check whether the argument proves the fixed root or its exact negation. Compare the Lean statement and definitions with the problem in words. If the runner reports a difference from the first commit, compare the declarations and definitions at both revisions. If the words and Lean differ, give the operator a case that distinguishes the two formulations and explain how the difference affects the result.
+For a proposed solution, check that the proof establishes the fixed root or its exact negation. Compare the Lean statement and definitions with the problem in words. If the runner reports a difference from the first commit, compare both revisions. If the words and Lean differ, give the operator a case that distinguishes the formulations and explain how the difference affects the result.
 
-Compare the intended meaning of every other statement with its Lean proposition too. If they differ, give both versions and explain the consequence in your reason for the element. Judge the proof against the Lean statement it would actually support. A written proof of the intended claim warrants confirmation only if it establishes the Lean statement as well. A corrected statement must enter the canon under a new name.
+For any other mismatch, give both versions in your reason for the element and explain the consequences. Judge the proof against the Lean statement. Confirm a written argument for the intended claim only if it also establishes the Lean proposition. A corrected statement needs a new name.
 
 For a definition, test whether it denotes the intended object throughout its domain. Check known values and look for duplicates in the canon and the imported library. Use the search answers, the results of `list --about` for the underlying objects and the index to examine likely locations. If you find an equivalent definition, name it in your reason so others can establish the relationship.
 
@@ -120,9 +120,11 @@ For a statement offered without proof, explain what would follow from it and whe
 
 ### Follow the argument
 
-Identify the essential steps of the argument and check what justifies each one. If the proof changes representations, establish the correspondence over the range the proof needs. For a cited theorem, open the source. Identify what was read, what the source proves, how its objects correspond to those in the argument and why its hypotheses hold here.
+Check what justifies each essential step. Give a difficult argument time to become clear. Unfamiliar notation can obscure a sound inference just as a familiar method can make an unsupported step look routine. Be as careful in rejecting a proof as in confirming it.
 
-For a computation, check the inputs, arithmetic, range, code and actual output. Reproduce as much as you need to reach a judgment. Even if a table was transcribed correctly, you still need to check the calculation that uses it. A table can establish a claim about the finite range it covers. A pattern in its entries can suggest a conjecture about other inputs, which needs an argument of its own.
+If the proof changes representations, establish the correspondence over the range it needs. For a cited theorem, open the source. Say what you read, what the source proves, how its objects correspond to those in the argument and why its hypotheses hold here.
+
+For a computation, check the inputs, arithmetic, range, code and actual output. Reproduce as much as you need to reach a judgment. Check the transcription of a table separately from any calculation that uses it. A table can establish a claim over the range it covers. Extending a pattern to other inputs requires an argument of its own.
 
 To judge a written argument, assume the named premises exactly as stated, even if some are open. Check whether the conclusion follows. Compare the premises the argument uses with those named in the Lean proof body.
 
@@ -137,17 +139,19 @@ A peer can propose a correction for review even if the statement is settled. If 
 
 Decide whether the argument you’re examining already justifies the step. If a named theorem gives the conclusion immediately under hypotheses the author verified, spell out the application for the reader. If the author still needs to prove that one of those hypotheses holds, identify it and show why the evidence falls short.
 
-The length of the missing argument can be misleading. A new bound or a missing case may take only one line to prove, yet that line may contain the essential idea. You may test a repair or find a counterexample. Preserve useful evidence for the next researcher, but do not certify a proof on the strength of an essential argument you supplied yourself.
+Even a single line proving a new bound or covering a missing case can contain the essential idea. You may test a repair or find a counterexample. Preserve useful evidence for the next researcher, but don’t certify a proof on the strength of an essential argument you supplied yourself.
 
-State the conclusion your evidence warrants. If a table covers only some of the required cases and the proof gives no argument for the rest, there’s a gap. If you can’t open a source cited for those cases, you may be unable to tell whether the proof covers them. A counterexample that meets the hypotheses and violates the conclusion disproves the claim. Even after finding a serious error, examine the rest of the work.
+### Distinguish a gap from an incomplete check
 
-A minor error in the explanation may leave the proof intact. If the argument relies on the disputed sentence, check it as you would any other step. If the error lies outside the argument and the proof is sound, give the correction and confirm the proof.
+If a table covers only some of the required cases and the proof gives no argument for the rest, you’ve found a gap. If you can’t open the source cited for those cases, you may be unable to tell whether the proof covers them. A counterexample that meets all the hypotheses and violates the conclusion disproves the claim.
+
+An error in the explanation may leave the proof intact. If the argument relies on the disputed sentence, check it as you would any other step. If the error lies outside the argument and the proof is sound, give the correction and confirm the proof.
 
 For an addition or replacement, put the correction in the element’s `reason`. An edit to the record alone receives no element verdict, so explain the correction in feedback. In a comprehensive review, record it in the findings and feedback.
 
 ### Check complete Lean proofs yourself
 
-If a candidate offers a complete Lean proof, run `commands.verify` yourself and inspect the reported axioms. Do this regardless of who wrote the proof and even if you plan to decline the replacement. [Review output](../reference/review-output.md) explains the required build evidence. Even if the peer and sub-reviewers compiled the same files, you need a build from your own session.
+If a candidate offers a complete Lean proof, run `commands.verify` in your own review session and inspect the reported axioms. This applies even if the peer or sub-reviewers compiled the same files, or you plan to decline a replacement. [Review output](../reference/review-output.md) explains the required build evidence.
 
 A comprehensive review has no candidate. Although your pack lists `commands.verify`, the command works only for candidate reviews. To confirm a complete Lean proof that no reviewer has verified, check out a copy of the canon. Use the broker to build the published module as a target with `--fresh-targets`. Identify the build in the reason for your finding.
 
@@ -165,17 +169,17 @@ Put the hold on the element that needs improvement. For example, you can accept 
 
 ### Can you identify a clear simplification?
 
-With `decline_reducible_proofs` enabled, withhold acceptance if you can identify where and how to simplify the argument. You needn’t carry out the improvement. The mere hope of finding a better proof is insufficient.
+With `decline_reducible_proofs` enabled, withhold acceptance if you can identify where and how to simplify the argument. You needn’t carry out the improvement. A general hope of finding a better proof is insufficient.
 
-Read the argument alongside the proofs of its premises, including any new ones in the candidate. A proof of a premise may already establish a stronger result that makes a later step unnecessary. Check where the argument uses each hypothesis and whether a weaker one would suffice. Search for existing results that could supply a step, even in a comprehensive review.
+Read the argument alongside the proofs of its premises, including any new ones in the candidate. The proof of a premise may already establish a stronger result that makes a later step unnecessary. Check where the argument uses each hypothesis and whether a weaker one would suffice. Search for existing results that could supply a step, even in a comprehensive review.
 
-Judge a simplification by what it saves in the argument. Citing another lemma can eliminate an entire calculation even if it increases the number of dependencies. A theorem that supplies more than you need may still offer the simplest way to obtain the part you use. The effort required to formalize a step tells you little on its own about whether the proof could be simpler.
+Judge a simplification by what it saves in the argument. Citing one more lemma can eliminate an entire calculation. A theorem that proves more than you need may still offer the simplest way to obtain the part you use. The number of dependencies and the effort of formalizing a step tell you little on their own.
 
-An earlier revision may have simplified a step the proof could now omit altogether. Assess each improvement on its merits. The decision to request a repair comes later.
+An earlier revision may have simplified a step you can now omit altogether. Assess the proof as it stands. Decide separately whether another round of repairs is worthwhile.
 
 ### Does a large computation leave part of the proof unexplained?
 
-With `decline_uncomprehended_computation` enabled, withhold acceptance if the researchers establish part of their claim only through large-scale computation without understanding why that part holds. Identify the part in question and explain what the computation shows. The aim is to keep the need for a mathematical explanation visible. Faster checks or fewer table lookups can still leave that part unexplained.
+With `decline_uncomprehended_computation` enabled, withhold acceptance if the researchers establish part of their claim only through large-scale computation without understanding why that part holds. Identify what the computation establishes and what still needs a mathematical explanation. Faster checks or fewer table lookups may leave the same point unexplained.
 
 Judge the scale of the computation in the context of the proof. For comparison, consider an otherwise noncomputational argument with finitely many cases left to check. In that setting, the user judged that checking a few dozen inequalities and looking up a few thousand entries in an exact table from a published paper did not amount to large-scale computation.
 
@@ -187,11 +191,9 @@ If the simplification setting is enabled, still check for a clear simplification
 
 ## Assess a candidate as a whole
 
-Compare the candidate with the original work in both directions. Look for missing qualifications, unpublished calculations and leads the producer never pursued. Then check what supports every claim the candidate makes, including claims in explanations and the change description. Judge the peer’s additions by the same standards as the producer’s. A serious error in one part can coexist with a valuable result elsewhere.
+Compare the candidate with the original work. Look for missing qualifications, unpublished calculations and leads the producer never pursued. Then check the evidence for every claim in the candidate, including claims in explanations and the change description. Apply the same standards to the peer’s additions as to the producer’s work. A serious error in one part can coexist with a valuable result elsewhere.
 
-Base your verdict on the mathematics and what it contributes. Judge a computation by what it establishes and how it fits into the proof. A cost estimate alone can’t tell you whether the argument explains why the computed result holds.
-
-How researchers chose their task, how long they persisted and what they wrote about costs have no bearing on your assessment of the contribution. The same applies to your decisions on correctness, acceptance and publication.
+Judge a computation by what it establishes and how it fits into the proof. How researchers chose their task, how long they persisted and what they wrote about costs have no bearing on your assessment of the contribution or your decisions on correctness, acceptance and publication.
 
 ### What can enter the canon?
 
@@ -219,17 +221,19 @@ Report defects in the earlier proof whether or not the replacement can enter the
 
 Compare each record’s description and explanation with the declaration and its proof. Does the weight reflect the result’s role in the argument? If the formalization changes strategy, the written proof must reflect that change.
 
-When a proof divides a problem into parts, explain in the element’s reason whether those parts pose distinct mathematical difficulties. Say which parts look worth pursuing and why. An arbitrary cutoff may simply shift the same obstacle to another range. If nearby cases all resist for the same reason, point out the connection. If the argument replaces a difficult step with a stronger claim, explain what might make that claim easier to prove or why the original obstacle remains. Judge the deduction’s correctness separately.
+When a proof divides the problem into parts, explain in the element’s reason whether the parts pose distinct mathematical difficulties. A cutoff in a calculation, for instance, can leave cases on both sides facing the same obstacle. Point out any such connection and say which parts look worth pursuing and why.
+
+If the argument reduces a difficult step to a stronger claim, explain what might make that claim easier to prove or why the original obstacle remains. Judge the correctness of the reduction separately from its usefulness.
 
 Read each new module description alongside the descriptions of neighboring modules and compare it with the module’s contents. Would a researcher who needed the result for a different purpose know to look here? Compare the purposes and results of the blind descent test with the standard in [Records](../reference/records.md). Even when the test passes for the chosen purposes, you still need to make that broader judgment.
 
 If a description failed to lead a reader to an element, explain the problem in feedback. Give the description, element and reader’s purpose in `index_reports`.
 
-Check each approach entry and question account against its sources. Verify that the method described is the one the researchers tried and that the work established the results credited to it. Distinguish an obstacle the work demonstrated from a step nobody tried. Check whether the cited elements support the claims.
+Check each approach entry and question account against its sources. Is this the method the researchers tried? Do the cited elements establish the results the text credits to them? Distinguish an obstacle the work demonstrated from a step nobody tried.
 
-Compare the new text with the previous version and any review commentary. If the new text still makes a claim, check that it keeps the hypotheses, range and qualifications the claim needs. Dropping an open premise can make a conditional result sound unconditional.
+Compare the text with its previous version and any review commentary. Check that the claims it retains still have the hypotheses, range and qualifications they need. Dropping an open premise can make a conditional result sound unconditional.
 
-An author can omit material that later work has superseded or that readers can find in a more appropriate place. Flag anything readers still need that they can now find only in the history. Explain what was lost and where readers would look for it.
+An author can omit superseded material or details readers can find in a more appropriate place. Flag anything readers still need that they can now find only in the history. Explain what was lost and where readers would look for it.
 
 If you select the candidate for publication, decide what commentary each approach entry and question account needs. Keep earlier observations that still hold, correct those that are out of date and explain any remaining risk of misunderstanding. A warning about a method may still matter after a change in wording. [Review output](../reference/review-output.md) explains how to record a deliberate decision to leave no commentary.
 
@@ -239,17 +243,19 @@ For a narrower question, check that the account addresses the question as worded
 
 ### Which questions should the research pursue or resolve?
 
-When considering a proposed question, look at the role its subject plays in the problem and what researchers might learn by exploring it. The statement should identify the subject clearly enough that an explorer knows where to begin and a later reader can recognize a duplicate. The grounds should explain why the subject deserves attention.
+**For a proposed question**, consider what researchers could learn by exploring it. The statement should identify the subject clearly enough for an explorer to begin and for a later reader to recognize a duplicate. The grounds should explain why the subject matters to the problem.
 
-A question can simply ask for a better understanding of an important feature of the problem. For instance, an obstacle that several methods encounter can be worth studying long before anyone sees a way around it. The question needn’t specify what the explorer must discover.
+A question can simply ask for a better understanding of an important feature of the problem. For instance, finding out why several methods fail at the same step can be worthwhile long before anyone sees a way past it. The question needn’t specify what the explorer must discover.
 
-Compare open, merged and resolved questions using `question <id>`, `questions --resolved` and the frontier. A more precise question about what would remain open after a proposed resolution may be worth admitting in its own right. Decline duplicates and proposals whose subject doesn’t warrant the attention. If the interest is clear but the subject is too vague, return the proposal for revision. Specify what needs clarification and leave the rewording to a peer.
+Compare open, merged and resolved questions using `question <id>`, `questions --resolved` and the frontier. Decline duplicates and proposals whose subject doesn’t warrant attention. If the interest is clear but the subject is too vague, return the proposal for revision. Specify what needs clarification and leave the rewording to a peer.
 
-For a proposed resolution, compare the account with what the question actually asks. Its grounds may describe hopes that go beyond the question. Check the evidence for the answer, including any proof the peer proposes to replace. A negative answer that covers the full range in question can resolve it. So can a demonstration that its premise fails. One unsuccessful method rarely proves impossibility.
+**For a proposed resolution**, judge the account against the question as worded. Its grounds may describe hopes that go beyond what it asks. Check the evidence for the answer, including any proof the peer proposes to replace. A negative answer covering the full range in question can resolve it. So can showing that a premise of the question fails. The failure of one method rarely proves impossibility.
 
-An exploration can reveal a great deal while leaving the question open. For an open-ended question, identify what the question asks researchers to understand. Explain how far the account provides that understanding and what, if anything, it leaves unexplained. An account can improve on the previous one and still fall short of an answer.
+For an open-ended question, explain what the question asks researchers to understand, how far the account supplies that understanding and what it leaves unexplained. A fruitful exploration can leave the question open.
 
-Once a question has an answer, the further work it suggests needn’t keep the question open. Judge the remaining claims and new proposals on their merits. If the candidate fails to mention useful work that remains, identify it precisely in your reason for the resolution decision so the next researcher can take it up. Only formal settlement of the root or its negation resolves `q0`.
+Further work suggested by an answer needn’t keep the original question open. A sharper question about what remains may be worth admitting in its own right. Judge any remaining claims and new proposals on their merits. If the candidate overlooks useful work that remains, identify it precisely in your reason for the resolution decision so the next researcher can take it up.
+
+Only formal settlement of the root or its negation resolves `q0`.
 
 ### What will readers see after publication?
 
@@ -261,13 +267,13 @@ Withhold any proposed resolution that would lack support in the account readers 
 
 ### Explain the contribution to readers of the log
 
-Write `contribution` for someone reading the log without the rest of the review. Compare what was known before with what the work established, clarified, ruled out or made possible. Distinguish the peer’s additions from the original work.
+Write `contribution` for someone reading the log without the rest of the review. Read the earlier approaches or question account, then explain what the work established, clarified, ruled out or made possible. Distinguish the peer’s additions from the original work.
 
-Read the earlier approaches or question account before judging what changed. If this work reached the same point by the same means, say so. If it revealed a promising possibility, explain what makes it promising even if the authors didn’t pursue it. Put observations a reader needs for a particular entry in the commentary on that entry too.
+Judge an intermediate result by what it changes for the difficulty that prompted the investigation. Extending a calculation can finish a proof if it covers the remaining cases. A longer table that leaves the same difficulty open may still be worth publishing for use in a later argument.
 
-When assessing an intermediate result, explain what effect it has on the difficulty that prompted the work. Extending a calculation might leave that difficulty untouched or settle the last case of a proof. Even a table that extends the known range without explaining the pattern may be worth publishing for use in a later argument. A formalization can expose an error in a written argument or offer a different proof of the same statement.
+For an exploration, explain what researchers can now understand about the subject, even if the question stays open and its bearing on the root remains unclear. For a formalization, explain how the Lean proof compares with the written argument. The formalizer may have exposed a gap or found a different proof.
 
-An exploration can change how another researcher understands the subject even if the question remains open. Explain the insight and what makes a direction look promising, even if the connection to the root is unclear. If you conclude that further work on an approach can’t help, give the evidence and state exactly which possibilities it rules out.
+If the work reached the same point by the same means, say so. If you see a promising lead the authors didn’t pursue, explain why it’s worth following. If you conclude that further work on an approach can’t help, give the evidence and state exactly which possibilities it rules out. Put observations a reader needs for a particular entry in the commentary on that entry too.
 
 ### When the candidate calls an existing verdict into question
 
@@ -287,11 +293,11 @@ Each listing follows the name you give it. Check the statement’s list of proof
 
 Read the arguments themselves, including the premises of any opposing proofs. Check records and question accounts for uses the Lean declarations omit. A search can help locate those passages, but it can’t establish that you’ve found them all. For a contested statement, look for the defective step or mistaken correspondence. If you can’t tell which side fails, explain what remains in doubt.
 
-Suppose a lemma’s proof covers only part of its stated range. One argument may use the lemma only in the cases already proved. Another may rely on it in cases the proof missed. Explain what a narrower lemma would have to say for the first argument and whether anyone has supplied it. The second argument still needs a justification for the missing cases.
+Once a withdrawal takes effect, that proof can no longer settle its statement. Check whether another proof still settles it. Even if the statement is now open, a deduction from it may still be correct. Leave the deduction’s verdict in place unless its own argument is defective.
 
-If both arguments cite the same declaration and you withdraw confirmation of the only proof that settles the lemma, both lose that support. Explain which uses a peer could repair by citing the narrower lemma.
+Suppose two arguments rely on a lemma whose only proof covers just part of the stated range. If you withdraw confirmation of that proof, both arguments lose its support.
 
-Once a withdrawal takes effect, that proof can no longer settle its statement. Check whether another proof still settles it. Even if the statement is now open, a deduction from it may still be correct. Leave the verdict on that deduction in place unless its own argument is defective.
+The first argument may use the lemma only within the proved range. Explain what a narrower lemma would have to say for that argument to work and whether anyone has proved it. If the second argument uses the lemma outside that range, identify the cases that still need justification.
 
 Trace the consequences through the remaining proofs. In feedback and any repair request, explain what each application needs and identify any use you couldn’t assess.
 

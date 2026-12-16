@@ -1,12 +1,10 @@
 # Choose the proof and main theorem
 
-Choose the argument that best explains why `{{root}}` holds. Decide which theorem to put at the center of the paper and how to prove the root. You may see how to derive the root from a theorem the researchers never used for that purpose. If you can supply the derivation, compare that argument with the existing proofs.
+Choose the argument that best explains why `{{root}}` holds. Decide which theorem to put at the center of the paper and how to derive the root from it. Consider the existing proofs alongside any new derivation you can supply from the library.
 
-Every option must meet the standards of a research paper. It must state the result precisely, give an argument a reader can check and credit earlier work.
+Every option must meet the standards of a research paper. State the result precisely, give an argument a reader can check and credit earlier work. Among proofs that meet those standards, give priority to insight, then weigh elegance and brevity.
 
-Among proofs that meet these standards, give priority to insight. Weigh elegance and brevity after insight. A longer proof may reveal more about the objects and explain why the result holds.
-
-For example, one proof might show that the entries in each row of a table rise to a peak and then fall. Another might also explain where the peak occurs and how its position changes from one row to the next. Consider what this extra information helps a reader understand. A stronger conclusion alone tells you little about the insight a proof offers.
+Suppose one proof shows that the entries in each row of a table rise to a peak and then fall. A longer proof might also explain how far the peak can move from one row to the next. That explanation could justify the extra length. A stronger conclusion alone tells you little about what readers will learn from the proof.
 
 Later editors may simplify the proof. They must preserve the statement of the main theorem and still derive the root from it. Your account will guide the writers of the paper and README. Your description of the result and its origins will also appear in the public files.
 
@@ -48,13 +46,13 @@ The program follows references in statements, definitions and proofs. A mention 
 
 Read the account of the whole problem in `canon/questions/q0.md` if it’s available. Look under `canon/approaches/` for earlier attempts at individual statements.
 
-Consider each proof in the first list. What might a reader gain if you led with one of the eligible theorems that proof uses? For each eligible theorem outside those routes, check whether it yields the root, either on its own or with other results in the library. A theorem the research never used to settle the root may still offer the clearest way to explain it.
+Consider each proof in the first list. What might a reader gain if you led with one of the eligible theorems that proof uses? For each eligible theorem outside those routes, check whether it yields the root, either on its own or with other results in the library.
 
 For every route worth serious consideration, work through the main theorem and its definitions in Lean. Read its record and the records of the results the proof depends on. Trace the proof to see what makes the hard step possible and what the argument explains that the root statement leaves unclear.
 
 For a theorem outside the existing routes, check whether it relies on the proof you would replace. If it does, using that theorem to supply the missing proof would make the argument circular. If you can derive the root from it without circularity and the argument offers further insight, include that option.
 
-If you delegate the study of individual routes, give each helper the comparison criteria and relevant files. Use the canon’s names and formulations to explain which results to look for and how they might bear on the root. Ask what each proof reveals, which steps it relies on and what a reader would gain or lose by following it. Check the facts yourself and make the decision.
+If you delegate the study of individual proofs, supply the comparison criteria and relevant files. Use the canon’s names and formulations to explain which results to look for and how they might bear on the root. Ask each helper what the argument reveals, which steps it relies on and what a reader would gain or lose by following it. Check the facts yourself and make the decision.
 
 ## Establish a new derivation
 
@@ -101,7 +99,7 @@ For a replacement proof, start with the new root declaration and trace its depen
 ### Explain the choice
 
 - Set `choice` to the ID of an eligible option. Give the ID of the next best option in `runner_up`, or use `null` if there’s only one option.
-- In `reasons`, explain what readers gain from your choice and why you prefer it to the runner-up and any other options. Several proofs can serve readers well. A difference in what the proofs explain can justify your choice even if you find no fault with the others. The program copies your reasons into `decisions.md` for the user.
+- In `reasons`, explain what readers gain from your choice and why you prefer it to the runner-up and any other options. What one proof explains can justify choosing it even if you find no fault with the others. The program copies your reasons into `decisions.md` for the user.
 - In `sentence`, state the result you chose to present in one sentence for a reader in the field. Make the scope clear even to someone who sees only this sentence. The program uses it in the package README, the registry description and any new listing it adds to the repository README. Omit Lean names and comparisons with other proofs.
 - In `account`, state the result and explain the main difficulty. Show how the key steps establish the main theorem and how the root follows from it. Refer to elements by their Lean names in backticks. The paper team and README writer receive this account in place of the research overview. Describe only the selected proof. Explain the mathematical connections in enough detail for a later writer to recognize the argument even if an editor renames a lemma.
 

@@ -1,10 +1,10 @@
 # do-math
 
-do-math coordinates a team of AI researchers trying to prove or refute a mathematical statement you choose. They develop arguments, review one another’s work and write formal proofs that Lean 4, a proof assistant, can check.
+do-math coordinates a team of AI researchers working to prove or refute a mathematical statement you choose. They develop arguments, review one another’s work and write formal proofs that the Lean 4 proof assistant can check.
 
 You state the problem in words and check that the definitions and theorem in Lean express what you mean. Once you authorize a run, the researchers can work without your supervision. They share their arguments in writing so others can build on a result while the Lean proof is still in progress.
 
-For do-math to count the problem as solved, one proof of the theorem or its negation must meet all three conditions. It must be complete in Lean, use only the allowed axioms and [settle the question](#what-counts-as-established) under the run’s review criteria.
+do-math counts the problem as solved when a single proof of the statement or its negation is complete in Lean, uses only the allowed axioms and [settles the question](#what-counts-as-established) under the run’s review criteria.
 
 You can [check a completed proof](#solved-problems) or [see how the researchers work together](#how-the-research-is-organized) without starting a run. If you have a problem in mind, read [what you’ll be authorizing](#running-do-math) first. The [running guide](docs/do-math/running.md) shows how to use the do-math skill in Claude Code or Codex and how to run the commands yourself.
 
@@ -12,15 +12,15 @@ You can [check a completed proof](#solved-problems) or [see how the researchers 
 
 Each package includes a formal proof and a written account of the investigation. Its README identifies the theorem, the source files you can build and the checks performed on that version. A listing here makes no claim about priority, human refereeing or acceptance by a registry.
 
-The two packages below give different proofs of the same conjecture about parking functions. Suppose $n$ cars arrive one after another at a row of $n$ parking spots. Each car has a preferred spot and takes the first free spot at or beyond it. Several cars can prefer the same spot.
+The two packages below give different proofs of the same conjecture about parking functions. Suppose $n$ cars arrive one after another at a row of $n$ parking spots. Each car has a preferred spot and takes the first free spot at or beyond it. If no such spot is free, the car fails to park.
 
-A sequence of preferences, in order of arrival, is a **parking function** if every car parks. A car’s **displacement** is the distance from its preferred spot to the one it takes.
+Several cars can prefer the same spot. The full sequence of preferences, in order of arrival, is a **parking function** if every car parks. A car’s **displacement** is the distance from its preferred spot to the one it takes.
 
 Fix the number of cars $n ≥ 1$. The largest displacement among the cars ranges from $0$ to $n-1$. For each value $k$ in that range, count the parking functions whose maximum displacement is exactly $k$. Write the counts in a row in order of increasing $k$.
 
 Conjecture 6.5 of Celano, Elder, Hadaway, Harris, Martin, Priestley and Udell (arXiv:2507.07243) says that every such row is **unimodal**. The counts never decrease up to a peak and never increase after it.
 
-- [Unimodality of parking functions by maximum displacement](solved/parking-unimodality/README.md). The proof rules out a decrease followed anywhere later in the row by an increase. See [`Parking.root_unimodal`](solved/parking-unimodality/lean/Parking/Unimodal.lean).
+- [Unimodality of parking functions by maximum displacement](solved/parking-unimodality/README.md). The proof shows that once the count decreases, it can never increase again in the same row. See [`Parking.root_unimodal`](solved/parking-unimodality/lean/Parking/Unimodal.lean).
 - [The staircase of parking functions](solved/parking-staircase/README.md). For $n ≥ 2$, the counts rise strictly and then fall strictly, except for a possible tie between two adjacent maxima. Take the first maximum as the peak. In the row for $n+1$, the peak stays in the same position or moves one place to the right. If it moves, the new row has no tie. [`Parking.staircase` and `Parking.unimodal_via_staircase`](solved/parking-staircase/lean/Staircase/Main.lean) give this stronger result and the original conjecture as a corollary.
 
 ## How to check a result
@@ -56,7 +56,7 @@ The map groups smaller steps together and can omit declarations. For the exact a
 
 In the package’s `lean/` directory, follow the build instructions for [unimodality](solved/parking-unimodality/lean/README.md) or [the staircase](solved/parking-staircase/lean/README.md). Lake, Lean’s build tool, may download dependencies. After `lake build` succeeds, run `lake env lean Check.lean`. Compare the statements and axioms Lean prints with those in the build guide.
 
-Both guides report Lean 4.36.0 and Mathlib 4.36.0. Both list the same axioms, `propext`, `Classical.choice` and `Quot.sound`. They also describe a separate check in which Lean’s kernel replayed an exported proof. In each case, the replay covered an **earlier version** of the library and relied on the compiler to produce a faithful export.
+Both build guides report Lean 4.36.0 and Mathlib 4.36.0 and list the same axioms, `propext`, `Classical.choice` and `Quot.sound`. They also describe a separate check in which Lean’s kernel replayed an exported proof. In each case, the replay covered an **earlier version** of the library and relied on the compiler to produce a faithful export.
 
 ### Read the paper and the research history
 
@@ -64,7 +64,7 @@ The [unimodality paper](solved/parking-unimodality/paper/paper.pdf) presents the
 
 The two packages also document what people checked. For unimodality, the [build guide](solved/parking-unimodality/lean/README.md) reports that nobody had compared the statement in `lean/` with the conjecture by hand. The [registry submission guide](solved/parking-unimodality/palomar/README.md) records a later human comparison using [`palomar/Challenge.lean`](solved/parking-unimodality/palomar/Challenge.lean). For the staircase proof, a reader compared both theorem statements and their definitions with the claims in words. Neither package reports human refereeing of the proofs.
 
-The [research history](solved/parking-unimodality/history/timeline.md) includes approaches the final proof didn’t use. The research runs used earlier versions of do-math. The library was simplified afterward. The following sections describe how a new run works today.
+The [research history](solved/parking-unimodality/history/timeline.md) includes approaches the final proof didn’t use. The runs used earlier versions of do-math, and the library was simplified afterward. The rest of this guide describes how new runs work today.
 
 ## How the research is organized
 
@@ -72,67 +72,65 @@ Each research run, or **instance**, has its own directory and Git repository. A 
 
 Each session begins with the same proposition, called the **root**. Its statement stays fixed in words and in Lean throughout the run. A different proposition requires a new instance.
 
-Researchers in a new conversation need to know what others have established and where the arguments still need work. They share a Lean library and written records of the mathematics. Together, these form the **canon**.
+To share what they’ve learned, the researchers maintain a Lean library and written records of the mathematics. Together, these form the **canon**.
 
-Each public declaration the canon tracks has a written record. The pair forms an **element**. For a theorem, the declaration specifies the objects, assumptions and conclusion. The record explains what the theorem means and can give a complete argument while the Lean proof is still unfinished. A later researcher can refer to that result by name and look up the evidence for it.
+Each public declaration the canon tracks has a written record. The pair forms an **element**. For a theorem, the declaration specifies the objects, assumptions and conclusion. The record explains what the theorem means and can give the full argument while the Lean proof is still unfinished.
 
-Researchers can also state a conjecture in Lean and show what would follow from it. The **frontier** traces the proposed proofs of the root back to the statements each one still needs. A separate **board** shows who’s working on what.
+Researchers can also state a conjecture in Lean and show what would follow from it. The **frontier** traces the proposed proofs of the root back to the statements each proof still needs. A separate **board** shows who’s working on what.
 
 ### Building on earlier work
 
-The frontier shows what the proposed arguments need. A result that nobody has used in those arguments yet may supply a missing step or suggest a different proof. Researchers search the canon before choosing a direction and again before tackling each new piece of mathematics.
+A result outside the frontier may supply a missing step or suggest a different proof. Researchers search the canon before choosing a direction and again before starting each new piece of mathematics.
 
-They use the canon’s mathematical terms, Lean names and formulations in their questions wherever possible. When they don’t yet know the terminology, they can describe the objects and how they relate, then refine the question using what they find.
+They use the canon’s mathematical terms, Lean names and formulations in their questions wherever possible. When the terminology is unfamiliar, they can describe the objects and how they relate, then refine the question using what they find.
 
-A search can miss a connection. Researchers read each answer in full, follow up on the sources and check whether the hypotheses hold in the case they’re studying. They can also look up the methods others have tried, even on a statement that has since been proved. An unsuccessful argument may reveal a difficulty that the eventual proof avoids altogether.
+Researchers read each answer in full, follow the leads back to their sources and check that the hypotheses hold in the case they’re studying. Since a search can miss connections, they also look up earlier approaches to related statements, even after those statements have been proved. An unsuccessful argument may reveal a difficulty that the eventual proof avoids altogether.
 
-Before developing a missing result or method, researchers check the available literature as well. They can build on an existing theorem, extend an unfinished argument or develop new mathematics where the available methods fall short.
+Before developing a missing result or method, researchers check the available literature as well. They build on what applies and develop the mathematics they still need.
 
 ### Finding a way forward
 
-Three of the six roles involve investigating the mathematics and passing the work on for further development and review. Researchers in these roles are called **producers**.
+Researchers in three of the six roles are called **producers**. They pass their work on for further development and review.
 
-In an **attempt**, a researcher sets out to prove or refute the root. After studying what’s already known, the researcher decides where their work could contribute most to that goal. They can pursue an argument on the frontier or devise a new one.
+In an **attempt**, a researcher studies what’s known and chooses the work that could contribute most to proving or refuting the root. A difficult step that several proposed proofs depend on may deserve sustained attention even if nobody knows how to prove it yet. A different line of argument may get closer to a solution by avoiding the step altogether.
 
-If several arguments all stall at the same step, resolving that difficulty may be the most valuable contribution a researcher could make, even if nobody yet knows how to do it. Another approach might avoid the difficulty altogether.
+After proving or refuting an intermediate claim, the researcher returns to the difficulty that prompted it. They can submit the result while continuing the investigation. If that difficulty divides naturally into independent parts, the researcher can finish after solving their part completely, provided they have no advantage over a fresh session in tackling the others.
 
-Proving or refuting an intermediate claim takes the researcher back to the difficulty that prompted it. They can submit the result and keep working. If the difficulty divides naturally into independent parts, solving one part completely can be enough to finish the assignment, provided the researcher has no advantage over a fresh session on the others.
+An attempt can also end unresolved if sustained work on the difficulty and a serious search for alternatives leave no meaningful way forward. The researcher reports what the work ruled out and what remains untried.
 
-An attempt can also end unresolved if sustained work on the difficulty and a serious search for alternatives leave no meaningful way forward. The report explains what the work ruled out and what remains untried.
+An **explorer** takes time to understand the mathematics behind a question. Suppose two methods fail on the same examples. Discovering what those examples have in common might explain why both methods fail. The explorer can finish with that insight even if the question stays open and there’s no obvious application to the root.
 
-An **explorer** studies a question in depth to understand the mathematics behind it. Suppose two methods fail on the same examples. Finding out what those examples have in common might explain why both methods fail, even if the explorer sees no way around the difficulty. That insight can change how everyone sees the problem. An exploration can be complete while the question remains open.
-
-A **formalizer** works out a Lean proof of a result the researchers have already established. Formalizing the argument can uncover a gap, require a new lemma or suggest an entirely different proof. The formalizer can change the argument but must prove the exact statement assigned. Researchers can also supply complete Lean proofs during an attempt.
+A **formalizer** works out a Lean proof of a result the researchers have already established. Formalizing the argument can expose a gap, require a new lemma or suggest a different proof. The formalizer can change the argument but must prove the exact statement assigned. Researchers can also supply complete Lean proofs during an attempt.
 
 ### From an investigation to a publication
 
-A producer keeps a report and supporting files with the arguments, computations, sources and unfinished work. If the conversation fills up, a new session in the same role can continue the task from those files. Once the investigation ends, the runner passes the work on. It tracks the contribution from investigation through review and publication in a **pipeline**.
+A producer keeps a report and supporting files with the arguments, computations, sources and unfinished work. If the conversation fills up, a new session in the same role can continue from those files. The runner tracks the contribution through investigation, review and publication in a **pipeline**.
 
-1. A **peer** works through the mathematics independently and develops the ideas further. The peer might complete an unfinished argument or recognize a useful consequence in a passing observation. The peer brings the results and useful unfinished work together in a **candidate**, a proposed change to the canon. An independent examiner challenges the proposal while the peer can still revise it. This examination is advisory.
-2. A **reviewer** compares a frozen copy of the candidate with the original work. The reviewer checks the mathematics, including whether each record accurately describes the corresponding Lean declaration, and obtains two independent reports, one from Claude Opus and one from GPT-6.2-Sol. After weighing both reports against the evidence, the reviewer judges the claims and decides whether to publish the candidate. The reviewer can decline a proposed replacement proof while approving the rest.
+1. A **peer** works through the mathematics independently and develops the ideas further. They might complete an argument or recognize a useful consequence in a passing observation. The peer gathers the results and useful unfinished work in a **candidate**, a proposed change to the canon. An independent examiner checks it while the peer can still revise it. This examination is advisory.
+2. A **reviewer** compares a frozen copy of the candidate with the original work. They check the mathematics and compare the records with the Lean declarations. They also obtain two independent reports, one from Claude Opus and one from GPT-6.2-Sol. The reviewer weighs both reports against the evidence, judges the claims and decides whether to publish. They can decline a replacement proof while approving the rest.
 3. For **publication**, the runner checks the selected work against the current library. It builds the library if the Lean files change or a proof is replaced, then commits the changes and judgments locally.
 
-A publication can preserve useful work even when a proof needs improvement. If the reviewer finds a gap, they explain what’s missing. They may find a way to supply the missing argument themselves. If that argument is essential, they still have to judge the proof as submitted.
+A publication can preserve useful work even when a proof needs improvement. When reviewers find a gap, they explain what’s missing and judge the proof as submitted, even if they know how to fill the gap themselves.
 
-Whether to ask a peer for repairs depends on what another round of work and review could accomplish. Once a peer has made a repair, only a serious outstanding defect warrants another round.
+Whether to ask a peer for repairs depends on what another round of work and review could accomplish. After one round of repairs, only a serious outstanding defect warrants another.
 
 A producer can also submit a finished part while the investigation continues. If the runner accepts the submission, that part gets its own peer and review. The runner waits for all such submissions and any follow-up work to finish before launching the peer for the whole investigation. The wait uses no session slot. That peer can then check what entered the canon and develop the remaining work.
 
 ### Coordinating concurrent work
 
-A researcher who chooses a direction for an attempt posts the objective and current investigation on the board before beginning research. Peers also describe the contributions they take on. A post reserves nothing. Two researchers can take different approaches to the same difficulty. Conversely, two researchers pursuing different goals may be about to prove the same lemma.
+Once a researcher chooses a direction for an attempt, they post their objective and current investigation on the board before beginning research. Peers also describe their work there.
 
-Researchers check the board and recent publications at the outset, as they work and before they submit. Producers who continue after a submission follow its progress. When comparing plans or sharing evidence could prevent duplication or a mistake, researchers can contact one another directly. Reviewers remain responsible for their own judgments.
+Posting an entry doesn’t reserve the problem. Two researchers can take different approaches to the same difficulty, while researchers pursuing different goals may be about to prove the same lemma.
 
-A message can arrive too late, and another publication can change the library after the last check. The runner can publish the parts of a candidate that stand on their own and send conflicting changes to a peer for reconciliation and fresh review. Reconciling a conflict alone doesn’t count as a repair.
+Researchers check the board and recent publications as they begin, while they work and before they submit. Producers who continue after a submission follow its progress. When comparing plans or sharing evidence could prevent duplication or a mistake, researchers can contact one another directly. Reviewers judge the evidence independently.
 
-In the meantime, a published account can credit a proof the runner deferred. [Check what entered the library](docs/do-math/running.md#read-the-research) before relying on that account.
+Another publication can change the library after the last check. If the changes conflict, the runner can publish part of the candidate and send the rest to a peer for reconciliation and a fresh review. Resolving a conflict alone doesn’t count as a repair.
+
+For example, the runner may publish an account of a question while deferring a proof the account cites. [Check what entered the library](docs/do-math/running.md#read-the-research) before relying on that account.
 
 ### Keeping the library usable
 
-The **organizer** helps researchers work together and build on what the team has learned. By studying the investigation as a whole, the organizer can spot connections between separate lines of work and put the researchers in touch.
-
-The organizer maintains the index and writes an account of the whole problem. Once the runner publishes the first account, each new session receives the latest version. It explains where the main difficulties lie and what the researchers have learned by approaching them in different ways.
+The **organizer** studies the research as a whole, maintains the index and puts researchers in touch when one investigation could benefit another. The organizer also writes an account of the problem that explains where the main difficulties lie and what the researchers have learned by approaching them in different ways. Once the runner publishes the first account, each new session receives the latest version.
 
 The organizer can rearrange modules, merge equivalent questions and make reusable private lemmas public. When two formulations agree, the organizer can prove that agreement and use it to transfer a formal proof from one to the other. Newly public lemmas and proofs of agreement need records and complete Lean proofs using only the allowed axioms.
 
@@ -140,11 +138,9 @@ An independent examiner studies the research before seeing the organizer’s pro
 
 ### Following a question
 
-A question can ask for a definite answer or invite a better understanding of a phenomenon. The question `q0` concerns the whole problem. A peer can propose a narrower question for review, and the operator can add one directly. The question says what to investigate. Its accompanying explanation tells researchers why the subject matters.
+The question `q0` concerns the whole problem. A peer can propose a narrower question for review, and the **operator**, the assistant working with you, can add one directly. Each question describes what to investigate and why it matters. It can ask for a definite answer or invite a closer look at a phenomenon.
 
-Explorers normally take turns on an open question. Once an explorer takes a question or receives it as an assignment, others wait until that investigation releases its hold. If the organizer merges two questions already under investigation, both explorations keep their hold.
-
-An explorer who submits part of the work keeps the question. Even after the exploration ends, the next explorer may have to wait for publication.
+Explorers normally take turns on a question so each can build on what the previous one learned. Once an explorer takes a question or receives it as an assignment, the investigation holds it through peer work and review. Submitting a part separately leaves the question with the exploration. If the organizer merges two questions already under investigation, both explorations keep their holds.
 
 The peer responsible for the whole exploration reports the findings in one of two places.
 
@@ -168,7 +164,7 @@ A reviewer can confirm that a deduction is correct even when it depends on an un
 * **The argument could be simpler.** The reviewer must identify where and how to simplify it. The reviewer needn’t carry out the improvement, but a general hope of finding a simpler proof is insufficient.
 * **A large computation leaves part of the argument unexplained.** The researchers establish a step in their own proof solely by extensive computation without explaining why the result holds.
 
-For a finite check, look for the range, arithmetic, code and output in the record and supporting files. They may show that a calculation is correct while leaving the mathematical result unexplained. Checking a finite range can complete an argument that already covers all the other cases. The same check on its own establishes only what happens within that range.
+An exact calculation can finish a proof if another argument covers every case outside the range checked. On its own it establishes the result only within that range. Look for the range, arithmetic, code and output in the record and supporting files. They may establish that the computation is correct while leaving the pattern in the values unexplained.
 
 When an argument draws on a published theorem, check what the source establishes, how the theorem is stated, why its hypotheses hold and how the argument uses it. Even if the published proof relies on extensive computation, a reviewer can accept the theorem or a faithful Lean formalization of that computation.
 
@@ -203,7 +199,7 @@ A proof that uses `sorry` depends on `sorryAx`, which do-math always disallows. 
 
 To find settled statements that still need formalization, the runner traces proposed proofs of the root back to their premises. If the negation of the root is settled, the runner also follows proofs of that negation.
 
-A statement is ready for a formalizer as soon as one of the proofs that settles it draws only on formally settled premises from the canon. For each premise, the formalizer may need to use a different declaration from the one the argument cites.
+One of these statements is ready for a formalizer when at least one proof settles it using only formally settled premises from the canon. For each premise, the formalizer may need to use a different declaration from the one the argument cites.
 
 When a candidate offers a complete Lean proof, the reviewer requests a build in the review session and checks the reported axioms. This applies even to a replacement the reviewer intends to decline. Both verification and publication can reuse compiled dependencies. Repeating a check can return an earlier build even after a change to the Lean environment.
 
@@ -249,11 +245,11 @@ Once a formal proof settles the root or its negation, you can [produce a paper](
 
 Before starting a run, consider what the researchers can access and what their work could cost. Sessions use your authenticated Claude Code and Codex accounts. They can read files and run commands unattended with your account’s permissions, including outside the instance directory. Providers receive prompts and material sent back to the model, including tool output. Web searches and external tools can send data to other services.
 
-**There is no overall limit on time, launches or spending.** A limit on concurrent sessions controls how much work runs at once. Reported usage can omit costs.
+**There is no overall limit on time, launches or spending.** Limiting the number of concurrent sessions controls how much work runs at once. Reported usage can omit costs.
 
 For a new problem, clone this repository and follow the [running guide](docs/do-math/running.md). It covers Python, Git, Lean, both command-line clients, the literature server enabled by default and the resources you’ll need for concurrent work.
 
-You can follow the manual example or ask Claude Code or Codex to use the do-math skill. In that conversation, the assistant acts as the **operator**. It prepares the statement with you and launches a detached runner once you confirm the proposition and authorize unattended use. You can also give the operator instructions for future sessions or ask it to submit earlier work for review.
+You can follow the manual example or ask Claude Code or Codex to use the do-math skill. As the operator, the assistant prepares the statement with you and launches a detached runner once you confirm the proposition and authorize unattended use. You can also give the operator instructions for future sessions or ask it to submit earlier work for review.
 
 The runner can keep working after the conversation ends. You can [pause new sessions and turns or wind down the run](docs/do-math/running.md#pause-or-end-a-run). Winding down can leave the problem open. A formal solution can also arrive while the runner still has work to process.
 
@@ -263,7 +259,9 @@ Keep an existing instance with the version of do-math that created it. The [arch
 
 The [operator entry point](.claude/skills/do-math/SKILL.md) links to the procedures for starting and managing an instance. The [role guides](.claude/skills/do-math/roles/) and [references](.claude/skills/do-math/reference/) tell researchers how to carry out their assignments. The [runtime](.claude/skills/do-math/runtime/) implements those procedures. Codex uses a generated copy under `.agents/skills/do-math/`.
 
-The [runtime tests](.claude/skills/do-math/runtime/tests/) use scripted sessions and a stand-in compiler. They show how the runner responds to a given verdict or build result. They can’t establish how a real model will reason or whether Lean will produce that result. To run one test module, use `python -m unittest tests.test_canon` from the runtime directory.
+The [runtime tests](.claude/skills/do-math/runtime/tests/) use scripted sessions to check how the runner responds to particular decisions. They can’t predict how a model will reason about a new problem. To run one test module, use `python -m unittest tests.test_canon` from the runtime directory.
+
+Most compilation tests use a stand-in compiler. [The formal proof tests](.claude/skills/do-math/runtime/tests/test_formal.py) also check real builds and axiom reports when they can find Lean 4.36.0. You can set `DO_MATH_TEST_LEAN` to the path of that version’s Lean executable.
 
 The [December research agreement](docs/do-math/research-redesign.md) records earlier decisions about research, review and concurrent publication. The [Lean library design](docs/do-math/lean-canon-design.md) and [verification record](docs/do-math/lean-canon-verification.md) describe an earlier stage. The recorded end-to-end run used real Lean and a single Claude model. It covered only some of today’s roles.
 

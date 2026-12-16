@@ -1,10 +1,10 @@
 # Retaining your work
 
-Keep your results together with the evidence behind them. Another researcher should be able to pick up your work, understand what you’ve learned and decide where to go next.
+Keep your results with the evidence behind them so another researcher can check what you’ve learned and pick up where you left off.
 
-**As a producer**, keep your report in `output/report.md` once research begins. Other researchers can find it through canon search while you work. If someone takes over, they start with the latest available report and the files you leave. When you finish, a peer studies the whole investigation and develops the contribution for publication.
+**As a producer**, start `output/report.md` when research begins. Other researchers can find it through canon search while you work. If someone takes over, they start with the latest available report and the files you leave.
 
-You can also submit a finished part while you keep working. If the runner accepts your submission, a separate peer develops that part from the copy you send. The peer responsible for the whole task checks the outcome of each submission and takes up the remaining work.
+When you finish, a peer studies the whole investigation and develops the contribution for publication. You can also submit a finished part while you keep working. If the runner accepts the submission, a separate peer develops that part from the copy you send. The peer responsible for the whole task checks the outcome of each submission and takes up the remaining work.
 
 **As a peer**, keep your own report in `work/report.md` and the candidate in `output/`. To trace a producer’s request, see [Following a submission](#following-a-submission). For your own work, see [how to answer the runner](#continuing-an-attempt-exploration-formalization-or-peer-session) and [how to hand over](#handing-a-task-over-to-a-new-session).
 
@@ -12,13 +12,14 @@ You can also submit a finished part while you keep working. If the runner accept
 
 If you’re still deciding whether to start an attempt or which question to explore, keep your notes under `work/`. If you leave `output/report.md`, your successor loses the option of [ending before research starts](#ending-before-research-starts).
 
-Once you take on work as a producer, use `output/report.md` to keep an up-to-date account of the entire task. State your results and their limits in the report itself. Researchers searching unpublished work can find the report, but they won’t see your notebook, scratch files or conversation. Once your pipeline ends, new searches of work in progress no longer include the report.
+Once you take on work as a producer, keep `output/report.md` up to date for the whole task. State your results and their limits in the report itself. Searches of work in progress leave out your notebook, scratch files and conversation. Once your pipeline ends, they also omit the report.
 
-If `task.continues` lists earlier sessions, follow [Taking a task over](taking-over.md) before beginning your own research. Preserve the report you inherited before revising it. Put the full argument and the passages needed to continue in your own numbered file under `output/notebook/`. Leave earlier entries intact. Keep the report concise and point readers to the details in the notebook.
+Make each argument available in full. For a finished proof, the report can direct readers to the exact passage in a supporting file. For an unfinished argument, give your successor the reasoning up to the open step.
 
-### What to include
+* **In the first session**, include that reasoning in the report itself.
+* **If `task.continues` lists earlier sessions**, follow [Taking over an unfinished task](taking-over.md) before beginning your own research. Preserve the report you inherited before revising it. Leave earlier notebook entries intact. Put your full argument and any passages needed to continue in your own numbered file under `output/notebook/` and point to it from the report.
 
-Use these sections to explain where the investigation stands. Give each argument in full, either here or in supporting files. When the details are elsewhere, use the report to direct readers to the exact passages. A researcher can follow a reference to a finished proof. Someone continuing an unfinished argument needs the reasoning up to the open step in the handover itself.
+### What to include in each section
 
 | Section | What the next reader needs |
 |---|---|
@@ -30,11 +31,11 @@ Use these sections to explain where the investigation stands. Give each argument
 | Remaining work and artifacts | Identify what remains to be proved or checked. If you see a promising next step, explain what you’d try and why. Include leads you didn’t pursue and how someone could assess them. Give the locations of supporting files, search answers and any submitted parts. |
 | Where the index did not lead | If a description failed to lead you to an element you later found another way, name the folder or module and the element. Explain what you were looking for in the terms you used at the time. Otherwise, omit this section. |
 
-A reader deciding whether to revisit an approach needs to know what you actually ruled out. For a counterexample, show that it satisfies the assumptions and violates the conclusion. If you needed the claim only in certain cases, explain whether the counterexample falls within that range.
+Distinguish an obstacle you demonstrated from a step you left untried. For a counterexample, show that it satisfies the hypotheses and violates the conclusion. If you needed the claim only in certain cases, explain whether the counterexample falls within that range.
 
-If you couldn’t derive the conclusion, show how far you got and where someone could continue. If the argument recovered a known result, identify the result and explain what, if anything, the argument adds.
+If you couldn’t derive the conclusion, show how far you got and where someone could continue. If you recovered a known result, identify it and explain what your argument adds.
 
-Even an observation you made in passing can deserve a place in the canon. Give your peer enough to explain what you noticed, how you checked it and why it might matter. A lead you didn’t follow may be just what another researcher needs.
+Include useful observations even if you made them in passing. Give your peer enough evidence to explain what you noticed, how you checked it and why it might matter.
 
 ### Keep the evidence with the work
 
@@ -63,9 +64,11 @@ Your peer decides how to present the results in the canon, writes the records an
 
 Consider a separate submission when others could use a result before you finish the investigation. They can already find your report, but they can’t rely on the result as a shared premise until it enters the canon.
 
-Choose a part that a peer can assess and develop independently. A lemma with its proof, a reusable definition or a counterexample might stand on its own. Even an unfinished argument can qualify if you’ve finished investigating it and can explain exactly how far you got. Keep anything you’re still revising with you.
+Choose a part that a peer can assess and develop independently. Even an unfinished argument can qualify if you’ve finished investigating it and can explain exactly how far you got. Keep anything you’re still revising with you.
 
-If you’ve taken over a task, first finish the handover checks and trace any earlier submissions. A correction in another session’s files can change what’s ready to send.
+If you’ve taken over a task, finish the handover checks and trace any earlier submissions first. A correction in another session’s files can change what’s ready to send.
+
+Only one direct submission can be pending or active at a time across the whole task. Once its pipeline ends, you can send another part even if a peer is still repairing the first part or reconciling a conflict.
 
 ### Prepare a copy the peer can use on its own
 
@@ -83,15 +86,13 @@ Replace `<folder>` in `commands.submit` with the folder path. On success, the co
 
 If the command refuses the folder, correct the reported problem before trying again. If it names an earlier request or pipeline, [follow that submission](#following-a-submission) first.
 
-Across the whole task, only one direct submission can be pending or active at a time. Once that submission’s pipeline ends, you can send another part even if a peer is still repairing the first part or reconciling a conflict.
-
 When the command returns a `request` path, record the request filename, submitting session, date, scope and declarations in your own report. Keep the evidence for this part with the rest of your work. If the runner refuses the copy, the peer responsible for the whole task will still need that material.
 
-You can continue your investigation without waiting for the submission to finish. Submitting a part leaves your objective, board entry and any question you hold intact. If you submitted an intermediate result, consider what it lets you do next in the investigation.
+You can continue your investigation without waiting for the submission to finish. Your objective, board entry and any question you hold stay with the task.
 
 ### Following a submission
 
-A successful command tells you that a copy exists. To find out what happened to it, check whether the runner created a pipeline for the copy. Follow that pipeline through review and any repairs or reconciliation. Even if the original submission led to no publication, a later repair may have supplied the result.
+Check whether the runner created a pipeline for the copy. Follow that pipeline through review and any repairs or reconciliation. Even if the original submission led to no publication, a later repair may have supplied the result.
 
 As a producer, check `commands.updates` while you continue working and again before finishing or handing over the task. Look for messages, related publications and work on the submitted part. Your searches of unpublished work omit parts that you or a predecessor submitted directly to a peer.
 
@@ -129,9 +130,9 @@ Compare the description and any question account with the declarations and recor
 
 Check the verdict too. A reviewer can confirm a proof and still withhold acceptance pending improvement. You can use the proof once it’s published. While the hold stands, settlement requires another accepted proof with settled premises.
 
-Use the published names and modules. Your peer may have changed them. If your Lean checkout predates a result you need, [check out a fresh copy](lean.md), transfer your edits and rebuild.
+Your peer may have changed the names or modules. Use the published declarations in place of duplicates in the Lean files you pass on. If your checkout predates a result you need, [check out a fresh copy](lean.md), transfer your edits and rebuild.
 
-Preserve the original evidence and any corrections. Include work that didn’t enter the canon and the reasons the reviewer gave. Tell the peer for the whole task which results have been published. Use the declarations now in the canon in place of any duplicates in the Lean files you pass on.
+Tell the peer for the whole task which results have been published. Preserve the original evidence and any corrections, including work that didn’t enter the canon and the reasons the reviewer gave.
 
 #### Who can act on a correction?
 
@@ -149,7 +150,7 @@ You can end your investigation without waiting. Give the submission’s last kno
 
 When you’ve completed the work your role calls for or have grounds to end it unresolved, bring your report and files up to date. Compare the finished report with the latest messages and publications while you can still correct it. Alert any researcher who could use a correction and leave the evidence in the report. You may have no further turn.
 
-The **outcome** tells your peer where the investigation ended. The **end decision** answers the runner’s request to decide whether to finish. You can write the outcome before you receive a request. Write the decision only in response to one.
+The **outcome** tells your peer where the investigation ended. You can write it before the runner asks whether you’ve finished. The **end decision** tells the runner whether to close the task or hand it over. Write it only in response to a request.
 
 Write your own `output/outcome.json` for this session. Omit `disposition` and `availability`. If nothing remains to be done, use an empty array for `remaining`.
 
@@ -165,19 +166,19 @@ Open the files yourself and check that a reader can reconstruct the argument and
 
 ### If you resume work after writing an outcome
 
-Update `output/report.md` as you resume research. If a turn begins with an ordinary request to reconsider and you’re interrupted, the runner can use your earlier outcome to send the work straight to a peer.
+Update `output/report.md` as you resume research. If the runner asks you to reconsider whether to finish and you’re interrupted on that turn, it may send your work straight to a peer.
 
-Suppose the preceding turn ended successfully with your report and a normal outcome you wrote on that turn. The runner checks `output/` for later changes. If nothing there has a modification time later than the request, the runner can treat your outcome as final. An outcome identical to a predecessor’s counts as inherited and doesn’t qualify.
+For that to happen, the preceding turn must have ended successfully with a report and a normal outcome you wrote on that turn. An outcome identical to a predecessor’s counts as inherited and doesn’t qualify.
 
-This check can miss work saved only under `work/`, a submission request or copies that preserve old timestamps.
+The runner can treat that outcome as final if neither `output/` nor anything in it has a modification time later than the request. The check can miss work saved only under `work/`, a submission request or copies that preserve old timestamps.
 
-Once the runner issues a warning about space, the earlier outcome no longer suffices. If the conversation fills up before you leave a valid decision, a new session takes over. Other interruptions normally pass the retained work to a successor too. Cancellation by the operator can send the work directly to a peer. None of these events establishes a mathematical conclusion.
+Once the runner issues a warning about space, the earlier outcome no longer suffices. If the conversation fills up before you leave a valid decision, a new session takes over. Other interruptions normally pass the retained work to a successor too. Cancellation by the operator can send the work directly to a peer.
 
 ## Ending before research starts
 
 The `no_research` outcome closes the task without sending it to a peer. You can use it only while you’re still assessing possible work for an attempt or choosing a question to explore. Check what happened over the **whole task**, including earlier sessions.
 
-Reading the canon and board to decide what’s available can be part of that assessment. Developing or testing an idea counts as research. That includes investigating a counterexample, running a mathematical computation or writing your own definitions and statements in Lean. Preserve that work for a peer even if it yielded no result and nobody wrote a report.
+Reading the canon and board to see what’s available can be part of that assessment. Once you start developing or testing an idea, you’ve begun research. That includes investigating a counterexample, running a mathematical computation or writing your own definitions and statements in Lean. Preserve that work for a peer even if it yielded no result and nobody wrote a report.
 
 A board description rules out this option. So does a question the runner assigned or an explorer took on this task. Check the folders in `task.continues`. If any contains `output/report.md`, you can’t use this option. Even if you find no report, check the work itself to see whether research began.
 

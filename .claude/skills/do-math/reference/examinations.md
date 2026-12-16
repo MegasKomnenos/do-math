@@ -1,6 +1,6 @@
 # Examinations in a fresh conversation
 
-A peer or organizer asks an independent reader to look for problems while there’s still time to revise the proposal. In this **advisory examination**, someone seeing the work for the first time may spot an unstated assumption, a discrepancy between a proof and its record or a result that the proposal overlooks. The author investigates the objections and decides what to change.
+A peer or organizer commissions an **advisory examination** while the proposal can still change. A fresh reader may spot an unstated assumption, a discrepancy between a proof and its record or a result the proposal overlooks. The author investigates the objections and decides what to revise.
 
 An **official review** judges a frozen candidate or investigates work already in the canon. The lead reviewer and two sub-reviewers each examine the entire assignment independently. The lead reviewer weighs the evidence and decides what others can rely on.
 
@@ -14,12 +14,12 @@ Both commands wait for a report. If the wait ends early, see [Waiting, interrupt
 
 ## Before submitting a peer or organizer proposal
 
-Commission an independent examination once the proposal is substantially complete. Every peer assignment needs one, including intake, repair and reconciliation. An organizer needs one even when proposing no edits. You decide how to respond to the findings.
+Commission the examination once the proposal is substantially complete. Every peer assignment needs one, including intake, repair and reconciliation. An organizer needs one even when proposing no edits.
 
 * **As a peer**, develop the mathematics, assemble the texts and prepare the candidate. Make sure preparation succeeds before requesting the examination.
 * **As an organizer**, follow [Organizer output](organizer-output.md) to put the proposal in `output/`. Prepare any change to the canon with `organization.json` in place. If you’re submitting only a decision, no preparation is needed.
 
-The command `commands.examine` looks for a peer’s `change.json` or an organizer’s `organization.json`. It doesn’t check whether preparation succeeded or the proposal is complete. Before running it, check what the examiner will actually see. Without a completed examination, your output can’t pass the final check. You can still hand the task over if the runner warns that the conversation is nearly full.
+Before running `commands.examine`, check what the examiner will see. The command looks for a peer’s `change.json` or an organizer’s `organization.json`. It doesn’t check whether preparation succeeded or the proposal is complete. Your output needs a completed examination to pass the final check. You can still hand over unfinished work if the runner warns that the conversation is nearly full.
 
 ### When you continue a task
 
@@ -43,9 +43,11 @@ Identify the sources the examiner needs. Share the terms, full names of definiti
 
 Describe the claims without including your verdict, your suspicions or a list of checks to perform. The examiner can pursue any issue in your contribution. You and the official reviewer remain responsible for comparing the whole candidate with the original work.
 
-**For an organizer’s proposal**, the examiner first studies the research independently and reports what a new researcher needs to understand. That account can reveal an omission even if every sentence in your proposal is accurate. Only after receiving the account does the command show the examiner your proposal and any briefing, in the same conversation. The examiner checks how well your account of the whole problem reflects the research and examines the rest of the proposal, including changes to the library, its descriptions and the questions.
+**For an organizer’s proposal**, the examiner first studies the research independently and reports what a new researcher needs to understand. That account can reveal an omission even if every sentence in your proposal is accurate.
 
-Include a briefing if the examiner needs later user instructions or additional context for the proposal. The examiner sees it only at this second stage. Leave the examiner free to judge what deserves attention.
+On the next turn of the same conversation, the examiner sees your proposal and any briefing. Include a briefing if you have later user instructions to pass on or the proposal needs additional context. Leave the examiner free to judge what deserves attention.
+
+The examiner compares your account of the whole problem with the research and checks the rest of the proposal, including changes to the library, its descriptions and the questions.
 
 ### Run the examination
 
@@ -116,7 +118,7 @@ Otherwise, use `commands.subreview` from `input.json` for that model. Replace th
 
 Keep the default effort from `end_check.effort` in `launch.json`. The command runs only the model you name.
 
-The reader works in a numbered subfolder. Look for `examination.json` and `report.md` directly in the folder you passed to `--folder`. The command records its status and the details of each attempt in `examination.json`. It saves the reader’s final message in `report.md`.
+The reader works in a numbered subfolder. Look for the results directly in the folder you passed to `--folder`. The command records its status and the details of each attempt in `examination.json`. It saves the reader’s final message in `report.md`.
 
 Check both reports against the frozen candidate or comprehensive assignment and any intervening publications. Verify the models, effort and coverage yourself. The command can’t ensure that both readers examined the entire assignment.
 
@@ -144,12 +146,10 @@ For a completed examination, `--resume` returns the existing result. After an in
 
 ### Recover an official sub-review
 
-Once the command has ended, repeat `commands.subreview` with the same folder, model and briefing to continue an interrupted call or retry a failed attempt in this session. A completed call returns the saved report. Use a new folder if you need to change the briefing or the completed report leaves part of the assignment unexamined.
+**In the same session**, wait until the original command has ended. Repeat `commands.subreview` with the same folder, model and briefing to continue an interrupted call or retry a failed one. A completed call returns the saved report. Use a new folder if you need to change the briefing or the completed report leaves part of the assignment unexamined.
 
-If you’ve taken over from another reviewer, check the earlier reports against your assignment. For native delegation, look for the saved final message or recover it from the earlier conversation. For `commands.subreview`, open `examination.json` in the folder the earlier reviewer passed to `--folder`. If the status is `completed`, read `report.md` there.
+**If you’ve taken over from another reviewer**, check the earlier reports against your assignment. For native delegation, look for the saved final message or recover it from the earlier conversation. For `commands.subreview`, open `examination.json` in the folder the earlier reviewer passed to `--folder`. If the status is `completed`, read `report.md` there. Commission any missing review in a fresh folder under your own `work/`.
 
-Commission any missing review in a fresh folder under your own `work/`.
+If a native tool failed to return a report, recover or repeat that review with the required model and effort. Whichever method you use, keep any completed report from the other reader.
 
-If a native tool failed to return a report, recover or repeat that review with the required model and effort.
-
-Whichever method you used, keep any completed report from the other reader. If either report remains unavailable, say which one is missing and why in `work/report.md`. Leave the assessment unfinished. A passing file check can’t supply the missing judgment.
+If either report remains unavailable, say which one is missing and why in `work/report.md`. Leave the assessment unfinished even if the files would pass the check.

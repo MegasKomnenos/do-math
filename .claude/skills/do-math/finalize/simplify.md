@@ -35,11 +35,11 @@ Report any other improvement that requires changes elsewhere. If you need a new 
 
 ## Simplify and build
 
-Check what the library already provides. An existing theorem may save a long calculation. A better formulation of a lemma may spare everyone who uses it the same conversion. If several cases repeat the same argument, look for a way to prove them together. Remove needless assumptions, dependencies and computation while keeping the generality the proof uses.
-
-Explain a difficult step even if automation can check it in one line. A named inequality may make the reason for a numerical bound easier to see. Replace comments about the research process with any mathematical explanation readers need.
-
 Before editing, read the Lean reference below and save a copy of your modules outside `lean/` and `output/`. Work in `lean/`. Within the limits above, you may restate, combine, rename, move or delete declarations outside `interface`. You may also make them private. If you add a module, put it in a folder that already contains a module of your part. Name it for its subject.
+
+Check what the library already provides. An existing theorem may save a long calculation. A different formulation of a lemma may spare everyone who uses it the same conversion. If several cases repeat the same argument, look for a way to prove them together. Remove unnecessary assumptions, dependencies and computation while keeping the generality the proof uses.
+
+Explain difficult steps even when automation checks them in one line. For example, naming the inequality that gives a numerical bound can help readers see why it holds. Replace comments about the research process with any mathematical explanation readers need.
 
 Consider what readers should find among the public results. A helper that breaks up a single proof and has no uses outside the module can often be private. The record for the public theorem must then explain the helper’s argument too, since the paper’s writers won’t receive a separate record for it.
 

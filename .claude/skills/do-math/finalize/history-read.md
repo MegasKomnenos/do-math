@@ -13,11 +13,9 @@ Read `entries.json` in full. The timeline presents changes to the shared library
   "record": "knowledge/changes/<id>/change.json"}]
 ```
 
-The writer supplied `text` and `list`. The program supplies the event number, the date if known, the origin of the work (`by`) and the archive path (`record`). When a reviewer refers to a proof by version number, the program can also supply the version in place when the finding was published (`versions_at_publication`).
+The writer supplied `text` and `list`. The program supplies the event number, date if known, origin of the work (`by`) and archive path (`record`). For a finding about a numbered proof version, the program can also supply the version in place at publication (`versions_at_publication`).
 
-You don’t have the writer’s ledger. Check the entry against the archive yourself.
-
-For each entry, open `archive/<record>`. A path under `knowledge/` identifies a publication. Read every file in that folder. The folder can contain both a proposal and the decision about it. Use the filename in `record` to tell which event the entry covers.
+Check each entry against `archive/<record>`. You don’t have the writer’s ledger. For a publication, the path starts with `knowledge/`. Read every file in that folder. It can contain both a proposal and the decision about it, so use the filename in `record` to tell which event the entry covers.
 
 * For `change.json`, check which parts of the reviewed proposal entered the library.
 * An entry pointing to `assessment.json` covers a separate review of published proofs.
@@ -32,7 +30,7 @@ In the archived files, `<account>` may stand for the account name or the name of
 
 ## Check attribution and publication
 
-Use `by` to check where the work came from, when known. Distinguish the researcher’s aim from what they achieved.
+Use `by` to identify the source of the work where possible. Distinguish what the researcher set out to do from what they achieved.
 
 * In an `attempt`, a researcher worked toward a proof or refutation of the original proposition, possibly by tackling one part of the problem.
 * In an `explore` session, a researcher investigated the mathematics behind a question. The exploration could yield an insight and leave the question open.
@@ -40,14 +38,16 @@ Use `by` to check where the work came from, when known. Distinguish the research
 
 A peer developed the work for publication and a reviewer assessed it. The organizer maintained the library and the account of the whole problem. The operator is the agent helping the user run the research.
 
-When `by` is `submission`, check who submitted the work and who did it. The two can differ. Read the fields of the `submission` object together in `provenance.json`.
+When `by` is `submission`, check who submitted the work and who did it. Read the fields of the `submission` object together in `provenance.json`.
 
 - With `by: operator`, the operator submitted the work. A researcher may have done it.
 - If `role` is `attempt`, `explore` or `formalizer`, a researcher in that role submitted part of the work while continuing the investigation.
 - With `role: review`, a reviewer requested repairs. If you see `submission.reconciliation` too, the peer also had to resolve a conflict with intervening work.
 - With `role: reconciliation`, the conflict itself prompted the submission. In this case, `repair: true` means the deferred work was itself a repair.
 
-For a reviewed change, start with the additions and replacements in `applied.json`. Check `withheld` in `applied.json` before relying on the title, description or assessment. These texts can cover material the program deferred because of another publication. A peer can reconcile the deferred work with intervening changes and submit it for review again. Only a later publication can show whether that work eventually entered the library.
+### What actually entered the library?
+
+For a reviewed change, start with the additions and replacements in `applied.json`. Check `withheld` before relying on the title, description or assessment. These texts can cover material deferred because of another publication. A peer can reconcile that work with intervening changes and submit it for review again. Only a later publication can show whether the work eventually entered the library.
 
 In `assessment.json`, match the entries in `elements` by name. Check `correct` and `accepted` separately. The reviewer can confirm a proof without accepting it. The program can publish a proof the reviewer held for improvement or defer one the reviewer accepted.
 
@@ -84,11 +84,9 @@ The question about the whole problem, `q0`, stays resolved for as long as a form
 
 ## Check what the entry tells a visitor
 
-Check whether a reader can tell in two to four sentences what happened. Give enough of the mathematics to identify the work. For example, the entry might report that researchers proved a formula by induction. Leave the inductive calculation in the archive. Describe the objects and claims in terms a visitor can understand without knowing the research roles.
+Each entry should explain what happened in two to four sentences. Can a visitor follow it without knowing the research roles? Give enough of the mathematics to identify the work. For example, the entry might report that researchers proved a formula by induction. Leave the inductive calculation in the archive.
 
 ### Publications
-
-Check who contributed the work, what entered the library and what the reviewer concluded. Use only what the evidence supports.
 
 - **Attribution.** Distinguish the submitter from the researcher. Mention any repairs the reviewer requested. For a reconciliation, check that readers can tell why earlier work needed a new review. An intervening change to the same material delayed publication after the first review. Identify what the new publication actually included. Omit routine preparation by a peer.
 - **Names.** For a reviewed change, include the additions and replacements the program actually published. Mention any deferral without listing deferred elements as published. For an organizer’s work, count only additions. A proof edited solely to update a reference after a removal doesn’t count. For a separate review, include each distinct name in `validates` or `invalidates`, even if the request had no effect.
@@ -110,11 +108,11 @@ For a question, check that the entry explains what the researchers wanted to kno
 
 ## Read the entry on its own
 
-The program supplies the heading and the path to the record. A publication heading gives the sequence number, date when available and kind of event. An approach heading gives the statement name and approach title. A question heading gives the question name. Avoid repeating the heading. Preserve the full question ID wherever required, even if it starts with a session identifier.
+The program supplies the heading and the path to the record. A publication heading gives the sequence number, date when available and kind of event. An approach heading gives the statement name and approach title. A question heading gives the question name. Avoid repeating the heading.
 
-Check each sentence and list item against the evidence. Then read the whole entry. Could a visitor mistake a delay in publication for a negative verdict or an abandoned approach for a refuted one? Preserve the distinctions that help a reader decide which record to open and why.
+Check each sentence and list item against the evidence, then read the entry as a whole. Could a visitor mistake a delay in publication for a negative verdict or an abandoned approach for a refuted one? Correct any such impression.
 
-Remove local machine paths and identifiers for sessions, changes and builds. Keep question IDs intact. Omit references to other timeline entries and commentary about this package.
+Remove local machine paths and identifiers for sessions, changes and builds. Keep each required question ID in full, even if it starts with a session identifier. Omit references to other timeline entries and commentary about this package.
 
 Keep the writer’s wording wherever it serves. If little of the entry survives your checks, reconstruct it from the record. Check your replacement as carefully as you checked the original. Finish the entire batch even after you find an error.
 

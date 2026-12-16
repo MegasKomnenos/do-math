@@ -1,8 +1,6 @@
 # Investigating a wait or recovering a run
 
-A quiet run may still be making progress. Before restarting or canceling anything, find out what work is still under way and what’s holding up the next step.
-
-The runner schedules sessions and publishes results. Each session has a host that manages its conversation. The Lean broker handles compilation. The hosts and broker can keep working after the runner exits. Even when the runner is alive, a publication may be waiting for a build.
+Before restarting or canceling anything, find out which work is still under way and what’s holding up the next step. The runner schedules sessions and publishes results. Each session has a host that manages its conversation, and the Lean broker handles compilation. Hosts and the broker can keep working after the runner exits. Even with a live runner, publication may be waiting for a build.
 
 [Identify the instance and installation](../reference/operations.md) before issuing commands. Keep the saved state, locks, candidates and canon intact. Use `status` from the matching installation to record the controls and the affected job, session or publication. Once you’ve identified the cause of a delay, check whether work resumes when that condition clears.
 
@@ -38,9 +36,9 @@ None of these controls interrupts a running turn. Of the three, only `stopped` h
 
 ### Check capacity and eligibility
 
-Compare the number of sessions marked `starting`, `running` or `publishing` with `max_sessions`. The runner lets active sessions keep their slots. As slots become available, it offers them first to pending jobs that continue earlier work, then to other pending jobs. Within each group, it considers organizers, reviewers, peers, formalizers, explorers and attempts in that order.
+Compare the number of sessions marked `starting`, `running` or `publishing` with `max_sessions`. As slots become available, the runner considers jobs that continue earlier work before other pending jobs. Within each group, the order is organizer, reviewer, peer, formalizer, explorer, then attempt.
 
-Fresh attempts and explorations share the delay set by `launch_interval`. This gives each new researcher time to describe their work or take a question before the next one reads the board. A fresh attempt also needs work remaining on the frontier. Formal settlement of the root stops fresh launches of both roles.
+Fresh attempts and explorations share the delay set by `launch_interval`. This gives researchers time to describe their work or take a question before the next session reads the board. A fresh attempt also needs work remaining on the frontier. Formal settlement of the root or its negation stops fresh launches of both roles.
 
 | Observation | What to check next |
 |---|---|
@@ -48,7 +46,7 @@ Fresh attempts and explorations share the delay set by `launch_interval`. This g
 | A peer has a matching entry in `deferred_peers` | The peer responsible for the whole task is waiting for earlier submissions, repairs or reconciliation of conflicts. Follow the pipeline IDs in that entry’s `awaits` list to `state.pipelines`. Once a pipeline finishes, `record` names its published change or is null if it published nothing. The waiting peer uses no slot, but its pending job still pauses fresh attempts and explorations. |
 | A job is `pending` with a future `not_before` | If only the retry delay is holding up the job, the runner can keep a slot free for it ahead of lower-priority jobs. A job waiting for a model or for another job of the same kind reserves no slot. Comprehensive reviews run one at a time, as do organizers. |
 | A session is `publishing` | It still counts against capacity. Check the current publication and the broker queue. |
-| No new formalizer | Check whether a [statement is ready for formalization](../reference/operations.md#check-whether-the-problem-is-solved). Look for an unfinished `formalizer` pipeline for the same statement. It prevents another assignment even after the formalizer has finished and the work has gone to a peer or reviewer. |
+| No new formalizer | Check whether a [statement is ready for formalization](../reference/operations.md#why-are-formalizers-still-working). Look for an unfinished `formalizer` pipeline for the same statement. It prevents another assignment even after the formalizer has finished and the work has gone to a peer or reviewer. |
 | No new organizer | Count published changes still awaiting organization. By default, three trigger a pass. Comprehensive reviews and organizer outputs don’t count. The user can request a pass with `organize` even without a batch. |
 
 ### Attempts and explorations that found no work
@@ -68,27 +66,29 @@ The runner can check the files, but it can’t detect an investigation that left
 
 ### Why fresh attempts can pause
 
-An attempt ending with `no_research` can include an optional report in its outcome. The report says that every worthwhile route the researcher sees would duplicate work under way. It identifies the snapshot of the board and remaining work that the researcher assessed.
+Closing an attempt with `no_research` doesn’t by itself pause fresh attempts. To request a pause, the researcher can report that every worthwhile route they see would duplicate work under way. The optional report identifies the snapshot of the board and remaining work they assessed.
 
-The runner decides separately whether to close the task and whether to pause fresh attempts. An invalid or outdated report can’t trigger a pause. If the runner accepted the report, check `attempt_dispatch` to see whether the pause still applies.
+In `state.sessions`, check the reporting session’s `availability_report.status`. Only an accepted report can trigger a pause. Check `attempt_dispatch` to see whether it’s still in force.
 
-The runner can launch one fresh attempt at a time to reassess the available work. A new or reopened statement among the remaining tasks on the frontier can prompt a reassessment. So can the end of a task tracked in the report, a change in that task’s objective or an operator request through `reconsider-attempts`.
+The runner can launch one fresh attempt at a time to reassess the available work. A new or reopened statement on the list of remaining work can prompt reassessment. So can the end of a task tracked in the report, a change in its objective or an operator request through `reconsider-attempts`.
 
-Compare `work.objective` for the same pipeline across successive readings of the board. Elapsed time, a publication that opens no new work or a change in `work.investigation` alone can’t clear the pause. An attempt already running without a board description can clear it by posting its first description. A peer’s post describes work already under way.
+Compare `work.objective` for the same pipeline across successive readings of the board. A change in `work.investigation` alone leaves the pause in place. So does a publication that opens no new work.
+
+The pause has no time limit. An attempt already running can end it by posting its first description. A peer’s first post can prompt reassessment if it changes an existing objective.
 
 ### Why a question can stay open without a new explorer
 
-An open question can still be occupied. Check `questions` in `status` for free questions, holders and explorers still choosing a question. Before starting a fresh exploration, the runner checks that there are more free questions than explorers still choosing one.
+Check `questions` in `status` for free questions, holders and explorers still choosing. An open question can still be occupied. Before launching a fresh exploration, the runner checks that free questions outnumber explorers still choosing one.
 
-Check `questions.explore_requested` too. Fresh attempts request explorations at the configured frequency. Repeated requests set the same flag. If there’s no free question, the flag stays set and attempts can still start. If the frontier has no work for an attempt or the runner has paused attempts to avoid duplication, it can use spare capacity for exploration. It can keep requesting explorers as long as those conditions hold.
+Then check `questions.explore_requested`. Fresh attempts request explorations at the configured frequency. Repeated requests set the same flag. If no question is free, the request stays pending and attempts can still start.
+
+If the frontier has no work for an attempt or the runner has paused attempts to avoid duplication, the runner can keep requesting explorations to use spare capacity.
 
 #### Find out who holds the question
 
-Look for the pipeline on the board. After a merge, more than one exploration can still hold the surviving question. Even if it stays open, a new explorer has to wait for all those holds to end.
+Look for the question on the board. After a merge, several explorations may still hold it. A new explorer must wait for all those holds to end.
 
-An exploration can end with its question open. Submitting part of the work leaves the question with the exploration. To find out when another explorer can take it, follow the candidate prepared by the peer responsible for the whole task.
-
-If a conflict delays the contribution to the question, follow the deferred work through reconciliation. At either stage, the reviewer can release the hold by excluding the candidate that contains the contribution.
+An exploration can finish while its question stays open. Submitting part of the work leaves the question with the exploration. Follow the candidate prepared by the peer for the whole task, including any work deferred for reconciliation. At either stage, the reviewer can release the hold by excluding the candidate that contains the contribution.
 
 * For `q0`, the question about the whole problem, the peer puts the findings in the change description. Even a partial publication includes the full description and releases the hold. If the runner defers the entire candidate, the hold continues through reconciliation. Once `q0` is open and free, it takes precedence. The next explorer needn’t wait for the organizer’s account.
 * For a narrower question, publishing the peer’s written account releases the hold. If a conflict delays that account, the question stays occupied even if the runner publishes other parts of the candidate.
@@ -120,7 +120,7 @@ Invalid output ordinarily delays the job itself. The delay starts at `retry_seco
 
 A `model_refusal` affects only the job that received it. Other jobs can still use the same provider and model. Check the retained decisions and files before concluding that the stage failed.
 
-On a retry, the runner first considers available models that have never refused this job, in the configured order. If every available model has refused it, the runner compares their most recent refusals and chooses the model that’s gone longest without refusing the job. Check the full history of the job, including sessions before a handover.
+To see which model the runner will try next, check the job’s entire history, including sessions before a handover. The runner prefers available models that haven’t refused the job, in the configured order. If all have refused it, the runner chooses the one whose most recent refusal was longest ago.
 
 For an advisory examination, check the [examiner’s model choices](start.md#choose-capacity-and-models). An official review still requires both independent reports.
 
@@ -140,11 +140,9 @@ An existing `services/claude-rotate` watcher can make this request for eligible 
 
 Find the request in `state.publish_queue` or the active publication in `state.publication`. The runner publishes one change at a time. It applies the proposed changes to a copy, runs any required builds and checks, then commits the result. Publication continues during a stop.
 
-An edit to a question account alone requires no build. Replacing a written proof triggers a build even if the Lean source stays the same. A change to an import can also affect the way Lean interprets a statement in a file nobody edited. Check which module first failed.
+An edit to a question account alone requires no build. Replacing a written proof triggers a build even if the Lean source stays the same. If publication is waiting for Lean, check `lean` in `status` and consult [the broker guide](../reference/lean-broker.md). After a system interruption, the runner can retry a publication build up to twice. Look for `built_again` in `state.publication`.
 
-If publication is waiting for Lean, check `lean` in `status` and consult [the broker guide](../reference/lean-broker.md). After a system interruption, the runner can retry a publication build up to twice. Look for `built_again` in `state.publication`.
-
-If the work you expected never appeared, find out what happened to the candidate. A publication conflict and a failed build lead to different jobs.
+If the expected work never appeared, trace what happened to the candidate. A publication conflict and a failed build lead to different jobs.
 
 #### A frozen candidate changed
 
@@ -152,11 +150,10 @@ If the frozen files changed during review, the runner checks the peer’s origin
 
 #### Another publication changed the canon
 
-When the runner checks a proposed replacement, it compares the current proof or text with the version on file at preparation. Installing a proposal based on an older version could erase a correction another researcher just made. The runner can defer the conflicting parts of the proposal and publish the rest.
+At publication, the runner checks whether the proofs or texts the peer proposes to replace have changed since preparation. To avoid overwriting another researcher’s corrections, it can defer the conflicting parts or the whole candidate.
 
-Check the mathematics behind any published account or resolution against the files the runner actually installed. An account may still credit a proof that never entered the canon. [Check each finding against the proof it names](results.md#check-which-proof-a-finding-affects) before reporting any change of verdict.
-
-For a partial publication, read `withheld` in `applied.json` and follow its `pipeline`. A conflict over a module or name can also block the entire candidate. The original pipeline then ends without a published record. Use its `review` ID to find the session in `state.sessions`, where the runner sets `status` to `integrated` and `withheld` to true.
+* For a partial publication, read `withheld` in `applied.json` and follow its `pipeline`. Check any published account or resolution against the files the runner installed. An account may credit a proof that never entered the canon. [Check each finding against the proof it names](results.md#check-which-proof-a-finding-affects) before reporting a change of verdict.
+* If a conflict over a module or name blocked the entire candidate, the original pipeline ends without a published record. Use its `review` ID to find the session in `state.sessions`, where the runner sets `status` to `integrated` and `withheld` to true.
 
 In either case, the runner sends the deferred work to a peer in a separate pipeline. In `state.pipelines`, find the child whose `submission.task` names the original pipeline and whose `submission.reconciliation` names a folder. If the peer will also make repairs, `submission.role` is `review`.
 
@@ -169,6 +166,8 @@ Use the child’s `producer` ID to open `sessions/<producer>/output/`. In the fo
 If a proof is in dispute, compare its written record too. The argument can change while the Lean declaration stays the same. Check the live canon for later changes and follow the new pipeline through review.
 
 #### A build or publication check failed
+
+If compilation failed, find the first module that failed. A change to an import can affect how Lean interprets a statement in a file nobody edited.
 
 For a candidate, look for a replacement peer **on the same pipeline**. Inspect `task.previous_error` on the new job. The runner cancels the old review job and points the replacement peer to the completed review in `task.previous_review`.
 
@@ -198,11 +197,11 @@ For a live session, compare `status` inside `end_check` with the session’s `en
 
 If the conversation has ended, read `source`, `basis` and `explanation` under `authorization` to find out who ended it and why.
 
-Producers and peers normally reconsider whether their work is complete after a turn. Read the explanation and report to see what the researcher finished and where they stopped. Both `task_completed` and `no_way_forward` can send work on to the next stage. An explorer can finish a worthwhile investigation with the question still open. An attempt can establish several intermediate results and still end without resolving the original difficulty.
-
-A reviewer or organizer normally finishes when the host confirms that the output has the structure and references the next stage needs. This **transport check** can’t certify the mathematics. For a peer or organizer, it also checks for a completed advisory examination. If `output_checked` mentions a changed candidate, the runner has to recover that candidate.
+Producers and peers normally reconsider whether their work is complete after a turn. Both `task_completed` and `no_way_forward` can send work on to the next stage. Read the explanation and report to see what the researcher finished. An explorer can complete a worthwhile investigation while the question stays open. An attempt may have proved several lemmas without resolving the difficulty that prompted it.
 
 For a producer, check `retention.cli_activity` and `retention.native_activity` after collection. Either kind of activity counts as retained material, as does anything left inside `output/` or `work/`. A board description or question assignment in `declaration.json` alone doesn’t count. Read the files and conversation to see what mathematics survived.
+
+A reviewer or organizer normally finishes when the host confirms that the output has the structure and references the next stage needs. This **transport check** can’t certify the mathematics. For a peer or organizer, it also checks for a completed advisory examination. If `output_checked` mentions a changed candidate, the runner has to recover that candidate.
 
 A provider refusal can arrive after the session has written a valid `output/end-decision.json` for the current request. The host can still accept that decision. Check `end_check.authorization`. If the host sees a cancellation from the operator before it decides, the cancellation overrides the decision.
 
@@ -226,15 +225,15 @@ Otherwise, check `end_check.request`. A `context` field means the host recorded 
 
 The host records the number of the next turn in `round`. To see how the [preceding turn](#trace-the-turns-of-a-session) ended, open its `turn-termination.json`. If `round` is 1, you’ll find the file for turn 0 directly in the session folder. For later rounds, subtract one from `round` and use that number in `turns/<number>/turn-termination.json`, adding leading zeros to make four digits.
 
-Check that `result.exit_code` is zero. The modification time of `output/outcome.json` must be at or after `result.invocation_started_at`. The outcome must omit `disposition`.
+Check all of the following before attributing a transfer to this exception.
 
-A copied outcome can have a new timestamp. Check `task.continues` in the interrupted session’s `input.json`. Compare that session’s `output/outcome.json` with the same file in each listed folder where it exists. The runner compares the full contents after parsing the JSON, so spacing between fields makes no difference.
+1. The preceding turn’s `result.exit_code` is zero.
+2. The modification time of `output/outcome.json` is at or after `result.invocation_started_at`. The outcome omits `disposition`.
+3. The outcome differs from every earlier one. Check the folders in `task.continues` in the interrupted session’s `input.json`. Compare each available `output/outcome.json` with the interrupted producer’s file. The runner compares the parsed JSON, so a new timestamp or different spacing won’t distinguish a copy.
+4. The report named in the outcome exists under `output/`. If the outcome omits `report`, look for `output/report.md`.
+5. Neither `output/` nor anything inside it has a modification time later than `end-request.json`.
 
-A match with any earlier outcome rules out a direct transfer to a peer. The runner queues the task for a new session in the same role.
-
-Check that the report named in the interrupted session’s outcome exists under `output/`. If the outcome omits `report`, look for `output/report.md`.
-
-Compare the modification times of `output/` and everything inside it with the modification time of `end-request.json`. Any later timestamp rules out this exception. The check can miss changes confined to `work/` or copies that preserved old timestamps.
+A matching earlier outcome sends the task to a new session in the same role. The timestamp check can miss changes confined to `work/` or copies that preserved old timestamps.
 
 ### Trace the turns of a session
 

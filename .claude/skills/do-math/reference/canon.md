@@ -52,15 +52,15 @@ If you delegate new mathematics, give the researcher the relevant search answers
 
 ### Writing a request
 
-The search divides the material among readers. Each reader is a model that sees your request and just one part of the material. It has no tools or access to your conversation. Give it enough context to recognize what might help you.
+The search divides the material among readers. Each reader is a model that sees your request and just one part of the material. It has no tools or access to your conversation.
 
-Use the canon’s terms, names and formulations in the question itself. Explain in plain language what the objects are, which assumptions you have and how a result would help. Include the Lean statement and the full names of relevant definitions when you know them. Those names help the program point readers to declarations that share your definitions. A useful result may still use different names or represent the objects differently.
+Use the canon’s terms, names and formulations in the question itself. Include the Lean statement and the full names of relevant definitions when you know them. The program uses those names to point readers to declarations that share your definitions.
 
-If you don’t yet know the terminology, describe the objects and how they relate to one another. You can ask entirely in words. Check the definitions you find and use the canon’s terms in later questions where they apply.
+A useful result may describe the same objects differently. Explain in plain language what the objects are, which assumptions you have and how a result would help. If you don’t yet know the terminology, start with the objects and how they relate. Check the definitions you find and use the canon’s terms to refine later questions.
 
 If the user supplied a question to run as written, keep it intact. You can ask a separate follow-up question using the terminology you find.
 
-Write each question in its own nonempty UTF-8 file, up to 20,000 characters per file. If you put several questions in one file, you’ll get a single set of results without knowing which question each hit answers. If you already know a result and want readers to skip it, say so. Here’s a question you could put in `work/need.txt`.
+Write one question per UTF-8 file. Each file must be nonempty and can contain up to 20,000 characters. You’ll get one set of results per file, even if the file contains several questions. If you want readers to skip a result you already know, say so. For example, you could put this request in `work/need.txt`.
 
 ```text
 For n : Nat, the triangular number Tri.tri n is the sum from 0 through n.
@@ -121,13 +121,13 @@ If you stop waiting, the runner may send you a message with the list or an error
 
 ### Reading an answer
 
-**Read each answer file in full before you start work on the question it addresses.** A tool can show both ends of a long file and still omit a crucial condition or counterexample in the middle. Read long files in consecutive portions.
+**Read each answer file in full before you start work on the question it addresses.** Read long files in consecutive portions. A tool can display both ends and omit a crucial condition or counterexample in the middle.
 
-The heading gives the research revision, the reader settings and the question. Keep your request file for comparison. The answer may show only the beginning of a long question.
+The heading gives the research revision, the reader settings and the question. Keep your request file for comparison, since the answer may show only the beginning of a long question.
 
-Each section combines results from the readers who searched that material. In the canon section, hits marked `named in your request` come last. A result near the end can be just as useful as the first hit.
+Each section combines results from the readers who searched that material. The canon section puts hits marked `named in your request` last, even if one of them is the most useful.
 
-The `why` line explains the connection a reader saw. A reader may have recognized the right theorem but missed an extra hypothesis or a restriction on its range. Check the source to see what the theorem actually requires and what it would imply in your setting.
+The `why` line explains the connection a reader saw. Follow it to the source. A reader may have recognized the right theorem but missed an extra hypothesis or a restriction on its range. Check what the theorem requires and what it implies in your setting.
 
 | Hit | Where to check the evidence |
 |---|---|
@@ -139,7 +139,9 @@ The `why` line explains the connection a reader saw. A reader may have recognize
 
 ### Checking coverage and retrying missing parts
 
-Check `Read:` and `Not read:` at the end of the file. A part counts as read only if the search received a usable response to **every** question about that part. If even one answer is missing after retries, the search drops that part from every answer in the command and marks the results `Incomplete:`.
+Check `Read:` and `Not read:` at the end of the file. A **part** is the material assigned to a reader. It may be only a portion of a long module or account.
+
+For a part to count as read, the search needs a usable response to **every** question it asked about that part. If one response is still missing after retries, the search omits hits from that part for all questions in the command and marks the results `Incomplete:`.
 
 Compare the number of elements read with the total, even if the search counts every module as read. A reader may have covered only part of a module. Below the counts you’ll find the names of any partially covered modules and the number of missing elements in each.
 
@@ -188,7 +190,7 @@ The first line of `index` counts folders at the top level and modules and elemen
 | `list --module Tri.Bounds` | All elements of `Tri.Bounds` and its descendants, including `Tri.Bounds.Upper`. The command matches whole name components. |
 | `index --due` | Missing or outdated descriptions, untested entries, reports about navigation, marked folder boundaries and unusually long listings for the organizer to investigate. |
 
-Sometimes you find a useful element that you missed while browsing the index. If a folder or module description led you to overlook it, identify the description and the element. Explain what you were looking for in the terms you used before you found it.
+If a folder or module description led you to overlook a useful element you later found another way, identify the description and the element. Explain what you were looking for in the terms you used at the time.
 
 Producers put this information in their reports, peers in `descriptions/reports.json` and reviewers in `index_reports`. The organizer uses these reports to improve the descriptions.
 
@@ -235,13 +237,13 @@ The summary also points to related work.
 
 ### Following up on an approach
 
-Before trying a method, search for the idea even if you expect to find it under another statement. Approach entries are filed under the statement’s own name. If you opened an alternative proof, look up the entries using the original name on its `statement` line.
+Before trying a method, search for the idea across the canon. Other researchers may have tried it on a different statement. To look up the approach entries for a particular statement, use its own name. If you opened an alternative proof, you’ll find that name on the `statement` line.
 
-Read the relevant entries and any review comments in full, even if another proof has since settled the statement. A statement with a long history of attempts may have more entries than you need. Start with the previews in the view and use their keys to open the entries that bear on your method.
+Use the previews in the view to identify the relevant entries, then open them by key. Read those entries and any review comments in full, even if another proof has since settled the statement.
 
-Compare the point where earlier work stopped with the step you need. A counterexample may rule out one lemma while leaving another route open. If nobody tried the step, you may be able to start there. If the same method failed on a different statement, check which features of that problem caused the failure and whether they occur here.
+Compare the point where earlier work stopped with the step you need. A counterexample may rule out one lemma while leaving another route open. If nobody tried the step, you may be able to start there. If the method failed on a different statement, check whether the features that caused the failure occur here too.
 
-For a related result, `list --used-by <element>` shows which arguments use that declaration. Check the approaches to statements that bear on your problem. Revisit `question q0` and `log --full` for discoveries made since the earlier work.
+Use `list --used-by <element>` to find arguments that rely on a related result. Check their approach entries too. Revisit `question q0` and `log --full` for discoveries made since the earlier work.
 
 ## Deciding what a result establishes
 
@@ -295,7 +297,7 @@ Use the declaration name and the `proof version` in `view <element> --full` to i
 
 Version 0 dates from initialization. A later number identifies the research revision that added the declaration or last replaced its proof. Replacing a written argument changes the version even if the Lean text stays the same. A later verdict or an edit to the explanation alone leaves the version unchanged.
 
-Compare the written argument with the Lean source shown by `view <element> --part source`. After reading the evidence separately, check the view again. If the proof version has changed, use `--part history` to distinguish the arguments. Examine the current one before relying on it. A premise or verdict can change even if the version stays the same. If the command reports a publication in progress, repeat it after installation.
+Compare the written argument with the Lean source shown by `view <element> --part source`. Check the view again after reading the evidence. A premise or verdict may have changed. If the proof version has changed, use `--part history` to distinguish the arguments and examine the current proof before relying on it. If a publication interrupts the command, repeat it after installation.
 
 A `concern` records doubt and leaves the verdict in force. The meaning of `confirmed` depends on where it appears. In the `correct` field of a proof verdict, it means the reviewer found the proof correct. In a concern or a finding under `later review`, it means the reviewer found a defect. Only an explicit action on the matching proof can withdraw or restore confirmation.
 
@@ -311,13 +313,15 @@ When the organizer moves an alternative proof under the statement’s own name, 
 
 Before introducing a new object or proving a new claim, look for equivalent definitions and results that imply what you need. Check the [imported library](lean.md) too.
 
-To use an argument in a different formulation, explain how the two formulations correspond. Account for their domains, conventions and boundary cases. If the argument relies on that correspondence, state it as a theorem over the range you need. Prove the theorem or identify it as an open premise. For a computation, examine the inputs, arithmetic, range and outputs behind the claim.
-
 Unfold the definitions and check the direction of each implication. An equivalence may require a hypothesis that the proof uses in only one direction. To invoke the theorem as stated, you must supply that hypothesis. If you lack it, check the proof itself. The argument for the direction you need may still work.
+
+When you transfer an argument between formulations, explain how their domains, conventions and boundary cases correspond. If the proof relies on that correspondence, state it as a theorem over the range you need. Prove the theorem or identify it as an open premise.
+
+For a computational result, examine the inputs, arithmetic, range and outputs behind the claim.
 
 Before developing a missing result, method or construction, search both the canon and the available [literature](literature.md) to see whether someone has already done the work. Cite what applies and develop the mathematics you still need within your assignment.
 
-Before presenting a result as new, search for the result itself, using the canon’s terms and the Lean statement when you have one. Follow the relevant definitions through the index and check the modules where a stronger or equivalent result might appear. If you rediscover a result, explain what your own work adds. Limit any claim of novelty to the material you actually examined.
+If you think you’ve found a new result, search for the result itself. Use the canon’s terms and the Lean statement when you have one. Follow the relevant definitions through the index and check the modules where a stronger or equivalent result might appear. If you rediscover a result, explain what your work adds. Limit any claim of novelty to the material you actually examined.
 
 ## Following the research as it changes
 
@@ -339,7 +343,9 @@ Use `questions --resolved` to read the statements of resolved questions. Use `qu
 
 **What counts as an answer?** Only formal settlement of the root or its negation resolves `q0`. For a narrower question, the reviewer can accept a resolution if the account answers the question as worded. The question counts as resolved when the runner publishes that resolution. A later finding can reopen it.
 
-**After a merge**, the surviving question can inherit a resolution from either question. Check whether the current account and its evidence support that answer. If two accounts in a single candidate now refer to the same question, readers will see only the last one written as the current account. The reviewer’s reason for accepting a resolution may refer to the other one.
+**After a merge**, the surviving question can inherit a resolution from either question. Check whether the current account and its evidence support that answer.
+
+If the runner publishes two accounts from one candidate under the same question ID, it writes them in sorted order by submitted path. Only the last account and its commentary appear in the current view. The reviewer’s reason for accepting a resolution may refer to the other account.
 
 For a narrower question, each `Resolved by` line gives the change ID followed by the resolution ID. Use the change ID to [trace the publication](#what-actually-entered-the-canon). Use the resolution ID to match the resolution in `change.json` with the judgment in `assessment.json`. Compare the answer with the surviving question and its history.
 
@@ -353,9 +359,9 @@ For `q0`, the peer responsible for the whole exploration puts the discoveries in
 
 ### What actually entered the canon?
 
-`log` lists the last twenty reviewed changes that reached publication. It shows one line per change, with the ID, revision, role and title, and groups the changes under the organizer’s decisions where available. Use `log --full` to read the descriptions and review summaries, or `log <change>` for one change.
+`log` lists the last twenty reviewed changes that reached publication. Each line gives the change ID, revision, role and title. Where possible, the log groups changes under the organizer’s decisions.
 
-To see more or fewer changes, add `--last N` to `log` or `log --full`, where `N` is at least 1. For recent work on `q0`, read the change descriptions, including those for separate submissions.
+Use `log --full` to read descriptions and review summaries, or `log <change>` for a single change. For recent discoveries about `q0`, include the descriptions of separate submissions. To change the number of entries, add `--last N` to `log` or `log --full`, where `N` is at least 1.
 
 A description and the reviewer’s assessment can cover the entire proposal even if only part entered the canon. Compare the additions, replacements and deferrals in the full log entry with the current views. If a change supplies a record for an existing declaration without replacing its proof, the log lists that record separately. Changing the written argument itself counts as a proof replacement.
 
@@ -390,15 +396,17 @@ The program maintains `index.json`, `records.json` and `descriptions.json` under
 
 ## Adding mathematics to the library
 
-Give reusable results public declarations so other researchers can find and import them. Reserve `private` for helpers used only within a proof. If you’re unsure which to choose, consider whether someone working on a different statement might need the lemma. They can find a private lemma by searching the Lean files directly, but they can’t import it by name. Give each public Lean type class instance a name so its record has a stable path.
+Give reusable results public declarations so other researchers can find and import them. Give each public Lean type class instance a name so its record has a stable path.
 
-Put new elements in new modules under the instance’s library name. A module can contain several related declarations. Choose a folder by subject, creating one for a distinct body of work when appropriate. Give the module a name that tells readers what its declarations establish. Descriptive names for both modules and declarations also reduce the risk of a clash between concurrent additions.
+A lemma used only inside one proof can stay `private`. If someone working on another problem might want to use it, consider making it public. They can find a private lemma by searching the Lean files directly, but they can’t import it by name.
+
+Put new elements in new modules under the instance’s library name. Group related declarations by subject and choose a folder accordingly. A distinct body of work may merit its own folder. Choose descriptive names for modules and declarations so readers know what to expect and concurrent additions are less likely to clash.
 
 A peer cannot add a declaration to an existing module. The [organizer](organizer-output.md) has a separate procedure for making a private theorem public in its existing module.
 
-Begin with `module`. Use `public import` for dependencies and `@[expose] public section` so anyone importing the module can refer to its declarations and unfold definitions. Limit prose to short doc comments.
+Begin each new module with `module`. Use `public import` for dependencies and `@[expose] public section` so anyone importing the module can refer to its declarations and unfold definitions. Limit prose to short doc comments.
 
-The root has its own module. If a later proof of the root may need your module, import the definitions you need without importing the root. Importing the root would create a cycle if the root module later imported yours.
+If a later proof of the root may need your module, import the definitions you need without importing the root. That leaves the root module free to import yours without creating a cycle.
 
 ### Representing a proof in Lean
 

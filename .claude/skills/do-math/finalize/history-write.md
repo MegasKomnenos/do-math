@@ -1,14 +1,14 @@
 # Write entries for the research timeline
 
-Help readers follow the investigation and decide which records to open in the archive. The timeline covers the whole investigation, including approaches the final proof never used.
+Write a timeline that helps visitors follow the investigation and decide which records to open in the archive. Include work the final proof never used.
 
-Each change to the shared library or its records is a **publication**. The timeline lists publications in order. Two undated sections follow. One describes the approaches researchers tried. The other explains what they learned about each question by the time of the archive.
+Each change to the shared library or its records is a **publication**. The timeline lists publications in order, followed by two undated sections on the approaches researchers tried and what they learned about each question.
 
-Write one entry for each row of `ledger.json`. A reader who opens the timeline at that entry should be able to tell what happened, who did the work and how the reviewers judged it. Give only what the records support. Leave the arguments themselves in the archive.
+Write one entry for each row of `ledger.json`. In each entry, explain what happened, who contributed the work and how reviewers judged it, as far as the record shows. Leave the arguments themselves in the archive.
 
 ## What you are given
 
-Your rows in `ledger.json` follow the order of the timeline. Here’s an example of a publication.
+The rows in `ledger.json` follow the order of the timeline. A publication row looks like this.
 
 ```json
 [{"event": 17, "date": "2026-11-22", "kind": "change", "by": "explore", "title": "...", "description": "...",
@@ -49,7 +49,7 @@ When `by` is `submission`, a peer received material for publication, repair or r
 
 ### What entered the library?
 
-For a `change`, compare the files in the folder containing `change.json`. A reviewer can decline a proposed replacement. The program can also defer work the reviewer approved if another publication changed the same material in the meantime.
+For a `change`, compare the files in the folder containing `change.json`. The reviewer can decline a proposed replacement. The program can also defer work the reviewer approved if another publication changed the same material.
 
 * **Publication.** Start with `applied.json` to identify additions and replacements. Check `withheld` for deferred material. A peer can reconcile that work with the intervening changes, but the new proposal needs its own review and publication. Report only the outcome you can verify.
 * **Review.** The ledger’s `review` and `contribution` fields give the reviewer’s overall reason and assessment of the contribution. Read `assessment.json` for the verdict on each proof, even if both ledger fields are empty. A published proof may lack acceptance or even confirmation. A proof the reviewer accepted may be missing from the publication.
@@ -61,11 +61,11 @@ For an organizer’s publication, read `organization.json` alongside `applied.js
 
 ### Which proof did a finding affect?
 
-A reviewer may finish examining a proof just before someone replaces it. The declaration can keep its name. Even the Lean source can stay the same if only the written argument changes. To determine whether a request to change the verdict took effect, check which proof was in place when the program published the finding.
+Someone may have replaced a proof after the reviewer examined it but before the finding was published. A new written argument can leave both the declaration’s name and its Lean source unchanged. To report a change of verdict, match the proof the reviewer examined to the one in place at publication.
 
-Look for `findings` in `assessment.json` for both reviewed changes and separate reviews. The word “confirmed” has two uses. In a finding, `"status": "confirmed"` means the reviewer confirmed a defect. In `elements`, `"correct": "confirmed"` means the reviewer confirmed the proof.
+Check `findings` in `assessment.json` for both reviewed changes and separate reviews. In a finding, `"status": "confirmed"` means the reviewer confirmed a defect. In `elements`, `"correct": "confirmed"` means the reviewer confirmed the proof.
 
-Confirming a defect alone leaves the verdict on the proof unchanged. The reviewer requests withdrawal of confirmation in `invalidates`, and confirmation or restoration in `validates`. For each name in either list, check which version the reviewer identified in the finding’s `proof_versions`.
+Confirming a defect alone leaves the proof’s verdict unchanged. For each request to withdraw confirmation (`invalidates`) or to confirm or restore it (`validates`), look up the name in the finding’s `proof_versions`.
 
 * **A number** identifies the publication that installed the proof under that name. Zero denotes the initial version. Compare the number with the value for the same name in `versions_at_publication` on the ledger row. The program follows the full publication sequence, including any replacement in this event. A match means the request applied. A different number means another proof was in place. A null value means the name had been retired.
 * **`"candidate"`** identifies the proposed proof. The request took effect only if this change installed that proof. Look for the name in `added` or `replaced` in this change’s `applied.json`.
@@ -86,7 +86,7 @@ The question about the whole problem, `q0`, stays resolved for as long as a form
 
 ## Approaches and question accounts
 
-After the publications, the ledger lists undated accounts of approaches and questions. Their `event` numbers put the entries in order for the timeline. These numbers tell you nothing about when someone made a discovery. Each `description` contains the full text of the archived file.
+In the undated sections, `event` numbers order the entries on the timeline. They don’t date the discoveries. Each `description` gives the full text of the archived file.
 
 An `approach` row describes a method someone tried on the statement in `elements`. The archive keeps the entry even if a different proof settles that statement. A `question` row gives the archived account of the question named in `questions`. For either kind of entry, attribute any comments in a closing `## Review` section to the reviewer.
 
@@ -96,9 +96,9 @@ If a reviewer declined a replacement proof and the peer proposed no approach ent
 
 Write two to four sentences per entry, with at most 120 words. The program adds a heading and the path to the archived record. For an approach, the heading gives the statement and approach title. For a question, it gives the question name. Avoid repeating the heading.
 
-Readers may know the mathematics without knowing how the research was organized. Describe the work in plain language. Terms such as “root” and “element” will be unfamiliar. Describe the proposition the researchers set out to settle and say what they defined or proved.
+Visitors may know the mathematics without knowing how the research was organized. Describe the roles and the problem in plain language. Explain what the researchers were trying to prove or understand, using mathematical descriptions in place of terms such as “root” and “element”.
 
-A method can help readers recognize the proof they want to read. If the record gives a proof by induction, for instance, mention the induction and leave the calculations, axiom list and detailed review comments in the record.
+Name a method when it helps readers recognize an argument. For a proof by induction, for instance, mention the induction and leave the calculations, axiom list and detailed review comments in the record.
 
 Omit local machine paths and identifiers for sessions, builds and changes. Keep question IDs in full even if they start with a session identifier. Mention a connection with earlier work only if the record makes it. Other writers may be working on earlier or later entries, so make each entry stand on its own. Leave out references to other entries and to the packaging process.
 
@@ -106,7 +106,7 @@ Omit local machine paths and identifiers for sessions, builds and changes. Keep 
 
 Say what the publication added or changed, who contributed the work and what the reviewer concluded, as far as the record shows. Omit routine preparation by a peer. If `by` is empty, omit the source role. If you encounter an unfamiliar role, describe only what the record establishes.
 
-For submissions, distinguish the person or session that submitted the work from the researcher who did it. Mention any repairs a reviewer requested. For a reconciliation, explain that the work had already been reviewed when an intervening change to the same material delayed publication. Identify what the new publication actually included.
+For a submission, identify who did the work and who submitted it. Mention any repairs a reviewer requested. For a reconciliation, explain that an intervening change to the same material delayed publication after the first review. Identify what the new publication actually included.
 
 #### Which questions to name
 
@@ -161,6 +161,6 @@ Each group has the form `{"group": "...", "items": ["..."]}`. Put elements a rea
 
 If you can’t read a required record, omit that entry. The program rejects an incomplete batch. If you can read the record but it gives few details, write the entry using only what you can verify.
 
-Keep each list item within 30 words. The program counts words separated by whitespace in both `text` and list items. You needn’t use the full allowance.
+Keep each list item within 30 words. The program counts words separated by whitespace in both `text` and list items.
 
-Read each entry alongside its record once more. Verify each claim, including who made each judgment. Leave out your own assessment of which steps mattered most. Then read the entry on its own. Can readers tell what changed, how far the work got and why they might want to open the record?
+Read each entry alongside its record. Verify each claim, including who made each judgment. Leave out your own assessment of which steps mattered most. Then read the entry on its own. Can visitors tell what changed, what remains open and why they might want to read the record?

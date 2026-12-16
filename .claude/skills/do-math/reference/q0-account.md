@@ -6,19 +6,17 @@ Once the runner publishes the first account of `q0`, every new session receives 
 
 ## Decide what deserves space
 
-Start with the root. Given the mathematics available today, how would you explain the problem? Decide what a new researcher needs to understand, in what order and in how much detail. Then compare your plan with the previous account.
+Start with the root and work out how you would explain the problem to someone joining the investigation today. Which ideas would they need first? Use that understanding to decide what to keep from the previous account.
 
-Even an accurate summary of every result can give readers the wrong impression of where the main difficulty lies. A recent result on a side question can be easier to explain than the obstacle that has held up several proofs for a long time. Readers deciding what to tackle next need to know which arguments depend on overcoming that obstacle and why.
+Give the most space to what changes the reader’s understanding of the root. An obstacle shared by several proofs may still deserve a fuller explanation than the latest results. A researcher weighing those proofs needs to know where each one encounters the obstacle and why.
 
-Show the full extent of the work that remains. If an argument reduces the root to a family of cases, explain which cases it needs, how they depend on one another and what’s known across that range. A reader who sees only the first open case can’t tell whether solving it would settle all the others or just that one case.
+Show how much work remains. If an argument reduces the root to a family of cases, explain which cases it needs, how they depend on one another and what’s known across that range. A reader who sees only the first open case can’t tell whether solving it would settle all the others or just that one.
 
-Give the most space to what changes a reader’s understanding of the root, even if the results are old. If researchers have devoted considerable effort to a side question, consider what the results tell us together. An answer might supply a missing step in a proof of the root. Even without an answer, the investigation may have revealed a connection worth pursuing in its own right.
+Consider what the results on a side question tell you together. An answer may supply a missing step in a proof of the root. Even without an answer, the investigation may have revealed a connection worth exploring in its own right. Explain why it looks promising, what evidence supports it and what’s still conjectural.
 
-A researcher starting an attempt needs to weigh possible routes to a solution. A connection may interest an explorer long before its uses are clear. Distinguish the connections the research has established from those you think look promising. Give your reasons and the evidence so readers can judge for themselves.
+Every new session reads the account in full. Keep it within **40,000 characters**. A reference may suffice for a routine lemma. If a construction explains why an approach fails, readers may need to see the construction itself.
 
-Every new session reads the account in full, so keep it within **40,000 characters**. Use that space to explain how the results fit together. A short reference may suffice for a lemma that supplies a routine step. If a construction explains why an approach fails, readers may need to see the construction itself.
-
-When space is tight, look for details that readers can find in individual records, approach entries or accounts of narrower questions. Keep the reasoning that explains where the difficulty lies. If an estimate is too weak, readers need to know how much it misses by and why. A list of theorem names or a general remark about the difficulty of obtaining a bound would leave them to reconstruct the crucial step.
+When space is tight, point to details in individual records, approach entries or accounts of narrower questions. Keep the reasoning that explains where the difficulty lies. If an estimate is too weak, show how far it falls short and why.
 
 ## Bring the evidence up to date
 
@@ -26,11 +24,11 @@ Use `question q0` to read the current account, if there is one. Follow up on the
 
 ### What have the explorations taught us?
 
-Several explorations of `q0` may contribute discoveries between revisions. The peer who takes up a finished exploration puts the discoveries in the **change description**. Even if the runner publishes only part of the proposal, it includes the full description in the log and releases the hold on `q0`. Another explorer can take up an open, free `q0` without waiting for you to revise the account.
+Several explorations of `q0` may have finished since the last revision. For each one, the peer responsible for the whole investigation puts the discoveries in the **change description**. When the runner publishes any part of that candidate, it includes the full description and releases the hold on `q0`. As soon as `q0` is free, another explorer can take it without waiting for you to revise the account.
 
-Use `log --full --last <number>` to read the change descriptions, including those for submissions. Compare the discoveries with the account itself. Even if the runner published the account after a change appeared, the organizer may have finished writing it earlier.
+Canon search omits both the log and the account of `q0`. Use `log --full --last <number>` to read the change descriptions, including those for submissions. Read the published feedback on explorations that bear on the account.
 
-Go back far enough to cover everything the last account may have missed. If there’s no account or you can’t tell which changes it covers, read the log from the beginning. Read the published feedback on explorations that bear on the account. Canon search omits both the log and the account of `q0`.
+Compare the discoveries with the account itself. A change may have appeared after the organizer finished writing but before the runner published the account. Go back far enough to cover anything the account might have missed. If there’s no account or you can’t tell which changes it covers, read the log from the beginning.
 
 For a narrower question, use `question <id>` to read the account, any review comments and the reasons for decisions on proposed resolutions. After a merge, the visible account may omit the argument behind an accepted answer. Read the reason for the merge and check `question <id> --history` for earlier versions.
 
@@ -76,9 +74,9 @@ When suggesting a direction, explain why it looks promising, what success would 
 
 ## Revise without losing the mathematics
 
-Keep passages that still belong in the account and explain the mathematics well. Leaving their wording intact makes it easier to see what changed when comparing versions. When a new result changes your understanding of the problem, reconsider what the earlier work tells us. A failed argument may still reveal why the successful one needs a particular hypothesis.
+Keep the wording of passages that still belong in the account and explain the mathematics well. That makes it easier to see what changed. When a new result changes your understanding of the problem, reconsider what the earlier work tells us. A failed argument may reveal why the successful one needs a particular hypothesis.
 
-If you can’t explain a passage, work through the statements, definitions, proofs and approach entries yourself before deciding what to do with it. You may find that the evidence establishes two results but leaves the connection between them unexplained. If that connection matters to the problem, state exactly what’s known on each side and what the evidence leaves open.
+If you can’t explain a passage, work through the statements, definitions, proofs and approach entries before deciding what to do with it. You may find that the evidence establishes two results but leaves their connection unexplained. If that connection matters, state exactly what’s known on each side and what remains open.
 
 Before cutting useful detail, find out where a researcher could recover it. The command `question q0 --history` shows differences from earlier versions, but a new reader may have no reason to look there.
 

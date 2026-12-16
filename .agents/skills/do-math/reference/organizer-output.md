@@ -1,10 +1,10 @@
 # Organizer output
 
-In your **decision**, explain what you learned from the investigation and why you chose to change the canon or leave it as it stands. The runner publishes this decision in the log. If you also propose edits to files in the canon, submit them as a **change**. The runner installs the change when it publishes your decision.
+Every organizer submits a **decision** explaining what the investigation revealed and why the canon should change or stay as it is. If you propose edits to files in the canon, submit a **change** as well. The runner publishes your decision in the log and installs any accompanying change at the same time.
 
 ## What to submit
 
-Write your decision in `output/organization.json`. You can merge equivalent questions in the decision alone. To add or edit a file in the canon, submit a change too. Even a one-paragraph revision to the account of `q0` needs a change.
+Write the decision in `output/organization.json`. You can merge equivalent questions in the decision alone. Revising even one paragraph of the account of `q0` requires a change.
 
 Work in your session folder. Keep notes, drafts and earlier receipts under `work/`. Once your proposal is substantially complete, put the files in `output/`.
 
@@ -36,17 +36,15 @@ You can include either or both of the following arrays. Omit an array if you hav
 
 ### What a merge preserves
 
-Use `question <id>` to follow aliases and compare the wording, grounds, accounts and resolutions. Give two distinct current IDs other than `q0`. Put the ID you’re keeping in `into` and the ID it absorbs in `from`. In `reason`, explain why an answer to either question would answer both.
+Use `question <id>` to follow aliases and compare the wording, grounds, accounts and resolutions. Give two distinct current IDs other than `q0`. Use `into` for the ID you’re keeping and `from` for the ID that will become its alias. In `reason`, explain why an answer to either question would answer both.
 
 If you merge several equivalent questions, give the final surviving ID in every `into` field. A chain of merges in one decision can leave the only account under an intermediate ID, accessible only through the history.
 
-At publication, `from` becomes an alias of `into`. The runner processes the merges in the order you list them. The surviving question keeps its own account if it has one. Otherwise, it takes the first available account among the questions it absorbs. The other accounts go into the history.
+The runner processes merges in the order you list them. The surviving question keeps its own account if it has one. Otherwise, it takes the first available account among the questions it absorbs. The other accounts go into the history.
 
-An accepted resolution of either question counts for the surviving question, even if the account explaining the answer is now in the history. Check that the published work supports the answer.
+An accepted resolution of either question counts for the surviving question, even if the account explaining it moves into the history. Check that the published work supports the answer. Neither a merge nor an edit to an account clears a resolution. A reviewer can reopen the question through a finding.
 
-Readers see your reason for the merge in `question <id>`. Mention any leads or qualifications they would otherwise miss and direct them to `question <id> --history`. Leave the task of combining the accounts to a peer.
-
-Merging questions or editing an account leaves existing resolutions in force. A reviewer can reopen the question through a finding.
+Readers see your reason for the merge in `question <id>`. Mention any leads or qualifications they would otherwise miss and direct them to `question <id> --history`. Leave combining the accounts to a peer.
 
 #### Accounts awaiting publication
 
@@ -90,9 +88,9 @@ Leave approach entries, accounts of narrower questions, question proposals and r
 
 You may correct the description, the statement in words and the explanation. You may also adjust the short name or weight to reflect the element’s role in the mathematics. Preserve the sources and evidence.
 
-Keep the written proof and the `proves` and `refutes` fields intact, even when you redirect a reference in Lean. If the written proof names a retired declaration, use `## Explanation` to identify the surviving name.
+Keep the `proves` and `refutes` fields intact. Redirecting a reference in Lean leaves the written proof unchanged. If the proof names a retired declaration, identify the surviving name in `## Explanation`.
 
-When you [retire a separate proof](#retiring-a-separate-proof), the statement’s own record must describe the proof it gains. If the alternative has a written argument, transfer it intact in place of the old one. If it has only a complete Lean proof, remove the old written argument.
+Change the written proof only when you [retire a separate proof](#retiring-a-separate-proof). The statement’s own record must then describe the proof it gains. Copy the alternative’s written argument intact in place of the old one. If the alternative has only a complete Lean proof, remove the old written argument.
 
 ## Changes to the Lean library
 
@@ -161,7 +159,11 @@ The proof you move must rank at least as high as the one it displaces. The follo
 3. A correct proof held for improvement.
 4. An accepted proof.
 
-When two proofs have the same rank, you can’t displace a complete Lean proof with an incomplete one. Even a higher rank doesn’t guarantee settlement. An accepted proof can still depend on an open premise.
+When the ranks are the same, you can’t displace a complete Lean proof with an incomplete one.
+
+If the destination already has a **formal** proof, the proof you move there must also be complete in Lean and use only the allowed axioms. This applies even when the alternative ranks higher.
+
+Check settlement separately. Even an accepted proof can depend on an open premise.
 
 #### Check all the transfers together
 
@@ -242,15 +244,15 @@ If a description still serves its purpose, you can **confirm** it by including t
 
 ### Decide how much a folder should say
 
-Describe what the results have in common so readers will still know where to look as the subject grows. For example, a folder described as “Upper and lower bounds for triangular numbers in terms of squares, with the ranges where they hold” can accommodate a new upper bound without another sentence. Give the constant and hypotheses for that bound in the module line and the element’s record.
+Every new session receives the top level of the index. Keep the details that help readers choose which folder to open and leave the rest for the next level. If two folders cover different aspects of the same objects, make clear where to look for each.
 
-When new modules arrive, consider whether a reader who needs their results would open the folder on the strength of its current description. If so, you can confirm that description unchanged. If the modules introduce a new kind of result, explain what it adds to the subject. Sometimes broadening a sentence to cover the new material is enough.
+When the folder gains a module, consider whether someone who needs its results would know to open the folder. For example, “Upper and lower bounds for triangular numbers in terms of squares, with the ranges where they hold” can cover a new upper bound without another sentence. You can confirm that description unchanged and give the constant and hypotheses in the module line and the element’s record.
 
-Even a folder absent from `index --due` may have a description that’s grown into a catalogue. Read the module lines and identify the subjects they cover. Organize the new description around those subjects. Keep names readers will recognize, such as the name of a classical theorem. Mention material that falls outside the general description. Before cutting details, check that the module lines still lead readers to them. Restore any missing information there in the same change.
+If the new module introduces a different kind of result, explain what it adds to the subject. Often you can broaden the existing description. If it has grown into a catalogue, read the module lines and organize the description around the subjects they share. A folder can benefit from this work even if it’s absent from `index --due`.
 
-If the subject has several substantial parts, consider whether it would help readers to choose among them before seeing every module. If so, move a part into a subfolder, describe it there and revise the outer description to help readers decide whether to open it. A large folder on one topic can stay together.
+Keep names readers will recognize, such as the name of a classical theorem. Mention any material outside the general description. Before cutting a detail, check that the module lines still lead readers to it. Restore missing information there in the same change.
 
-Compare the description with the choices a reader sees alongside it. If two folders cover different aspects of the same objects, explain where to look for each. Every new session receives the top level of the index. Keep the details that help readers choose where to look and leave the rest for the next level.
+If the subject has several substantial parts, consider whether readers would benefit from choosing among them before seeing every module. If so, move a part into a subfolder, describe it there and revise the outer description to help readers decide whether to open it. A large folder on one topic can stay together.
 
 When material belongs elsewhere, first describe what the folder actually contains. Add a separate final paragraph beginning `Boundary:` to explain what’s out of place and where it belongs. Only the last paragraph may begin with that label. Keep the paragraph until the material moves. If readers would look in another existing folder, put a pointer to the current location in that folder.
 

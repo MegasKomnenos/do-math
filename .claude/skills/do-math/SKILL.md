@@ -15,7 +15,7 @@ The user decides what to study, which conditions apply and what access and resou
 
 ## Where to begin
 
-For a **new run**, use the folder containing this file as the installation. Follow [Starting a run](operator/start.md) to prepare the problem, compile it in Lean and get an independent reading of the Lean files.
+For a **new run**, use the folder containing this file as the installation. Follow [Starting a run](operator/start.md) to prepare the problem, compile it in Lean and obtain an independent reading of the compiled statement.
 
 **Before the first launch**, show the user what compiled. Have them confirm the exact problem in words and in Lean. Obtain permission for unattended access and potentially unlimited use of their accounts. Neither `start` nor `run` asks for confirmation.
 
@@ -36,25 +36,27 @@ If someone else prepared the instance, find out whether research ever started an
 
 ## What the researchers do
 
-The **canon** brings together the researchers’ shared Lean library and their written accounts of the mathematics. A public declaration and its written record form an **element**. The record explains the definition or claim in words. It can give an argument even while the Lean proof is unfinished.
+Researchers share a Lean library and written accounts of the mathematics. Together these form the **canon**. A public declaration and its written record form an **element**. The record explains the definition or claim in words and can give the full argument even while the Lean proof is unfinished.
 
-The **frontier** traces proposed proofs from the root to the statements each proof still needs. It also lists questions and concerns awaiting investigation. A separate **board** shows work in progress. Researchers search the canon for related work before choosing a direction and again as they encounter new mathematics.
+The **frontier** traces proposed proofs from the root to the statements each proof still needs. It also lists questions and concerns awaiting investigation. Researchers search the canon before choosing a direction and again as new mathematical questions arise.
 
 ### From investigation to publication
 
 Three of the six roles are **producers**. Their work goes to a peer for further development.
 
-* In an **attempt**, a researcher studies what’s already known and decides where their work could contribute most to proving or refuting the root. If a lemma was only an intermediate step, the researcher uses what they learned to keep working on the difficulty that led them to it.
-* An **explorer** studies a question in depth to gain insight into the mathematics behind it. The question gives successive explorers a common starting point. Understanding a pattern or a recurring difficulty can help the research even if the question stays open and nobody sees an application yet. The question `q0` concerns the whole problem.
-* A **formalizer** takes a settled statement from a proposed proof or refutation of the root. An accepted written argument can settle a statement even when the Lean proof is unfinished. The formalizer’s goal is a complete Lean proof of that exact statement using only the allowed axioms.
+* In an **attempt**, a researcher studies what’s already known and chooses the work that could contribute most to proving or refuting the root. After proving or refuting an intermediate claim, they return to the difficulty that prompted the investigation.
+* An **explorer** takes time to understand the subject of a question. Discovering a pattern or explaining a recurring difficulty can help other researchers even if the question stays open and no application is apparent. Successive explorers build on what earlier ones learned. The question `q0` concerns the whole problem.
+* A **formalizer** takes a settled statement from a proposed proof or refutation of the root. The argument may exist only in writing. The goal is a complete Lean proof of that exact statement using only the allowed axioms.
 
-A **peer** studies the producer’s work independently, develops the mathematics further and proposes a change to the canon. This proposal is called a **candidate**. The peer commissions an advisory examination while there’s still time to revise the candidate.
+A **peer** studies the producer’s work independently, develops the mathematics further and prepares a **candidate**, a proposed change to the canon. The peer commissions an advisory examination while there’s still time to revise it.
 
-An independent **reviewer** compares the candidate with the original work. Every official review requires two independent reports, one from Claude Opus and one from GPT-6.2-Sol. The reviewer weighs both reports against the evidence, decides what to publish and can ask a peer to make repairs.
+A **reviewer** compares the frozen candidate with the original work. Every official review requires two independent reports, one from Claude Opus and one from GPT-6.2-Sol. The reviewer weighs both reports against the evidence, decides whether to publish and can request repairs.
 
-The runner checks the candidate against the latest canon before publishing it. If another publication has changed the same material, a peer may need to reconcile part or all of the candidate.
+The runner checks the candidate against the latest canon before installing it. If another publication has changed the same material, a peer may need to reconcile part or all of the candidate.
 
-The runner tracks each contribution through these stages in a **pipeline**. The board shows unfinished pipelines. Once a researcher chooses a direction for an attempt, they post their objective and current investigation before beginning the research. Peers also describe the work they take on. A post reserves nothing. Researchers can take different approaches to the same difficulty and use the board to avoid duplicating one another’s work.
+### Following work in progress
+
+The runner tracks each contribution through these stages in a **pipeline**. The **board** shows unfinished pipelines. Before beginning research on an attempt, the researcher posts the difficulty they’ve chosen and what they plan to investigate first. Peers also describe their work. These descriptions help researchers spot duplication while leaving them free to take different approaches to the same difficulty.
 
 A producer can submit a finished part and keep working. If the runner accepts the submission, that part gets its own pipeline. Before launching the peer for the whole task, the runner waits for the producer to finish and for all submissions and follow-up work to end. That peer checks what actually entered the canon and develops the remaining work.
 
@@ -62,22 +64,26 @@ You can also use [`submit` or `intake`](operator/contributions.md#submit-mathema
 
 ### Looking after published work
 
-The **organizer** helps researchers work together and build on what the team has learned. The organizer writes the account of the whole problem, makes results easier to find and reuse, and puts researchers in touch when one investigation could benefit another. The organizer’s proposals receive an advisory examination and go to the runner without official review.
+The **organizer** writes the account of the whole problem, makes results easier to find and reuse, and puts researchers in touch when one investigation could benefit another. The organizer’s proposals receive an advisory examination and go to the runner without official review.
 
 If a published argument comes into question, a reviewer can investigate it and trace its effects on other results in a **comprehensive review**. Reporting a concern leaves the existing verdict in force. A finding that changes the verdict applies only to the version of the proof the reviewer examined.
 
 ## What you can tell the user
 
-Follow each request through to the outcome the user cares about. A request saved on disk may still be waiting for the runner to collect it. Even a completed review may have led to no publication. Tell the user what you verified and what’s still pending.
+Check what happened after each request. A request saved on disk may still be waiting for the runner to collect it. Even a completed review may have led to no publication. Tell the user what you verified and what’s still pending.
 
-A publication can include an open conjecture. To explain what a result establishes, read the statement, the argument and the premises it relies on. Tell the user which ones you checked. A reviewer can confirm that a deduction is correct while withholding acceptance, for instance if the proof could be substantially simpler. The view can then say the statement is proved even though it isn’t **settled**.
+### What does the mathematics establish?
 
-An accepted proof, including a written one, settles its statement once all the premises it uses from the canon are settled. One such proof suffices even if other proofs still need work. Circular reasoning alone settles nothing.
+A publication can include an open conjecture. Read the statement, the argument and its premises, and tell the user which you checked.
 
-If accepted arguments would settle both a statement and its negation, the conflict blocks settlement through either side.
+A reviewer can confirm that a proof is correct and still withhold acceptance, for instance if the proof could be substantially simpler. The view can then say the statement is proved even though it isn’t settled.
+
+A statement is **settled** once one proof is accepted and all the premises it uses from the canon are themselves settled. A written proof can suffice. Circular reasoning alone settles nothing. If accepted arguments would settle both a statement and its negation, the conflict blocks settlement through either side.
 
 **Formal settlement** requires a single proof that settles the statement and is complete in Lean using only the allowed axioms. Follow [Results](operator/results.md) to identify the declaration that proves the root or its negation. Report what the runner found when it compared the proposition with the original and what you found when you inspected the Lean sources.
 
 If the Lean proposition differs from the problem in words, explain exactly what was proved and what remains open. Correcting the proposition requires a new instance.
 
-Report separately whether the runner has finished. It may keep working after formal settlement. If the user asks you to wind down the run, `drain` lets outstanding work finish. The runner can then exit with the problem still open.
+### Has the run finished?
+
+Report the runner’s status separately. It may keep working after formal settlement. If the user asks you to wind down the run, `drain` lets outstanding work finish. The runner can then exit with the problem still open.

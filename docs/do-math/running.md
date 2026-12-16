@@ -75,13 +75,13 @@ Open Claude Code or Codex in the repository and ask the assistant to use do-math
 
 Give the operator the problem and any definitions, hypotheses, boundary cases, examples or sources that help explain it. Specify any conditions on the research.
 
-Decide together which results to include at the start. A complete Lean proof in the initial library can count as accepted without review. Set aside any work you want researchers to assess so the operator can submit it for review.
+Decide together which results to include in the initial library. A complete Lean proof there can count as accepted without review. Set aside any work you want researchers to assess.
 
-If the earlier work must come first, tell the operator whether it’s enough to finish the review or whether specific results must enter the shared library. The operator can submit the work in order with `intake` and [start the runner with new sessions paused](../../.claude/skills/do-math/operator/start.md#launch-and-hand-over). This gives the operator time to check that the runner accepted the request.
+If you want that work reviewed before new investigations begin, tell the operator what has to happen first. Is it enough for the reviewers to finish, or must particular results enter the canon? The operator can submit the work in order with `intake` and [pause new sessions at launch](../../.claude/skills/do-math/operator/start.md#launch-and-hand-over). That gives them time to check whether the runner accepted the request.
 
-The operator prepares the proposition with you, creates the instance and compiles the initial library. If the command-line client supports an independent reader, the operator gives that reader only the Lean files that compiled and the full name of the root theorem. The reader describes the problem in words without seeing your original question.
+The operator prepares the proposition with you, creates the instance and compiles the initial library. If the command-line client supports an independent reader, the operator gives that reader only the Lean files that compiled and the full name of the root theorem.
 
-Compare the two accounts. Consider every discrepancy, even if the operator thinks the reader made a mistake. The operator should tell you if the reader missed any material or if an independent reading was unavailable.
+The reader describes the problem in words without seeing your original question. Compare the two accounts. Resolve any discrepancies, including apparent mistakes by the reader. The operator should tell you if the reader missed any material or if an independent reading was unavailable.
 
 [Check the proposition](#confirm-the-root) and decide whether to authorize unattended use. The operator should launch the detached runner only after you’ve confirmed the proposition and granted permission.
 
@@ -120,8 +120,6 @@ In `canon/lean/OddSum/Defs.lean`, define the sum and check it in two ways. First
 
 Prove each `example` directly. Using the unfinished theorem would make the check depend on the very claim you’re testing. A wrong value can stop compilation and alert you to an indexing mistake. Passing these checks establishes only the cases you tried.
 
-For a theorem with hypotheses, check that they describe the cases you intend. If you know an example that satisfies all of them, check it in Lean. A mistake in the hypotheses could rule out every case you meant to include. If you don’t know whether such an example exists, say so. Its existence may itself be part of the problem.
-
 ```lean
 module
 
@@ -144,6 +142,8 @@ example : oddSum 4 = 4 * 4 := by decide
 
 end OddSum
 ```
+
+For a theorem with hypotheses, check that they describe the cases you intend. If you know an example that satisfies all of them, check it in Lean. A mistake in the hypotheses could rule out every case you meant to include. If you don’t know whether such an example exists, say so. Its existence may itself be part of the problem.
 
 In `canon/lean/OddSum/Root.lean`, state the root as a theorem. Leave the proof open with `by sorry`. Lean can compile the declaration before anyone has supplied a proof.
 
@@ -272,9 +272,9 @@ The settings below run Lean through Lake in that project and keep the default li
 
 ### Decide how much work to allow
 
-Choose how many sessions may run at once and which models to use for each role. Even with a limit on concurrent sessions, the runner can start an unlimited number of sessions over time.
+Choose how many sessions may run at once and which models to use for each role. A limit on concurrent sessions still allows an unlimited number of launches over the course of a run.
 
-Three of the six roles are **producers**.
+Six roles share the session slots. Three of them are **producers**.
 
 * In an **attempt**, a researcher studies earlier work and decides where they could contribute most to proving or refuting the root.
 * An **explorer** studies a question in depth to understand the mathematics behind it. A useful insight can come long before anyone sees how to answer the question.
@@ -282,9 +282,9 @@ Three of the six roles are **producers**.
 
 A **peer** works through the producer’s mathematics independently, develops the ideas further and proposes a change to the canon. A **reviewer** assesses that proposal, called a **candidate**, with the help of two independent reports.
 
-An **organizer** helps researchers work together and makes the results of earlier investigations easier to find, understand and reuse. Peers and organizers commission advisory examinations while they can still revise their proposals. See [how the roles work together](../../README.md#how-the-research-is-organized).
+An **organizer** helps researchers work together and makes earlier results easier to find, understand and reuse. Peers and organizers commission advisory examinations while they can still revise their proposals. See [how the roles work together](../../README.md#how-the-research-is-organized).
 
-When choosing settings, consider both the resources available and the standard a proof must meet to count toward a solution.
+#### Session limits and proof requirements
 
 | Setting | Effect |
 |---|---|
@@ -370,12 +370,14 @@ Resolve discrepancies before launch, including apparent mistakes by the reader. 
 
 ### Launch after confirmation
 
-Confirm the exact proposition and decide whether to authorize [unattended access and account use](#before-you-authorize-a-run). Neither `start` nor `run` asks for confirmation. Before starting the runner, decide what the first researchers must receive.
+Confirm the exact proposition and decide whether to authorize [unattended access and account use](#before-you-authorize-a-run). Neither `start` nor `run` asks for confirmation.
+
+Before starting the runner, decide what the first researchers must receive.
 
 * For a condition that must apply from the first session, [supply a standing input](#standing-conditions-and-live-messages) and check the saved text.
 * To have researchers review existing work before starting new investigations, [submit an ordered intake](../../.claude/skills/do-math/operator/contributions.md#bring-in-a-development-in-order). An **intake** sends the parts of a submission to peers in the order you choose. Save the request path the command returns.
 
-**If the runner must accept a request before research begins, pause launches now.** For example, the runner checks the files for an intake when it collects the request. It can refuse them and start research in the same pass. Before using `start` or `run`, issue the commands below and check that the second shows `stopped: true`.
+**If the runner must accept a request before research begins, pause launches now.** The `intake` command checks and copies your files. The runner checks the copies again when it collects the request. Without a pause, it could refuse the files and start research in the same pass. Before using `start` or `run`, issue the commands below and check that the second shows `stopped: true`.
 
 ```powershell
 python $runner stop $instance
@@ -401,28 +403,30 @@ If the research needs a configured server, [check for successful calls](../../.c
 
 #### If you started under a stop
 
-The start record can appear before the runner has [collected a request](#requests-the-runner-processes). Check each prerequisite while launches are paused. The runner can publish questions or descriptions during a stop. If the request calls for a researcher, the runner can assign the job, but the session has to wait until you lift the stop.
+The start record can appear before the runner has [collected your requests](#requests-the-runner-processes). While launches are paused, the runner can publish questions or descriptions and assign work to a researcher. The researcher’s session has to wait until you lift the stop.
 
-For an intake, first check whether the runner accepted the **request**.
+Check each prerequisite before lifting the stop. For an intake, first verify that the runner accepted the **request**.
 
 1. In `status`, look for the request filename, including `.json`, in `state.seen_requests`. If it’s missing, check `runner_alive`. If the runner has exited, [restart it under the stop](#restart-after-an-interruption). Check again for the filename before considering another submission.
 2. Once the filename appears, look for that name under `request` in `intake.intakes`. If `intake` is null or no entry matches, the runner refused the request. Check `state.last_error`, fix the cause and submit the corrected intake. Repeat these checks with the stop still in place.
 3. Check that the matching entry lists the intended parts in order, that `ended_at` is null and that `intake.held` is true.
 
-Once the runner has accepted the intake and you’ve verified any other prerequisites, lift the stop with the [control](#pause-or-end-a-run) that fits your goal.
+Once the runner has accepted the intake and you’ve verified any other prerequisites, [lift the stop](#pause-or-end-a-run) to let peers and reviewers start. The intake itself blocks new attempts, explorations and formalizations until processing ends.
 
-* **If it’s enough to process every part**, use `python $runner resume $instance`. Peers and reviewers can start. The intake itself blocks new attempts, explorations and formalizations until processing ends. Research can then begin even if the reviewers excluded every part.
-* **If specific results must enter the canon first**, use `python $runner drain $instance`. Peers and reviewers can start, and fresh research stays on hold even after the intake ends. This gives you time to verify publication. A part can be marked `done` even if nothing was published.
+* **If it’s enough to process every part**, use `python $runner resume $instance`. Fresh research can begin as soon as the intake ends, even if the reviewers excluded every part.
+* **If specific results must enter the canon first**, use `python $runner drain $instance`. This keeps fresh research on hold after the intake ends so you can check what the runner published.
 
-To verify publication, follow each part through its **pipelines**. A pipeline tracks a contribution through peer work, review and possible publication. Repairs and reconciliation of conflicts can create further pipelines.
+Recheck `status` after changing either control. If the runner has exited and work should continue, use `start` on the same instance.
 
-In `status`, the keys in each part’s `pipelines` object are pipeline IDs. The values give their current stages. Look up each ID in `state.pipelines`. The `record` field gives the published change ID or is null if the pipeline published nothing.
+#### Did the required results enter the canon?
+
+The runner tracks a contribution through peer work, review and possible publication in a **pipeline**. Repairs and reconciliation of conflicts can create further pipelines. A part is `done` once all its pipelines finish, even if they published nothing.
+
+In `status`, find the part’s `pipelines` object. Each key is a pipeline ID and the value gives its current stage. Look up each ID in `state.pipelines`. The `record` field gives the published change ID or is null if the pipeline published nothing.
 
 For each change, [check what entered the canon](../../.claude/skills/do-math/operator/results.md#trace-a-change-and-any-later-correction) in `knowledge/changes/<change-ID>/applied.json`.
 
-If you chose to drain, keep the drain in force until all the required results are in place. Then use `resume` to allow fresh research.
-
-Recheck `status` after changing either control. If the runner has exited and work should continue, use `start` on the same instance.
+If you chose to drain, keep the drain in force until all the required results are in place. Then use `resume` to allow fresh research. Recheck `status` and use `start` if the runner has exited.
 
 ## Check the runner
 
@@ -451,29 +455,34 @@ Check for [notices from researchers](../../.claude/skills/do-math/reference/oper
 
 ### Understand a wait
 
-First check the [controls](#pause-or-end-a-run) and how many session slots are in use. The `board` in `status` shows investigations under way, including those waiting for a new session or for publication. Look in `state.sessions` to see which sessions are running.
+Check the [controls](#pause-or-end-a-run) and how many session slots are in use. The `board` in `status` shows investigations under way, including those waiting for a new session or for publication. Look in `state.sessions` to see which sessions are running.
 
 A slot can look free while a job waits to retry. Check `not_before` and `last_error` for pending jobs in `state.jobs`. If the delay is the only thing holding a job back, the runner can reserve a slot for it ahead of lower-priority work.
 
-* A stop blocks new sessions and the next turn of each existing conversation. A drain alone allows new sessions to take over existing tasks.
-* An open intake blocks new producer sessions, even to take over an existing task. Current conversations can continue.
-* A peer or reviewer waiting to start can delay fresh attempts and explorations, even if only that job is waiting for a model. Look up each ID in `research_paused` under `state.jobs`. This pause alone allows other work to continue, including new sessions taking over existing tasks.
+If a slot is free, check which controls and pending jobs could be delaying the launch.
 
-A producer can submit a finished part while continuing the investigation. Each submission the runner accepts gets its own **pipeline** of peer work, review and possible publication. The peer for the whole investigation waits for those submissions and any follow-up work, including repairs and reconciliation of conflicting changes. That way the peer can check what actually entered the canon.
+* A stop blocks new sessions and the next turn of each existing conversation.
+* A drain alone blocks fresh attempts, explorations and formalizations. New sessions can take over existing tasks.
+* An open intake blocks new sessions for all three producer roles, even to take over an existing task. Current conversations can continue.
+* A pending peer or review job delays fresh attempts and explorations, even if only that job is waiting for a model. Look up each ID in `research_paused` under `state.jobs`. This pause alone allows other work to continue, including new sessions taking over existing tasks.
+
+#### Is a peer waiting for earlier submissions?
+
+A producer can submit a finished part while continuing the investigation. Each submission the runner accepts gets its own **pipeline** of peer work, review and possible publication. Before the peer for the whole investigation can start, the runner waits for those pipelines and any repairs or reconciliation to finish. The peer can then check what actually entered the canon.
 
 To see whether a peer is waiting for submissions, find the peer’s job ID in `research_paused`. Look for a matching `job` in `deferred_peers` and follow the pipeline IDs in its `awaits` list to `state.pipelines`. The waiting peer uses no session slot but still delays fresh attempts and explorations.
 
 #### Is a question available?
 
-Look in `questions.free` for open questions available to an explorer. A question is free only if nobody occupies it and no live session holds or is waiting for a **lease**. A lease gives an explorer a turn to take the question.
+An open question is **free** if nobody occupies it and no live session holds or is waiting for a **lease** on it. A lease gives an explorer a turn to take the question.
 
-If someone holds the lease but nobody has taken the question, you’ll find it in neither `questions.occupied` nor `questions.free` in `status`.
+In `status`, compare the number of free questions in `questions.free` with the number of explorers still choosing one in `questions.choosing`. The runner creates a fresh exploration job only if free questions outnumber those explorers. Both this check and `status` use the full board.
 
-Once an explorer takes a question, it normally stays occupied until the runner publishes the contribution or the reviewer excludes the candidate. See [what releases a question](../../README.md#following-a-question) when the runner publishes only part of a proposal.
+A question can be missing from both `questions.occupied` and `questions.free` while someone holds a lease but hasn’t taken it yet. Once taken, it normally stays occupied until the runner publishes the contribution or the reviewer excludes the candidate. See [what releases a question](../../README.md#following-a-question) when the runner publishes only part of a proposal.
 
-Before creating an exploration job, the runner checks whether the free questions outnumber the explorers still choosing one (`questions.choosing`). Both this check and `status` use the full board. A failed launch can leave the earlier assignment on the board and the question in `questions.occupied`.
+After a failed launch, the board and `questions.occupied` may still show the earlier assignment.
 
-For a retry from scratch, the runner counts again. It excludes the job being retried and every other pending exploration that would start from scratch. These jobs count neither as holders nor as explorers still choosing. A question held only by those jobs may therefore be available for the retry.
+The runner counts again when deciding whether to retry a launch from scratch. It leaves out that job and any other pending explorations that would also start from scratch. Those jobs count neither as holders nor as explorers still choosing. A question held only by those jobs may therefore be available for the retry.
 
 A task waiting for a successor keeps its question. See [the recovery guide](../../.claude/skills/do-math/operator/recovery.md#why-no-new-session-has-started) for other reasons an exploration might have to wait.
 
@@ -499,9 +508,9 @@ Paper and package sessions fall outside these totals. So do searches and descrip
 
 #### Change settings
 
-After creating the instance, make ordinary changes in its own `settings.json`. Running sessions keep the instructions they received at launch. A live runner adopts valid changes and keeps its last valid settings if it rejects an edit. Check `state.settings_error` and `lean.config_error`.
+For routine changes, such as adjusting the number of concurrent sessions, edit the instance’s `settings.json`. Running sessions keep the instructions they received at launch. A live runner adopts valid changes. If it rejects an edit, it keeps its last valid settings. Check `state.settings_error` and `lean.config_error` in `status`.
 
-Correct invalid settings before relying on results. The `status` command and the canon views read the file as it stands. They can fail or use a different list of allowed axioms from the one the runner retained. If `status` fails, look for `settings_error` in `runner/state.json`. Correct the settings and repeat `status` to check both the runner and the broker.
+The `status` command and the canon views read the file as it stands. An invalid edit can make these commands fail or leave them using a different list of allowed axioms from the runner. If `status` fails, look for `settings_error` in `runner/state.json`. Correct the settings and repeat `status` to check both the runner and the broker before relying on results.
 
 Changing the allowed axioms can change which proofs qualify as formal. Changing the acceptance criteria leaves earlier verdicts in place.
 
@@ -509,11 +518,9 @@ Changing the allowed axioms can change which proofs qualify as formal. Changing 
 
 After a crash or reboot, check `runner_alive` in `status` and read the latest logs. If the runner exited, find out whether it finished normally or failed. Fix any persistent problem before restarting. No service restarts the runner automatically.
 
-A restart can launch pending work immediately. Check that you still have permission to run it unattended. If new sessions and turns should wait, issue `stop` and verify `stopped` first.
+Each session has a **host**, a process that can keep the conversation going after the runner exits. Check which sessions survived and which publications were still in progress. A restart can launch pending work immediately, so confirm that you still have permission to run it unattended. If new sessions and turns should wait, issue `stop` and verify `stopped` first.
 
-To restart, use `start` on the same instance and [verify the new PID, logs and status](../../.claude/skills/do-math/operator/recovery.md#restart-the-runner). Check what happened to surviving sessions and unfinished publications.
-
-Each session has a **host**, a process that manages the conversation. The host can keep the conversation going after the runner exits.
+Use `start` on the same instance and [verify the new PID, logs and status](../../.claude/skills/do-math/operator/recovery.md#restart-the-runner). Check what happened to each surviving session and unfinished publication.
 
 If the investigation itself was interrupted, a new session in the same role normally continues from any retained work. A finished investigation can go directly to a peer. The runner can also retry a launch that left no work or recover a prepared candidate.
 
@@ -563,13 +570,23 @@ After a completed drain, clearing the flags leaves the last `finished` value in 
 
 ### If you must interrupt immediately
 
-Ending the runner alone can leave session hosts and the Lean broker running. First decide whether you want to preserve conversations waiting for another turn. Canceling a session can send unfinished work to a peer. Follow the [operating procedure](../../.claude/skills/do-math/reference/operations.md#end-the-processes-of-this-run) and verify each stage before proceeding.
+Ending the runner alone can leave session hosts and the Lean broker running. Follow the [operating procedure](../../.claude/skills/do-math/reference/operations.md#end-the-processes-of-this-run) and verify each stage before proceeding.
 
-1. **Pause launches.** Issue `stop` and verify `stopped`. Identify active sessions in `state.sessions`. If the runner has exited with work outstanding, follow [Recovery](../../.claude/skills/do-math/operator/recovery.md) to restore collection while dispatch stays paused. Let current turns finish where possible. To preserve waiting conversations, leave dispatch paused with the runner and hosts alive and end this procedure here.
-2. **For a full shutdown, cancel the remaining sessions**, including those waiting for another turn. Check each session’s role and task, set `$id` to its ID and run `python $runner kill-session $instance $id`. Verify the target in the `terminated` response and check that the host exits. Repeat for each session. The runner normally sends a producer’s retained work to a peer. It can retry a job that produced nothing or replace a canceled peer, reviewer or organizer.
-3. **Wait for the runner to collect the results.** Verify that no session is starting, running or publishing and no publication is active or queued. Check for surviving computations, active builds in `lean.builds` and queued or running compilations. If you can’t tell why work remains, follow [Recovery](../../.claude/skills/do-math/operator/recovery.md) before proceeding.
-4. **End the runner if it’s still alive.** If `runner_alive` is true, match both `process.pid` and `process.birth` in `runner/process.json` to the live process. End only that runner. On Windows, use `Stop-Process -Id` with the verified ID. Recheck `runner_alive`. Never target all Python processes or rely on an old PID.
-5. **Check the broker.** Read `lean.broker_alive` and `lean.broker` in a fresh status report. If you see `lean.broker.shared`, leave that shared broker running. For a live private broker, check `lean.state_request_answered` before relying on the lists of work. If it’s false, [investigate the broker](../../.claude/skills/do-math/reference/lean-broker.md). Once all builds have ended and `lean.queued` and `lean.running` are empty, match the ID in `lean.broker.process.pid` and the creation time to the live process. End only that process. Confirm that it exited and check for surviving compilations.
+**Pause launches first.** Issue `stop` and verify `stopped`. Identify active sessions in `state.sessions`. If the runner has exited with work outstanding, follow [Recovery](../../.claude/skills/do-math/operator/recovery.md) to restore collection while dispatch stays paused. Let current turns finish where possible.
+
+**To preserve conversations waiting for another turn, stop here.** Leave dispatch paused with the runner and hosts alive.
+
+A full shutdown requires canceling the remaining sessions. Canceling a producer normally sends its retained work to a peer, even if the investigation was unfinished. The runner can retry a job that produced nothing or replace a canceled peer, reviewer or organizer.
+
+1. **Cancel each remaining session**, including those waiting for another turn. Check the session’s role and task, set `$id` to its ID and run `python $runner kill-session $instance $id`. Verify the target in the `terminated` response and check that the host exits.
+
+2. **Wait for the runner to collect the results.** Verify that no session is starting, running or publishing and no publication is active or queued. Check for surviving computations, active builds in `lean.builds` and queued or running compilations. If you can’t tell why work remains, follow [Recovery](../../.claude/skills/do-math/operator/recovery.md) before proceeding.
+
+3. **End the runner if it’s still alive.** If `runner_alive` is true, match both `process.pid` and `process.birth` in `runner/process.json` to the live process. End only that runner. On Windows, use `Stop-Process -Id` with the verified ID. Recheck `runner_alive`. Never target all Python processes or rely on an old PID.
+
+4. **Check the broker.** Read `lean.broker_alive` and `lean.broker` in a fresh status report. If you see `lean.broker.shared`, leave that shared broker running.
+
+   For a live private broker, check `lean.state_request_answered` before relying on the lists of work. If it’s false, [investigate the broker](../../.claude/skills/do-math/reference/lean-broker.md). Once all builds have ended and `lean.queued` and `lean.running` are empty, match the ID in `lean.broker.process.pid` and the creation time to the live process. End only that process. Confirm that it exited and check for surviving compilations.
 
 When you’re ready to continue, use `resume` to allow fresh research or `drain` to process outstanding work only. Then use `start` if the runner is down.
 
@@ -670,11 +687,11 @@ python $canon question $instance q0 --history
 python $canon log $instance --last 10 --full
 ```
 
-The **frontier** traces proposed proofs from the root to the statements that still need work. You can also read it in `knowledge/frontier.md`. A branch closes when the statement or its negation is settled. Even an accepted written argument can close a branch if all its premises are settled, leaving the Lean proof for a formalizer. See [how to read verdicts and conflicts](../../README.md#reading-the-verdicts).
+The **frontier** traces proposed proofs from the root to the statements that still need work. You can also read it in `knowledge/frontier.md`. A branch closes when the statement or its negation is settled. An accepted written argument can close a branch if all its premises are settled, leaving the Lean proof for a formalizer. See [how to read verdicts and conflicts](../../README.md#reading-the-verdicts).
 
-The `question` command shows what prompted a question and gives the current account, if there is one. Add `--history` to read earlier accounts.
+The question `q0` concerns the whole problem. The `question` command shows what prompted it and gives the organizer’s current account, if there is one. Add `--history` to read earlier accounts. Read the latest account alongside newer changes in the log, including work published through separate submissions.
 
-The question `q0` concerns the whole problem. Read the organizer’s account of `q0` alongside newer changes in the log, including work published through separate submissions. The runner counts `q0` as resolved for as long as the root or its negation is formally settled.
+Only a formal proof that settles the root or its negation resolves `q0`. If the problem reopens, so does `q0`.
 
 An explorer can finish with a clearer understanding of the subject while the question remains open. For a narrower question marked resolved, read the answer the reviewer accepted. A later finding can reopen the question. Changing the verdict on a proof alone leaves the resolution in place, so check whether the evidence still supports the answer.
 
@@ -697,13 +714,15 @@ Use `--full` for the record and approaches filed under that name, `--part source
 
 Each name on the `rests on` line identifies a declaration the proof uses. The status beside the name describes the premise **across all its proofs**. A formal proof may have a different name. Follow the name on the line to check whether that particular declaration contains a complete proof.
 
-To trace dependencies through several proofs, give `--uses` the declaration name of the proof you’re checking. For example, `python $canon list $instance --uses OddSum.sum_eq_square --deep` can return nothing while the original declaration ends in `sorry`. If a separate proof settles the statement, repeat the command with that proof’s name.
+To trace dependencies, give `--uses` the name of the declaration you want to follow. Add `--deep` to follow the dependencies in turn.
+
+Try `python $canon list $instance --uses OddSum.sum_eq_square --deep` on the initial library. You may see the definition `OddSum.oddSum` in the list even though the theorem still ends in `sorry`. If a researcher later proves the statement under a separate name, use that name to trace the new proof.
 
 #### Search by meaning
 
 If you haven’t located the mathematics you need, you can [search the canon by meaning](../../.claude/skills/do-math/operator/results.md#search-by-meaning). This sends your question and parts of the research to AI readers. A search can use your model accounts even while research is paused.
 
-Use the canon’s mathematical terms, names and formulations in the question itself wherever you can. Explain in plain language what you need and what you can assume. Include the Lean statement and full names of relevant definitions when you know them. If the terms are unfamiliar, start by describing the objects and how they relate. Use the terms you find to refine later questions.
+Use the canon’s terms, names and mathematical formulations in the question itself wherever you can. Include the Lean statement and full names of relevant definitions when you know them. Explain in plain language what you need and what you can assume. If you don’t know the terminology yet, start with the objects and how they relate. Use the terms you find to refine later questions.
 
 Write each question in its own UTF-8 text file. Set `$question` to the path of a file and run `python "$skill/runtime/search.py" $instance --file $question`. For several independent questions, repeat `--file` with a different path for each. The command lists a separate answer file for each question.
 
@@ -719,15 +738,15 @@ A reviewer can withdraw or restore confirmation of a proof. The runner applies t
 
 A finding marked `about an earlier proof` or `about an uninstalled proposal` can still identify a defect worth investigating. [Trace the finding](../../.claude/skills/do-math/operator/results.md#check-which-proof-a-finding-affects) and check the current verdict.
 
-A full log entry can describe more than the runner installed. Researchers can contact one another about overlapping work, but another change can arrive after their last check or while their publication is in the queue.
+A log entry can describe the entire proposal even if the runner installed only part of it. Another researcher’s work may have entered the canon while the proposal was in the queue.
 
-In `knowledge/changes/<change-ID>/applied.json`, check what entered the canon and what the runner deferred. Even a published account of a resolved question can credit a replacement proof that never entered the library. [Trace the change](../../.claude/skills/do-math/operator/results.md#trace-a-change-and-any-later-correction) through any later reconciliation and check what evidence now supports the answer.
+Check `knowledge/changes/<change-ID>/applied.json` to see what entered the canon and what the runner deferred. For example, a published account may credit a replacement proof with resolving a question even though the proof itself was deferred. [Trace the change](../../.claude/skills/do-math/operator/results.md#trace-a-change-and-any-later-correction) through any later reconciliation and check what evidence now supports the answer.
 
 ### Check a formal result
 
 Read `root_state` in `status` alongside the [proof and review criteria](../../README.md#what-counts-as-established). A formal result concerns the proposition in Lean. Before reporting a solution, identify the proof, check the comparison with the original proposition and inspect the sources.
 
-| Root state | What the runner has established |
+| Root state | What it tells you |
 |---|---|
 | `unresolved` | Neither side is settled. A view can already say “proved” or “disproved” if a correct proof still awaits improvement. |
 | `informal_proved` | An accepted argument settles the root, but no formal proof settles it yet. |
@@ -809,13 +828,14 @@ To redraw a saved map without the instance, give the path to `dependency_map.jso
 
 ## Produce a paper or package
 
-After [checking the formal result](#check-a-formal-result), decide what you want readers to receive. A **paper** presents a proof of the root or its negation. A **package** includes a paper, a Lean library readers can build to check the selected proof, and a history of the wider investigation.
+After [checking the formal result](#check-a-formal-result), choose what you want readers to receive.
 
-Packaging requires a formal proof that settles the root itself. You can go straight to [packaging](#package-a-proof) without producing a standalone paper first.
+* A **paper** presents a proof of the root or its negation. It can also lead with a different theorem.
+* A **package** includes a paper, a Lean library readers can build to check the selected proof, and a history of the wider investigation. Packaging requires a formal proof that settles the root itself. You can go straight to [packaging](#package-a-proof) without producing a standalone paper first.
 
-It’s usually best to wait until the runner finishes. Later changes to the canon can prevent you from resuming work on a paper.
+It’s usually best to wait until the runner finishes. Later changes to the canon can prevent you from resuming work on a standalone paper.
 
-Packaging takes the research from the instance’s current Git commit and reads its settings separately. When you continue an interrupted package run, the command uses the saved commit and settings. Uncommitted work and later publications stay outside the package.
+Packaging takes the research from the instance’s current Git commit and reads its settings separately. When you resume an interrupted package run, the command uses the saved commit and settings. Uncommitted work and later publications stay outside the package.
 
 Both commands run additional unattended sessions and can download example papers from arXiv. Check that your authorization covers this extra access and account use. Before the first paper, including one produced as part of a package, read and confirm the [paper method](../../.claude/skills/do-math/reference/paper-method.md). Neither command checks for this confirmation.
 
@@ -835,13 +855,13 @@ The preview launches no sessions and downloads no papers. Check the element coun
 
 #### Which proof would the paper use?
 
-The default preview leaves out the proof’s name and whether it proves or refutes the root. To find out which proof the command would choose, [check the formal result](#check-a-formal-result) and run `python $canon question $instance q0`.
+The default preview omits the declaration’s name and whether the proof establishes the root or its negation. To see which proof the paper would use, [check the formal result](#check-a-formal-result) and run `python $canon question $instance q0`.
 
-In the output for `q0`, look for the declarations that formally settle the root or its negation. The command lists them in order by name. The paper uses the original root declaration if it appears in that list. Otherwise, it uses the first entry. For a refutation, this is a proof of the negation. Check the chosen declaration with `view`.
+The output lists the declarations that formally settle the problem, sorted by name. The paper uses the original root declaration if it qualifies. Otherwise, it uses the first entry. For a refutation, this is a proof of the negation. Check the chosen declaration with `view`.
 
-To lead with a different theorem, use `--main <declaration>`. A standalone paper can do this even if the proof of the root doesn’t rely on that theorem. You still need a formal proof that settles the root or its negation.
+To lead with a different theorem, use `--main <declaration>`. A standalone paper can do this even if the proof that settles the problem doesn’t use that theorem. The command still requires a formal proof that settles the root or its negation.
 
-For the separate theorem, compare `this proof` with `statement` in `view`. The command checks that the named proof is formal, counts as accepted and rests on settled premises. A conflict can leave that proof eligible even while the runner excludes its statement from settlement. See [how to assess a separate theorem](../../.claude/skills/do-math/operator/paper.md#choose-the-main-result-and-format).
+Check the separate theorem in `view`. The paper command checks that the proof under the name you give is formal, counts as accepted and rests on settled premises. Compare `this proof` with `statement`. A conflict can leave that proof eligible even while the runner excludes its statement from settlement. See [how to assess a separate theorem](../../.claude/skills/do-math/operator/paper.md#check-the-standing-of-a-separate-theorem).
 
 #### Start production
 
@@ -849,7 +869,7 @@ By default, the paper has no author line and up to four sessions can run at once
 
 Decide on the [title page, main theorem and resources](../../.claude/skills/do-math/operator/paper.md#choose-the-main-result-and-format). The [paper procedure](../../.claude/skills/do-math/operator/paper.md) also covers drafts and retries. To proceed with the defaults, run `python $paper $instance --out $out`.
 
-The canon can change between preview and production. Find the `materials` event in the output folder’s `log.json`. Check `state` to see whether the researchers proved or refuted the root. The field `settled_by` identifies the declaration the command actually used.
+The canon can change between preview and production. Find the `materials` event in the output folder’s `log.json`. Check `state` to see whether the researchers proved or refuted the root and `settled_by` to identify the proof. If you chose a different theorem to lead the paper, check `main` too.
 
 If the command gathered materials during a publication, it may have paired an earlier verdict with a later written proof. Compare the saved proof and verdict with the records at the research revision given in `materials.json`. If they don’t match that revision, preserve the output and start again in a new folder with consistent materials. If you can’t reconstruct the evidence, say what remains uncertain.
 
@@ -874,7 +894,9 @@ For a completed pass (`complete`, `open_findings` or `no_tex`), read the `end` e
 
 To trace edits, read the `changed` lists in `repair` and `resolve` events. If the command reversed an attempt to fix wide lines, `repair undone` lists the restored parts. A `resolve undone` event records a return to the earlier plan and manuscript.
 
-After a repair limited to specific passages, a reader can check the individual edits in context. Look for a `changes` event. It identifies edits by part and line. Check whether the reader judged each edit sound and whether the edits together addressed the finding. Match the numbers in `undone` to the `change` numbers in that event to see which edits the command selected for reversal. Check `paper.tex` to see which edits survived.
+For a repair limited to specific passages, look for a `changes` event. It identifies edits by part and line. Read the judgments on whether each edit was sound and whether the edits together addressed the finding.
+
+Match the numbers in `undone` to the `change` numbers in that event to see which edits the command selected for reversal. Check `paper.tex` to see which edits survived.
 
 #### Identify skipped checks
 
@@ -888,17 +910,20 @@ For a paper written from a draft, check the draft’s own `log.json` too. If you
 
 Verify that the root has status `formal_proved` at the chosen commit. Before the first run, check the [package procedure](../../.claude/skills/do-math/operator/package.md). It covers TeX, PyYAML, Lean and Lake requirements, example papers, the locked modules and what the package may disclose.
 
+#### Choose the package settings
+
 Confirm the authors, their contact details, the license and the exact scope of human review. These choices stay fixed if you resume the work. The defaults specify no authors, `CC-BY-4.0` and no human review.
 
-The program lists every author as a responsible maintainer in `lean/formalization.yaml`. Check that the authors agree to take on that role.
+* The program lists every author as a responsible maintainer in `lean/formalization.yaml`. Check that the authors agree to take on that role.
+* If someone compared the Lean statement with the original problem, recording `none` for human review can omit that work. Specify which version they read and distinguish checking the statement from reviewing the proof.
 
-If someone compared the Lean statement with the original problem, recording `none` for human review can omit that work. Specify which version they read and distinguish checking the statement from reviewing the proof.
-
-In the optional JSON configuration, use `parallel` to limit how many sessions run at once. The default is 8. For `tex`, supply the typesetting command as an array or use `null` for automatic selection.
+Use `parallel` in the optional JSON configuration to limit how many sessions run at once. The default is 8. For `tex`, supply the typesetting command as an array or use `null` for automatic selection.
 
 Check that the writing and review models use accounts you’ve authorized for packaging. Follow the [launch procedure](../../.claude/skills/do-math/operator/package.md#check-the-environment-and-launch) for the settings that apply to a new or continuing run.
 
-Choose an unused package name. Start with a lowercase letter or digit and use only lowercase letters, digits and hyphens. In the repository containing the skill, check both `solved/<name>/` and `.skill-workspace/finalize-<name>/`.
+#### Start or continue packaging
+
+Choose an unused package name. Start with a lowercase letter or digit and use only lowercase letters, digits and hyphens. In the repository containing the skill, check both the destination `solved/<name>/` and the work folder `.skill-workspace/finalize-<name>/`.
 
 **Preserve any work you need before starting.** If the work folder contains `state.json`, the command can resume a previous run. Without that file, a fresh run can delete the work folder, including earlier reports.
 
@@ -920,13 +945,13 @@ Repeat the same packaging command to continue. Only `parallel` and `tex` may cha
 
 #### Check what the package contains
 
-The package presents one selected proof. A stronger theorem may lead the paper, with the root as a corollary. For a separate main theorem, [check the proof and the statement at selection](../../.claude/skills/do-math/operator/package.md#understand-what-reached-the-package). The proof of the root must use the main theorem. Check the derivation, since a link on the dependency map can reflect a mention alone.
+The package presents one selected proof. A stronger theorem may lead the paper, with the root as a corollary. For a separate main theorem, [check the proof and the statement at selection](../../.claude/skills/do-math/operator/package.md#understand-what-reached-the-package). A proof can qualify for selection even when a conflict excludes its statement from settlement. If no matching view of the research survives, say which judgments you could verify.
 
-An individual proof can qualify for selection even when a conflict excludes its statement from settlement. If no matching view of the research survives, say which judgments you could verify.
+If the main theorem is separate, the proof of the root must use it. Check the derivation in the library. A link on the dependency map can reflect a mention alone.
+
+The map shows the library frozen for the package. That copy starts at publication sequence zero, without the research review history. A complete Lean proof there can count as accepted without review.
 
 The history and archive cover the wider investigation at the commit identified in the packaging report. To find out which arguments the researchers reviewed, follow the timeline to the archived versions.
-
-The dependency map traces the proof of the root in the library frozen for the package. That copy starts at publication sequence zero, without the research review history. A complete Lean proof there can count as accepted without review.
 
 Repeat the [source inspection](../../.claude/skills/do-math/operator/results.md#inspect-the-lean-sources) on the package’s own `lean/` tree. The proof may have changed during packaging. Check which statements the program compared with `Challenge.lean` and what the final paper actually cites.
 

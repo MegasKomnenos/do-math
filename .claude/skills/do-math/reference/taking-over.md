@@ -8,7 +8,7 @@ Follow the user’s conditions in your own pack and any later instructions addre
 
 ## Find the handover
 
-Under `task.continues`, your pack lists the earlier sessions in your role, oldest first. Look in the last folder for the handover.
+Your pack lists the earlier sessions in your role under `task.continues`, oldest first. Look in the last folder for the handover.
 
 | Your role | Report | Files to read with it |
 |---|---|---|
@@ -61,25 +61,25 @@ Look for working files separately. For example, if a report mentions `work/run.p
 
 While the task remains eligible for `no_research`, keep selection notes and comparison results under `work/`. If you create `output/report.md`, your successor can no longer use `no_research`. If you hand over the task while you’re still choosing, name the files in your handover explanation.
 
-**Producers who have taken on work** keep an up-to-date account of the whole task in `output/report.md` and the full mathematics in the folder `output/notebook/`. Your successor needs to see where the investigation stands without rereading every earlier argument. Your peer will need those arguments in full. State each result and its limits in the report itself, since searches of unpublished work don’t cover the notebook.
+**Producers who have taken on work** keep an up-to-date account of the whole task in `output/report.md`. State each result and its limits there, since searches of unpublished work don’t cover the notebook. Give the full arguments in the folder `output/notebook/` so your peer can check them and your successor can go straight to the parts they need.
 
-Number the folders in `continues` from 1, oldest first. Use the next number for your own session. If you have three predecessors, for example, your entry is `output/notebook/4.md`.
+Number the folders in `continues` from 1, oldest first. Use the next number for your own session. For example, if you have three predecessors and the latest report came from the second, save that report as `output/notebook/2-report.md` and write your own entry in `output/notebook/4.md`.
 
 1. Keep the inherited notebook intact. If a report survived, make sure you have the latest one in `output/report.md` and have read its accompanying notebook entry, if any. Otherwise, read the last session’s own entry if it’s available.
 2. Before revising an inherited report, save a copy in the notebook as `<n>-report.md`, where `n` is the number of the folder that supplied the report. The first session’s report may contain its entire argument. Skip this copy only if the notebook already contains an identical report. You can compare the files programmatically.
-3. Write your own entry as `<n>.md` using your session’s number. Begin with any passages recovered in the comparison. Give the details of your results, calculations and insights as described under “The report” in [Retained work](retained-work.md). If you find an error in an earlier entry, explain the correction in your own entry and include the evidence. Leave the earlier files unchanged.
+3. Write your own entry as `<your session number>.md`. Begin with any passages recovered in the comparison. Give the details of your results, calculations and insights as described under “The report” in [Retained work](retained-work.md). If you find an error in an earlier entry, explain the correction in your own entry and include the evidence. Leave the earlier files unchanged.
 
 ## Check for omissions before you begin
 
-A handover can omit a result even if the file containing its proof survived. Compare earlier work with the handover to find gaps in the account. Compare it with your working copy to find missing files.
+If `continues` lists just one session and it handed over normally with a report, you can skip to “Check the current research” unless the handover identifies a folder that still needs checking.
+
+Otherwise, compare the earlier work with both the handover and your working copy. The copy may lack a file, or the handover may omit a result even though its proof survived.
 
 While sub-agents make the comparisons, you can check for changes to the research. Before you start your own investigation, follow up on their findings and record anything you couldn’t check.
 
-If `continues` lists just one session and it handed over normally with a report, you can skip to “Check the current research” unless the handover identifies a folder that still needs checking.
-
 ### Which folders to check
 
-Set aside the last folder in `task.continues` for a moment. From the remaining folders, select the first and the last two. If fewer than three remain, select them all. Then add the following folders, counting each only once.
+Start with the folders in `task.continues` that precede the last session. Select the first and the last two of those folders, or all of them if there are fewer than three. Then add the following folders, counting each only once.
 
 * If your pack says the last session was cut off, include its folder and the folders of any consecutive interruptions immediately before it.
 * Include the last folder if its report is missing.
@@ -187,11 +187,11 @@ When you ask a new question, use the terms, names and formulations you’ve foun
 
 ### Decide what you can build on
 
-Once you’ve checked the current research and dealt with any omissions, weigh the suggestions in the handover against what you now know. If your predecessors were still choosing work, continue from their assessment.
+Weigh the handover’s suggestions against the current evidence. If your predecessors were still choosing work, continue from their assessment.
 
-* If you inherit an attempt already under way, find out which difficulty led your predecessors to investigate their last claim. If they proved or refuted it, use that result to tackle the underlying difficulty. Choose how to proceed by considering what would contribute most to a proof or refutation of the root.
-* If you inherit an exploration, find out what led your predecessors to their current understanding of the question. An example their explanation couldn’t account for may be the most interesting place to begin. You can follow a connection without knowing how it might help a proof.
-* If you’re formalizing a result, keep the assigned statement fixed even if you change the argument.
+* **In an attempt**, return to the difficulty that prompted the investigation. Your predecessors may have proved or refuted a claim along the way. Use what they learned to choose the work that could contribute most to proving or refuting the root.
+* **In an exploration**, find out how your predecessors came to understand the question. A case their explanation missed may be the most interesting place to begin. Follow a promising connection even if you can’t yet see how it might help a proof.
+* **In a formalization**, keep the assigned statement fixed even if you change the argument.
 
 Before starting each new piece of mathematics, search the canon to find out what others have already done. If a result or method seems to be missing, check the available literature too before developing it yourself. Build on what applies and work out what your assignment still needs.
 
@@ -223,13 +223,11 @@ As a peer, reviewer or organizer, keep `work/report.md` up to date. List the ori
 
 If a change could affect another investigation, say which result or passage matters, what you checked and whom you contacted. Distinguish sending a message from verifying that a change took effect. Identify any publication or reply still outstanding so a successor can check the outcome without assuming anyone acted on the message.
 
-A successor needs the unfinished argument itself. State each premise precisely, give its hypotheses and explain how far it’s been checked. Show where and why earlier work stopped.
+For an unfinished argument, include the reasoning up to the open step. State each premise precisely, give its hypotheses and explain how far it’s been checked. Show where and why earlier work stopped. Explain what you would try next, why it looks promising and how far you’ve pursued it.
 
-If a passage you need appears only in an older file, ask a sub-agent to locate it or find it yourself if you can’t delegate. Copy the exact passage into your own notebook entry or working report and give its source and line numbers. If you’ve developed the argument further, give the updated version.
+If a passage you need appears only in an older file, ask a sub-agent to locate it or find it yourself if you can’t delegate. Copy the exact passage into your own notebook entry or working report with the source and line numbers. If you’ve developed the argument further, give the updated version.
 
-Carry over just the passages needed to continue the argument. Copying entire notebook entries into each new one would force every successor to reread the same material. Leave the older files intact. A pointer suffices for supporting detail such as the full proof of a result you’ve stated and qualified.
-
-Explain what you would try next, why it looks promising and how far you’ve pursued it.
+Leave older files intact and carry over just the passages needed to continue. For a finished result, state the claim and its limits and point to the full proof.
 
 ## Preparing and submitting the output
 

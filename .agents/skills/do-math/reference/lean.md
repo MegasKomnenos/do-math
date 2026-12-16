@@ -10,9 +10,9 @@ A successful build tells you that Lean accepted the files. Lean can accept a the
 
 Start with the definitions and results already available. [Search the canon](canon.md) before beginning each new piece of mathematics. If your briefing already supplies answers for this step, read them in full and search again for anything they leave uncovered.
 
-Wherever possible, use the canon’s terms, names and formulations in your question. Explain what you need. Include the Lean statement and the full names of relevant definitions when you know them. If you haven’t found the relevant terms yet, describe the objects, their relationships and your assumptions. Use what you find to refine later questions.
+Use the canon’s terms, names and formulations in your question wherever you can. Explain what you need and include the Lean statement and full names of relevant definitions when you know them. If you’re still learning the terminology, describe the objects, their relationships and your assumptions. Refine later questions with the terms you find.
 
-Compare the hypotheses of promising results with your assumptions. Use those results by name where they apply. A lemma that proves part of your claim can help you see what remains to prove.
+Compare the hypotheses of promising results with your assumptions. Use the results by name where they apply, even if they prove only part of your claim.
 
 Before developing a missing result, method or construction yourself, check both the canon and the available [literature](literature.md) to see whether someone has already done the work. Build on what you find and develop what’s still missing.
 
@@ -70,9 +70,12 @@ python <canon-tool> checkout <session-folder> work/copy
 
 As a delegate, keep the requesting session’s folder in the array. Replace `work/copy` with the absolute path to a new folder inside your assigned area.
 
-Save both fields from the response. The `checked_out` field gives the path to your copy. The `revision` field identifies the version of the Lean index that goes with it. The files themselves carry no revision label. If a publication overlapped the checkout and the command discarded the copy, check for changes and repeat the checkout.
+If a publication overlapped the checkout and the command discarded the copy, check for changes and repeat the checkout. On success, save both fields from the response. The files themselves carry no revision label.
 
-The `revision` in `commands.updates` counts publications. Publishing a question account alone can advance that count while the Lean index stays at the same revision. Replacing a written proof can advance the index revision even if the Lean text stays the same.
+* `checked_out` gives the path to your copy.
+* `revision` identifies the Lean index used for that copy. The field of the same name in `commands.updates` counts all publications.
+
+Publishing a question account alone advances the research revision without changing the Lean index. Replacing a written proof can advance the index revision even if the Lean text stays the same.
 
 Before relying on published work, including a result you submitted earlier, check the current declaration, module, proof version, argument and verdict. If you need newer sources, make a fresh checkout, transfer your edits and rebuild.
 
@@ -133,15 +136,15 @@ If the broker says a local module would shadow the library, check for a typo or 
 
 ### Keep repeated compiles affordable
 
-Even a change to a comment gives the file a new cache key. Lean may have to compile the entire file again. Keep stable lemmas in separate modules so you can reuse them as you work on the rest. Check related statements together before investing time in their proofs. If you have to try several ways of proving one lemma, you can work on it in a small file that imports just what it needs.
+Lean may have to recompile an entire file after an edit, even a change to a comment. Keep stable lemmas in separate modules so you can reuse them. Check related statements together before investing time in their proofs. To try different proofs of a single lemma, you can use a small file that imports just what it needs.
 
-**Check the imports first.** Every time Lean compiles your file, it loads the modules the file imports, including those it imports indirectly. A broad import in a file of definitions can make every proof that uses those definitions more expensive to check.
+**Check the imports.** Lean loads indirect imports too. A broad import in a file of definitions can make every proof that uses those definitions more expensive to check.
 
-If you imported all of `Mathlib` or `Mathlib.Tactic` while looking for a result, find the modules that supply the definitions and lemmas you ended up using. Include the modules that supply tactics and notation too. A final `#min_imports` in Mathlib can miss these. See `Mathlib/Tactic/MinImports.lean` for the command `#min_imports in`, which checks one declaration at a time. Rebuild to check the imports you choose.
+If you imported all of `Mathlib` or `Mathlib.Tactic` while looking for a result, try importing just the modules that supply the definitions, lemmas, tactics and notation you used. A final `#min_imports` in Mathlib can miss tactics and notation. See `Mathlib/Tactic/MinImports.lean` for the command `#min_imports in`, which checks one declaration at a time. Rebuild to check the imports you choose.
 
-**Find out where the proof takes time.** Use `set_option profiler true` in a working copy. You can isolate a slow step by proving it as a separate lemma. A local `set_option maxHeartbeats 50000 in` can help diagnose a slow tactic, but it guarantees no particular time or memory use.
+**Locate expensive proof steps.** Use `set_option profiler true` in a working copy. You can isolate a slow step by proving it as a separate lemma. A local `set_option maxHeartbeats 50000 in` can help diagnose a slow tactic, but it guarantees no particular time or memory use.
 
-If a search found the proof, consider using the explicit term it returned or the `simp only [...]` suggested by `simp?`. That way readers can see which lemmas worked and Lean can skip the search next time. If the tactic considers many hypotheses, try giving it just the ones it needs, for example with `linarith only`.
+If a search found the proof, consider using the explicit term it returned or the `simp only [...]` suggested by `simp?`. Readers can see which lemmas worked and Lean can skip the search next time. If a tactic considers many hypotheses, try giving it just the ones it needs, for example with `linarith only`.
 
 If Lean will compute a mathematical result, follow the [tools guide](tools.md) to weigh and record the computation and its alternatives before you run or delegate it. For example, `decide` can enumerate cases inside a proof and consume substantial memory. For an ordinary compilation check, you can go straight to the memory estimate.
 
@@ -160,12 +163,15 @@ Use the job’s `id` with `python <broker> result <instance> <job-ID>` to check 
 If you have no comparable compile, start by estimating the memory Lean needs just to load the file’s **direct external imports**. The broker calls this the **baseline**. It leaves out local modules and any libraries loaded only through them. For example, a file importing only `Tri.Defs` could still load much of Mathlib through it.
 
 1. In the `status` report, `calibration` gives the path to the broker’s import measurements. If `state_request_answered` is false or the version is unknown, the saved data may describe a different environment.
-2. In the calibration file, look under `entries` for a matching set of `imports`. Match `version` and `environment_key` to the status report and `direct` to `launcher.direct`. If your Lean file begins with `module` and has no `import all`, look for `reads` set to `public`. Otherwise, use `full`.
-3. Use the matching `baseline_mb`. If `estimated` is true, the broker inferred this figure from other measurements. If there’s no usable baseline, use a measurement for similar imports. If neither is available, start with `config.calibration_expect_mb` from broker status or `settings.lean.calibration_expect_mb` from your pack. When reporting the estimate, say which source you used.
+2. In the calibration file, look under `entries` for the same set of `imports`. If your Lean file begins with `module` and has no `import all`, look for `reads` set to `public`. Otherwise, use `full`.
+3. Compare the entry with the broker’s `status` report. The `version` and `environment_key` must match those in the report. The entry’s `direct` flag must match `launcher.direct` in the report. A true value means the broker runs Lean directly in an environment it obtained from Lake.
+4. Use the matching entry’s `baseline_mb`. If `estimated` is true, the broker inferred this figure from other measurements.
 
-Allow additional memory for local imports and for elaborating the file itself. A short rewrite and a large reduction can have identical imports and very different peaks. Depending on `config.threads`, Lean can work on several declarations in parallel. Splitting a long proof into lemmas may make it easier to diagnose without lowering the peak.
+If there’s no usable baseline, use a measurement for similar imports. If neither is available, start with `config.calibration_expect_mb` from broker status or `settings.lean.calibration_expect_mb` from your pack. When reporting the estimate, say which source you used.
 
-Recent `excess_mb` values in the same entry show how far the sampled peaks rose above the baseline. Peaks below it count as zero. These figures can include failed compiles. Use `status` and `result` as described above to see whether recent jobs with those imports finished successfully and did similar work.
+Add an allowance for local imports and for elaborating the file itself. Recent `excess_mb` values in the same entry show how far the sampled peaks rose above the baseline. Peaks below it count as zero. Check `status` and `result` to see which measurements came from successful compiles of similar files. The figures can include failed compiles.
+
+A short rewrite and a large reduction can have identical imports and very different peaks. Depending on `config.threads`, Lean can work on several declarations in parallel. Splitting a long proof into lemmas may make it easier to diagnose without lowering peak memory use.
 
 For example, a baseline of 1100 MiB plus 350 MiB for local imports and proof work gives 1450 MiB. If another module needs 2100 MiB and that’s the largest estimate, use `--expect-mb 2100` for the build.
 
@@ -202,9 +208,11 @@ python <broker> wait <instance> <job-or-build-ID>
 python <broker> result <instance> <job-or-build-ID>
 ```
 
-Like `run` and `build`, `wait` accepts `--timeout <seconds>`. Exit code 124 with `"timeout": true` ends only the wait. If your shell stopped waiting, resume the shell command if possible. If you have the receipt, you can also use `wait` with the ID. If you missed the receipt, [check the queue](#check-the-service-or-cancel-a-request) before submitting again.
+Like `run` and `build`, `wait` accepts `--timeout <seconds>`. Exit code 124 with `"timeout": true` ends only the wait. Use `wait` again with the same ID.
 
-If `prepare` or `verify` timed out, repeat that candidate command instead, as explained below.
+If the shell stopped waiting, resume the running command if possible. Otherwise, use the ID from the receipt. If you missed the receipt, [check the queue](#check-the-service-or-cancel-a-request) before submitting again.
+
+For a timeout from `prepare` or `verify`, repeat that candidate command instead, as explained below.
 
 ### Did Lean accept the files?
 
@@ -221,11 +229,9 @@ If you resubmit the same work from the same session while it’s running or queu
 
 ### Locate a failure
 
-In the build summary, `modules` lists the results of individual compilations. Modules the broker reused appear separately under `cached`. In the record from `result`, you’ll find both kinds under `modules`, indexed by name.
+The client relays compiler output only for targets. If an import failed, the target may never have run, so the error can be missing from that output.
 
-The client relays compiler output only for targets. If an import failed, the target may never have run, so the output you saw may omit the error that stopped the build.
-
-Run `result` with the build ID and find the target by module name in `modules`. If its `reason` names a failed dependency, check the row for that module. Follow the chain back to the original failure.
+In the build summary, `modules` lists individual compilations and `cached` lists reused modules. Run `result` with the build ID to see both kinds under `modules`, indexed by name. Start with the target. If its `reason` names a failed dependency, follow that module’s row back to the original failure.
 
 * If the row has a `job` ID, look it up with `result`. Read `reason` and check `stdout.log` and `stderr.log` under `<instance>/runner/lean/jobs/<job>/` if present. A job may fail before Lean starts and leave no compiler logs.
 * If there’s no job ID, check the module’s `reason`. If the broker refused the whole build, check the build’s own `reason`.
@@ -300,11 +306,11 @@ In a comprehensive review of published work, there’s no candidate to verify. T
 
 ## Decide what the proof establishes
 
-A declaration can have an empty axiom list and still have an unfinished auxiliary proof. A proof with no gaps of its own can inherit a forbidden axiom through a lemma it uses. Check both the proof and its dependencies.
+Check the proof for gaps and inspect the axioms Lean reports. A proof with no gaps of its own can still inherit a forbidden axiom through a lemma it uses.
 
 ### Is the proof complete in Lean?
 
-Inspect the declaration and its auxiliary proofs for unfinished steps. Even an unused helper can count if the index treats it as part of this declaration.
+The canon treats certain auxiliary proofs as part of the declaration itself. Inspect those proofs for gaps too. If the main proof never uses an unfinished auxiliary proof, Lean may report no axioms even though the canon counts the declaration as incomplete.
 
 For a published declaration, look under `aux` in the instance’s `canon/index.json`. Each auxiliary name maps to its owner or to `null` if it has none. If `Tri.bound.aux` maps to `Tri.bound`, a hole in that auxiliary makes `Tri.bound` incomplete. A similar name alone doesn’t establish ownership.
 
