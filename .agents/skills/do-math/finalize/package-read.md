@@ -4,7 +4,7 @@ Start with `package/README.md`. Can someone opening the package for the first ti
 
 ## Scope of the reading
 
-Use `package/` as your only source of evidence. Stay out of the run’s work folder and external Lean libraries. Do not browse the web, run Lean or build the project. Follow the instructions as far as you can by reading alone. On a retry, assess the whole package independently.
+Use `package/` as your only source of evidence, including any libraries bundled there. Stay out of the run’s work folder and library installations elsewhere. Do not browse the web, run Lean or build the project. Follow the instructions as far as you can by reading alone. On a retry, assess the whole package independently.
 
 Resolve the paths below from `package/` and give paths relative to that folder in your findings. Put your report in your session’s own `output/` folder. Here’s the layout to expect.
 
@@ -13,7 +13,8 @@ README.md                 what the package is, the result, what was checked and 
 LICENSE
 lean/                     the Lean project: lean-toolchain, lakefile.toml, lake-manifest.json, the library,
                           Check.lean, Challenge.lean, Solution.lean, comparator.json, formalization.yaml
-records/                  one record for each public declaration of the library, and bibliography.bib
+lean/local-packages/      local dependencies bundled with the project, if any
+records/                  one record per public declaration of the research library, and bibliography.bib
 dependency-map/           dependency_map.html, .svg, .json
 paper/                    paper.pdf, paper.tex, references.bib, correspondence.json
 history/timeline.md
@@ -30,6 +31,8 @@ Read `knowledge/MANIFEST.md`, `history/timeline.md`, `lean/formalization.yaml` a
 - **The result.** Find the original proposition (the root) and the main theorem in the library. Compare their Lean statements with the README and the paper. If the names differ, check that readers can see how the root follows from the main theorem, even if the statements coincide. Read the argument in the paper and the relevant proofs. A path on the dependency map can reflect a mere mention in a statement.
 - **Figures.** Check every count, version and date in the README that the files let you verify. For the module count, include the library’s own `.lean` files under its namespace folder and the top-level `.lean` file of the same name if present. Exclude `Check.lean`, `Challenge.lean` and `Solution.lean`. Count the records and timeline entries too. The publication count excludes undated approaches and question accounts, while the timeline total includes them. Check the versions in `lean/lean-toolchain` and `lean/lake-manifest.json`.
 - **Build instructions.** Check that a reader can tell what to install, where to run each command and what output to expect. Make sure the commands refer to the supplied files. Look for assumptions about the original machine, such as a library installed at a particular path.
+- **Axioms.** Compare the recorded output of `Check.lean` in the README with `status.axioms` in `lean/formalization.yaml`. The latter should list the combined axioms of the root and main theorem, even if only the root appears in `comparator.json`.
+- **Bundled libraries.** For each `path` dependency in `lean/lake-manifest.json`, follow its `dir` from `lean/` and check that the folder contains the expected library and `lakefile.toml`. Compare the names with the README. Check that readers can distinguish the project licence from any terms supplied with those libraries. The files alone can’t establish permission to redistribute them.
 - **Review.** Distinguish program checks, AI judgments and any reported human review. Check that readers can tell which version each review concerns. A review of an earlier proof doesn’t cover later edits. If the package gives no account of human review, you can’t tell what a person checked. Compare the README with `lean/formalization.yaml` and `paper/correspondence.json` for the scope of review, skipped checks and remaining differences.
 - **The original problem.** Compare the theorems listed in `lean/comparator.json` with the statements in `lean/Challenge.lean`. The comparison may cover only the root even when `lean/Check.lean` prints both statements. A list of theorems to compare can’t establish that anyone ran the external comparator.
 - **Proof outline and history.** Compare the outline with the paper’s introduction and check that the library contains every declaration it names. Compare the history of the discovery with `history/timeline.md`.

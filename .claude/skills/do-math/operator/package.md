@@ -10,7 +10,7 @@ In the repository containing this skill, `runtime/finalize.py` writes the packag
 
 Follow [Operations](../reference/operations.md) to identify the instance and [Results](results.md) to check the proof. Packaging requires `formal_proved` at the selected commit. If the result is `formal_refuted`, you can produce a [paper](paper.md) on the refutation.
 
-Normally, wait for the runner to finish. If the user wants a package sooner, explain which version it will cover. A new package run uses the research at the instance’s current Git commit (`HEAD`). It omits uncommitted research and later publications but reads `settings.json` from the working directory. Check both the commit and the settings that will apply.
+Normally, wait for the runner to finish. If the user wants a package sooner, explain which version it will cover. A new run takes the research from the instance’s current Git commit (`HEAD`), excluding uncommitted research and later publications. It reads `settings.json` from the working directory. Check both the commit and the settings, including the location of any [local dependencies](#check-what-the-package-will-copy).
 
 If you’re returning to an unfinished package, use the original instance and installation. Before [continuing the run](#continue-a-package-run), check which commit and configuration the command saved.
 
@@ -47,7 +47,7 @@ When describing human review, distinguish a check of the Lean statement against 
 * With `status` set to `none`, the public README records no human review and the YAML uses `agent-reviewed` with an explanation of its scope. Both omit any supplied human reviewers and notes.
 * For any other nonempty `status`, the program includes that text, `reviewers` and `notes` in the YAML. Supply names and a description of the review that are also suitable for publication in the README.
 
-Set `licence` to an SPDX identifier with a corresponding text in `finalize/licences/`. The skill includes `CC-BY-4.0`. Check with the user that the material is suitable for distribution.
+For `licence`, give the SPDX identifier for the project licence. Check that `finalize/licences/` contains the corresponding text. The skill includes `CC-BY-4.0`. Confirm with the user that the material is suitable for distribution. Bundled libraries can have separate terms.
 
 ### Plan for the work and its cost
 
@@ -85,11 +85,19 @@ Check that PyYAML is available to the Python interpreter running the command. Ve
 * If the library needs only Lean, the package can derive the toolchain from the version output.
 * For external dependencies, check that `lean.cwd` points to the Lake project with `lean-toolchain`, `lakefile.toml` and `lake-manifest.json`. Without the manifest, the command assumes there are no project dependencies. Git dependencies must be available at their pinned revisions for the build.
 
-For each `path` dependency in the manifest, including inherited ones, check what the user agrees to distribute. The command copies the local package’s `lakefile.toml`, Lean sources at and below its declared library roots, and top-level licence and notice files into `lean/local-packages/<name>/`. Check even modules the proof never imports. Confirm permission to redistribute these files. Each Lean file must begin with `module` after any opening comments and fit within 10,000 lines.
+Check every module **in the research library** that the root module imported in the first commit, directly or indirectly. Each file must still match the original. Its theorems must use only the allowed axioms, and even private proofs must be complete. A separate proof elsewhere in the library can’t fill a gap in one of these fixed modules.
 
-Make sure the paths in the project agree with the manifest. The command rewrites local dependency paths for the published layout. If a dependency requires a custom `lakefile.lean`, additional build inputs or files the user wants to keep private, use a suitable pinned Git dependency before packaging.
+### Check what the package will copy
 
-Check every local module that the root module imported in the first commit, directly or indirectly. Each file must still match the original. Its theorems must use only the allowed axioms, and even private proofs must be complete. A separate proof elsewhere in the library can’t fill a gap in one of these fixed modules.
+For every `path` dependency in `lake-manifest.json`, including inherited ones, follow `dir` from the Lake project folder. Check that the paths in the TOML files agree with the manifest. The command checks the local libraries at startup and reads them again when it freezes the library for publication. **Uncommitted changes in these folders can enter the package.**
+
+Review the files that will go into `lean/local-packages/<name>/` and confirm permission to redistribute them.
+
+* The command copies `lakefile.toml` and adjusts local dependency paths for the published layout.
+* For each `lean_lib`, check the root modules and every `.lean` file below them, even those the proof never imports. Allow for `srcDir` in both the package and the library. Each file must begin with `module` after any opening comments and fit within 10,000 lines.
+* The command also copies top-level files named `LICENSE`, `LICENCE`, `COPYING`, `NOTICE`, `NOTICES`, `THIRD-PARTY-NOTICE` or `THIRD-PARTY-NOTICES`. It ignores case, accepts underscores in place of hyphens and allows a suffix beginning with a dot, hyphen or underscore, as in `LICENSE-MIT` or `THIRD_PARTY_NOTICES.md`. Check for unrelated files with matching names and for terms recorded elsewhere.
+
+Check that the files are readable as UTF-8 and that relative links in notices will still work in the package. If a library needs a custom `lakefile.lean`, additional build inputs or files the user wants to keep private, consider a pinned Git dependency that readers can obtain. Follow [the maintenance procedure](recovery.md#prepare-for-cleanup-or-a-change-of-lean) before changing a library used by an instance.
 
 ### Start the command
 
@@ -125,7 +133,7 @@ Before repeating [the command](#start-the-command), compare the saved run with t
 
 * In `state.json`, look under `run` and compare `instance`, `name` and `commit` with the intended research. The pinned commit must still exist.
 * Supply the same authors, licence and human review in the package configuration. The command reads `parallel` and `tex` from the current invocation. Omitting either restores its default.
-* The copy of `settings.json` in the work folder supplies the models and Lean environment. The command copied and adjusted those settings when the run first started. Editing the live instance’s settings leaves this copy unchanged.
+* The copy of `settings.json` in the work folder supplies the models and Lean environment. Editing the live instance’s settings leaves this copy unchanged. If the freeze is unfinished, [recheck the local libraries](#check-what-the-package-will-copy) at the paths the saved settings lead to.
 
 Preserve any evidence you need from failed steps before restarting. The command can clear their outputs and replace the corresponding entries in `decisions.md`.
 
@@ -211,13 +219,17 @@ Read the report and decisions alongside the package README, `paper/paper.tex`, t
 
 ### Check the Lean claims
 
-Tell the user whether the Lake build succeeded, whether the statement of the root matches the original and whether the original definition modules stayed intact. Give the axioms Lean reported for the root and main theorem.
+Tell the user whether the Lake build succeeded, whether the statement of the root matches the original and whether the original definition modules stayed intact. Give the axioms `Check.lean` reported for the root and main theorem. The registry file lists their combined axioms under `status.axioms`.
+
+If the report flags a difference from the index made before the freeze, compare the dependencies used in the two builds. For example, the research environment can load a previously compiled library while Lake rebuilds its current sources for the package. Report which versions you could identify and how the difference affects the proof.
 
 The package takes `Challenge.lean` from `canon/Challenge.lean` in the first commit. The original theorem still has an open proof, so a successful build of that file alone says nothing about whether it holds. If a different theorem leads the package, the command may append its statement with an open proof too.
 
 Check which statements the command actually compared with the frozen library. It may have compared only the root even if the file contains both statements. A successful build doesn’t show that anyone independently replayed the proofs, verified the package with the registry or ran the Lean comparator.
 
-Repeat [the source search](results.md#inspect-the-lean-sources) on **all** `.lean` files under the package’s `lean/`. After selection and rearrangement, the proof may differ from the one used in the research. For each consequential match, report the file, line, effect and whether the match also appeared in the pinned research. If kernel checking is in doubt, give the user the evidence and leave the decision about publication or rebuilding to them.
+Repeat [the source search](results.md#inspect-the-lean-sources) on **all** `.lean` files under the package’s `lean/`. For each consequential match, report the file, line and effect. Say whether it also appeared in the pinned research. For a match in a bundled library, check the original dependency instead. The program’s comparison with the first commit excludes external dependencies.
+
+If kernel checking is in doubt, give the user the evidence and leave the decision about publication or rebuilding to them.
 
 ### Report gaps in the records and paper
 
@@ -232,6 +244,8 @@ Check citations, `instance_of`, `instances` and the prose to see which results t
 The package process puts retained quotations in the adjusted draft’s `attributions` list. Only a nonempty list enables comparison of attributions. Detailed source checks and earlier skip notices can disappear during cleanup. If the remaining files don’t show that a particular claim was compared, report that limit.
 
 ### Verify the files and check what they disclose
+
+Check any libraries in `lean/local-packages/` against the [files you reviewed before launch](#check-what-the-package-will-copy). Report any private material, missing notices or uncertainty about redistribution before sharing the package.
 
 Check `MANIFEST.sha256` and `knowledge/MANIFEST.md`. The final checks cover frozen hashes, the file inventory, text line endings and recognized relative file links in Markdown and HTML. They leave external URLs, fragment targets and line endings inside the archive unchecked.
 

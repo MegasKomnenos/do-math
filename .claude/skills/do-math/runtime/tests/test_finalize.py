@@ -1244,7 +1244,10 @@ name = "Env"
         local.mkdir()
         (local / 'lakefile.toml').write_text('name = "local"\n[[lean_lib]]\nname = "Local"\n', encoding='utf-8')
         (local / 'Local.lean').write_text('module\npublic def answer := 42\n', encoding='utf-8')
-        (local / 'LICENSE').write_text('Licence text', encoding='utf-8')
+        notices = ('LICENSE', 'LICENSE-MIT', 'License-Apache.txt', 'THIRD-PARTY-NOTICES.md', 'NOTICE', 'COPYING.LESSER')
+        for filename in notices:
+            (local / filename).write_text('Terms in ' + filename, encoding='utf-8')
+        (local / 'Licensees.txt').write_text('Private contacts', encoding='utf-8')
         (local / 'Notes.lean').write_text('Private experiment', encoding='utf-8')
         entry = {'name': 'local', 'type': 'path', 'dir': '../local', 'inherited': False}
         write_json(project / 'lake-manifest.json', {'version': '1.3.0', 'packages': [mathlib, entry]})
@@ -1256,8 +1259,9 @@ name = "Env"
         manifest = json.loads(generated['lake-manifest.json'])
         self.assertEqual(manifest['packages'], [mathlib, {**entry, 'dir': 'local-packages/local'}])
         self.assertEqual({p for p in generated if p.startswith('local-packages/')},
-                         {'local-packages/local/Local.lean', 'local-packages/local/lakefile.toml',
-                          'local-packages/local/LICENSE'})
+                         {'local-packages/local/' + n for n in ('Local.lean', 'lakefile.toml', *notices)})
+        for filename in notices:
+            self.assertEqual(generated['local-packages/local/' + filename], 'Terms in ' + filename)
         self.assertNotIn('Env', [lib['name'] for lib in lakefile['lean_lib']])
         entry['dir'] = '../other'
         write_json(project / 'lake-manifest.json', {'version': '1.3.0', 'packages': [mathlib, entry]})
@@ -2487,6 +2491,8 @@ class PromptTests(FinalizeCase):
             self.assertEqual(separator in text, name != 'package-read', name)
             if name == 'package-read':
                 self.assertNotIn(run.root, text)
+                self.assertIn('lean/local-packages/', text)
+                self.assertIn('`status.axioms`', text)
             guide = '## Interpreting a publication in the timeline'
             self.assertEqual(guide in text, name in ('history-write', 'history-read'), name)
             if guide in text:
@@ -2506,6 +2512,8 @@ class PromptTests(FinalizeCase):
         self.assertIn('`propext`, `Lean.ofReduceBool`', run.prompt('arrange'))
         run.settings = {'lean': {'cwd': 'C:/toolchains/mathlib'}}
         self.assertIn('C:/toolchains/mathlib', run.prompt('review'))
+        self.assertIn('`packagesDir`', run.prompt('review'))
+        self.assertIn('`dir`', run.prompt('review'))
 
     def test_a_name_the_command_does_not_give_stops_the_run_and_is_named(self):
         (self.skill / 'finalize' / 'review.md').write_text('Review {{library}} in {{folder}}.\n', encoding='utf-8')
@@ -2746,6 +2754,28 @@ class RefusalTests(FinalizeCase):
 
 
 class RunTests(FinalizeCase):
+    def test_bundled_sources_are_identified_in_the_delivered_package_and_report(self):
+        project, _, _ = self.lake_with_helper('v4.36.0', 'module\npublic def bound := 1\n')
+        package.write_text(self.root / 'helper/LICENSE-MIT', 'Separate terms for Helper.\n')
+        self.configure(lean={'cwd': str(project)})
+        self.assertEqual(self.run_command(script(), config=self.config()), 0, self.said)
+        relative = 'lean/local-packages/helper/LICENSE-MIT'
+        self.assertEqual(package.read_text(self.solved / relative), 'Separate terms for Helper.\n')
+        self.assertIn(relative, package.read_text(self.solved / 'MANIFEST.sha256'))
+        readme = package.read_text(self.solved / 'README.md')
+        report = package.read_text(self.work / 'report.md')
+        for text in (readme, report):
+            self.assertIn('lean/local-packages/', text)
+            self.assertIn('helper', text)
+            # The stand-in for Lake reports two axioms that the earlier extraction did not see.
+            self.assertIn('reported different axioms for `Small.root` (none)', text)
+        self.assertNotIn('Everything in this folder', readme)
+        self.assertIn('CC-BY-4.0', readme)
+        self.assertIn('Bundled libraries may have separate terms.', readme)
+        self.assertIn('This comparison excludes external dependencies.', report)
+        meta = yaml.safe_load(package.read_text(self.solved / 'lean/formalization.yaml'))
+        self.assertEqual(meta['status']['axioms'], ['Quot.sound', 'propext'])
+
     def test_a_run_comes_to_its_end_with_the_package_in_place(self):
         config = self.config(authors=[{'name': 'A. Author', 'email': 'a@example.org', 'orcid': '0000'}],
                              human_review={'status': 'self-assessed', 'reviewers': ['R. Reader'],
@@ -2896,6 +2926,7 @@ class RunTests(FinalizeCase):
         self.assertEqual(lake[:5], ['build', *['env lean DoMathExtract.lean'] * 2, 'env lean Check.lean', ''])
         readme = (self.solved / 'README.md').read_text(encoding='utf-8')
         self.assertIn('# Odd numbers sum to squares\n\nA. Author\n', readme)
+        self.assertNotIn('lean/local-packages/', readme)
         self.assertIn('The proof is by induction, in 4 modules.', readme)
         self.assertIn('The research made 2 publications.', readme)
         self.assertIn("'Small.root' depends on axioms: [propext, Quot.sound]", readme)
@@ -3687,7 +3718,7 @@ class RunTests(FinalizeCase):
         plan = script(selection=[{'output/decision.json': json.dumps(known)}], review=refused_once, readme_write=prose,
                       package_read=[{}, {}, {
             'output/findings.json': json.dumps([
-                {'file': 'README.md', 'quote': 'Everything in this folder is under', 'problem': 'The licence is not named.'},
+                {'file': 'README.md', 'quote': 'The project licence is', 'problem': 'The reader asks who selected the licence.'},
                 {'file': 'README.md', 'quote': '', 'problem': 'It was not read to its end: the last section is missing here.'}])}])
         # So the first start stops in the documents stage, after the prose of the README was accepted.
         self.assertEqual(self.run_command(plan, config=self.config()), 2)
@@ -3703,7 +3734,7 @@ class RunTests(FinalizeCase):
         # No session may rewrite a sentence of the program: the finding is reported with the package, and the run ends.
         report = (self.work / 'report.md').read_text(encoding='utf-8')
         self.assertIn('## Visitor findings outside the two editable passages', report)
-        self.assertIn('- README.md, at "Everything in this folder is under": The licence is not named.', report)
+        self.assertIn('- README.md, at "The project licence is": The reader asks who selected the licence.', report)
         # A document that the reader could not read is reported without a quote, and is no finding in the prose.
         self.assertIn('- README.md: It was not read to its end: the last section is missing here.', report)
         # The registry asks a result that was known for a work that has it. The work that is listed gives context, so
@@ -3795,6 +3826,11 @@ class RunTests(FinalizeCase):
         self.assertIn('The statement of the main theorem `Small.twice_zero` names declarations outside the definition '
                       'modules (`Small.twice`)', self.decisions())
         self.assertIn('#print axioms Small.twice_zero', (lean / 'Check.lean').read_text(encoding='utf-8'))
+        self.assertEqual(yaml.safe_load(package.read_text(lean / 'formalization.yaml'))['status']['axioms'],
+                         ['Lean.ofReduceBool', 'Quot.sound', 'propext'])
+        frozen = read_json(self.work / 'view/frozen/canon/index.json')['entries']
+        self.assertEqual(frozen['Small.root']['axioms'], ['Lean.ofReduceBool', 'propext'])
+        self.assertEqual(frozen['Small.twice_zero']['axioms'], ['Quot.sound', 'propext'])
         # The root and the main theorem keep their names and statements, and the part that holds them is told so,
         # although no module of another part uses either. So does the definition that the statement of the main
         # theorem names: with another body the theorem would say something else under the same text.

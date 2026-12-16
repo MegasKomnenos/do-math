@@ -12,7 +12,8 @@ in the repository containing this skill and links to the package from the reposi
 README unless the link already exists. It does not submit, commit or push the package.
 
 Confirm the authors, licence, human review and permission for unattended use before
-starting. Before the user’s first paper, have them read and confirm
+starting. Lake path dependencies contribute source files to the package. Check
+what can be shared before launch. Before the user’s first paper, have them read and confirm
 reference/paper-method.md. See operator/package.md for configuration and checks.
 
 The work folder is .skill-workspace/finalize-<name>/ in the same repository. After a
@@ -2303,15 +2304,7 @@ class Run:
                                                             + ([entries[main]['module']] if both else [])),
                      'comparator.json': as_json(package.comparator(compared)),
                      'Check.lean': package.check_text([entries[self.root]['module'], entries[main]['module']],
-                                                      [self.root, main]),
-                     'formalization.yaml': package.yaml_text(package.formalization(
-                         title, decision, package.read_text(folded / 'bibliography.bib'), self.config,
-                         self.config['licence'], models, self.library, compared, record,
-                         {name: entries[name]['module'] for name in compared}, toolchain,
-                         {name: ((records.get(name_path(name)) or {}).get('sections') or {}).get('Statement')
-                          or entries[name]['statement'] for name in compared},
-                         sorted({axiom for name in (self.root, main) for axiom in entries[name]['axioms']})))
-                     + '\n'}
+                                                      [self.root, main])}
             for name, text in texts.items():
                 write_text(lean / name, text)
                 write_text(stage / name, text)
@@ -2386,10 +2379,24 @@ class Run:
         problems += package.definition_problems(lean, first, self.definitions)
         if entries[self.root]['statement_hash'] != self.statement_hash:
             problems.append('the statement of the root is not the statement that was posed')
+        # Lake rebuilds bundled libraries from source. Use the same Check.lean results for the
+        # registry, paper materials and README, even when only the root was compared.
+        checked = {name: axioms[name] for name in (self.root, main) if name in axioms}
+        metadata = package.formalization(
+            title, decision, package.read_text(folded / 'bibliography.bib'), self.config,
+            self.config['licence'], models, self.library, compared, record,
+            {name: entries[name]['module'] for name in compared}, toolchain,
+            {name: ((records.get(name_path(name)) or {}).get('sections') or {}).get('Statement')
+             or entries[name]['statement'] for name in compared},
+            sorted({axiom for found in checked.values() for axiom in found}))
+        write_text(lean / 'formalization.yaml', package.yaml_text(metadata) + '\n')
         problems += package.registry_problems(lean, self.config['licence'])
         if problems:
             raise Stop('the frozen library does not pass its check: ' + '; '.join(problems))
         remove_tree(stage)
+        # Only this in-memory index goes to the paper and map. Keep the pre-freeze index for comparison.
+        for name, found in checked.items():
+            entries[name]['axioms'] = sorted(found)
         package.make_view(self.work / 'view' / 'frozen', folded / 'lean', self.package / 'records',
                           folded / 'bibliography.bib', index, self.work / 'source', self.settings,
                           self.proof_account(index))
@@ -2403,7 +2410,7 @@ class Run:
                                      "research allow; the registry's comparator permits "
                                      + ', '.join(package.PERMITTED_AXIOMS) + ' only'] if outside else [])
         write_json(self.work / 'freeze.json', {**package.freeze_hashes(self.package), 'compared': compared,
-                                               'axioms': {name: axioms[name] for name in (self.root, main)},
+                                               'axioms': checked,
                                                'check_output': out, 'toolchain': toolchain, 'requires': requires,
                                                'title': title, 'fails': fails})
 
@@ -2810,6 +2817,9 @@ class Run:
             f"{package.counted(facts['lines'], 'line')} and {package.counted(facts['declarations'], 'public declaration')}. "
             "The folder also contains the build files, `Check.lean`, `Challenge.lean`, `Solution.lean`, "
             "the comparator configuration (`comparator.json`) and the registry metadata (`formalization.yaml`).",
+            *([f"- `lean/local-packages/` contains {facts['bundled']}. Compare these copies with the original "
+               "dependencies before sharing the package. Check for private files, missing notices and separate "
+               "licence terms, including for modules the proof never imports."] if facts.get('bundled') else []),
             f"- `records/`: {package.counted(facts['records'], 'record')} and the bibliography "
             f"({package.counted(facts['sources'], 'entry', 'entries')}).",
             '- `paper/` contains the paper and its comparison with the library. `dependency-map/` shows how '
@@ -2828,8 +2838,9 @@ class Run:
                if self.state['main'] != self.root else '')
             + f" The program compared the statements of {facts['compared']} in `Challenge.lean` and the "
             'library after Lean elaborated them. The statements matched. The program did not run an external comparator.',
+            *(['- ' + facts['axiom_warning']] if facts.get('axiom_warning') else []),
             '', '### Records, sources and paper', '',
-            '- Each public declaration has a record that parses. Rewritten records were assigned for separate '
+            f'- Each public declaration of `{self.library}` has a record that parses. Rewritten records were assigned for separate '
             'comparison against Lean. See any record corrections and limits of comparison in `decisions.md` '
             'and skipped checks below. Inherited records and later citation edits may have had no such comparison.',
             '- Every record citation the program recognized matches a bibliography entry marked `verified`. '

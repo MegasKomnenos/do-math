@@ -99,7 +99,12 @@ For results imported from Lean or an external library, check the names and state
 
 {{imported_source}}
 
-If a Lake project path appears above, look for `packagesDir` in its `lake-manifest.json` to locate the dependencies. The usual location is `.lake/packages/`, with Mathlib sources under `mathlib/Mathlib/`. Limit file searches to the supplied locations and give helpers the same paths.
+If a Lake project path appears above, find the library under `packages` in the project’s `lake-manifest.json`. Resolve relative paths from the project folder.
+
+* For a Git dependency, look under `packagesDir` in the folder named for the package. For example, Mathlib sources usually appear under `.lake/packages/mathlib/Mathlib/`.
+* For a `path` dependency, use its `dir` instead.
+
+Limit file searches to the supplied locations and the library sources identified by that manifest. Give helpers the same paths and limits.
 
 ## Compiling
 

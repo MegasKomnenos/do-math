@@ -243,7 +243,7 @@ To keep the default server and specify a Lean installation, use the following se
 }
 ```
 
-If your problem needs Mathlib, start with a Lake project that declares the dependency in `lakefile.toml`. Check that the project has `lean-toolchain`, `lake-manifest.json` and a built copy of Mathlib under `.lake/packages/mathlib/`. Researchers look there for sources, and the packaging command reads the project’s requirements. A checkout of Mathlib itself lacks this layout.
+If your problem needs Mathlib, start with a Lake project that declares the dependency in `lakefile.toml`. A checkout of Mathlib itself lacks this layout. Check that the project has `lean-toolchain`, `lake-manifest.json` and a built copy of Mathlib. For a Git dependency, look under `packagesDir` in the manifest, usually `.lake/packages/`, for the `mathlib/` folder. For a `path` dependency, follow its `dir` from the project folder.
 
 The settings below run Lean through Lake in that project and keep the default literature server.
 
@@ -746,7 +746,7 @@ One proof must both settle the claim and meet the Lean requirements. An accepted
 
 The `root_check` field in `status` starts as `null`. Once the runner sees formal settlement, it compares the root with the proposition in the first commit. Even for a refutation, it checks the original proposition.
 
-The runner compares the indexed statement and the declarations behind it, including the source hashes of definitions. It also compares the files of every local module the root module imported at the start, directly or indirectly, with their versions in that commit.
+The runner compares the indexed statement and the declarations behind it, including the source hashes of definitions. It also compares every module in the research library that the root module imported at the start, directly or indirectly, with its version in that commit. This file comparison excludes external libraries, even those on the same machine.
 
 Match `proof` to a declaration that still settles the problem formally. Match `revision` to the structural revision in `canon/index.json`. Check `compared_with_commit` and `at` too. The runner can reuse a check for the same proof name and structural revision. It can also retain an earlier check after the problem reopens. If the comparison is missing or out of date, say so and check again after the runner’s next pass.
 
@@ -816,7 +816,7 @@ After [checking the formal result](#check-a-formal-result), choose what you want
 
 It’s usually best to wait until the runner finishes. Later changes to the canon can prevent you from resuming work on a standalone paper.
 
-Packaging takes the research from the instance’s current Git commit and reads its settings separately. When you resume an interrupted package run, the command uses the saved commit and settings. Uncommitted work and later publications stay outside the package.
+Packaging takes the research from the instance’s current Git commit, excluding uncommitted research and later publications. It reads the instance settings separately. A resumed run uses the saved commit and settings. Local Lake dependencies are copied from their working folders when the command freezes the library, so uncommitted changes there can enter the package.
 
 Both commands run additional unattended sessions and can download example papers from arXiv. Check that your authorization covers this extra access and account use. Before the first paper, including one produced as part of a package, read and confirm the [paper method](../../.claude/skills/do-math/reference/paper-method.md). Neither command checks for this confirmation.
 
@@ -888,6 +888,8 @@ For a paper written from a draft, check the draft’s own `log.json` too. If you
 
 Verify that the root has status `formal_proved` at the chosen commit. Before the first run, check the [package procedure](../../.claude/skills/do-math/operator/package.md). It covers TeX, PyYAML, Lean and Lake requirements, example papers, the locked modules and what the package may disclose.
 
+If `lake-manifest.json` lists any `path` dependencies, [review the files that will be copied](../../.claude/skills/do-math/operator/package.md#check-what-the-package-will-copy) before starting. Include inherited dependencies and modules the proof never imports. Confirm you can distribute those files under the terms that apply to them.
+
 #### Choose the package settings
 
 Confirm the authors, their contact details, the license and the exact scope of human review. These choices stay fixed if you resume the work. The defaults specify no authors, `CC-BY-4.0` and no human review.
@@ -939,4 +941,4 @@ If an independent AI reader inspected the proposed package, read the findings. T
 
 Cleanup normally removes the work folder’s `paper/log.json` and `draft/log.json`. You can’t tell from the package alone which rounds of checking the command skipped. Report the skips you can identify and explain where the history is incomplete.
 
-Inspect the finished files and the archive for material that should stay private. Verify authorship, relationships to sources and registry requirements separately. A finished package can still need changes before submission.
+Inspect the finished files and the archive for material that should stay private. Compare any libraries in `lean/local-packages/` with their originals and check for missing notices or separate license terms. Verify authorship, relationships to sources and registry requirements separately. A finished package can still need changes before submission.

@@ -165,7 +165,9 @@ Before recording any settings, explain who will receive them and where they’ll
 
 Specify the settings you want to override in a JSON object. If the library needs only Lean, the defaults use `["lean"]` and `["lean","--version"]` without a project.
 
-For Mathlib, set `cwd` to a Lake project that declares the pinned dependency in `lakefile.toml`. The project needs `lean-toolchain`, `lake-manifest.json` and a built copy of Mathlib under `.lake/packages/mathlib/`. A checkout of Mathlib itself lacks that layout. The [Lean broker](../reference/lean-broker.md) compiles the instance’s modules and assumes the external library is ready.
+For Mathlib, set `cwd` to a Lake project that declares the pinned dependency in `lakefile.toml`. A checkout of Mathlib itself lacks that layout. Check `lean-toolchain` and locate the built library using `lake-manifest.json`. A Git checkout normally sits under `.lake/packages/mathlib/`. The [Lean broker](../reference/lean-broker.md) compiles the instance’s modules and assumes the external library is ready.
+
+If the user plans to package the proof, [check what the package will copy](package.md#check-what-the-package-will-copy) before choosing local dependencies. The package includes sources from every `path` dependency, even modules the proof never imports.
 
 ```json
 {

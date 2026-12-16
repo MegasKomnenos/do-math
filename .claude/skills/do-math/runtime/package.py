@@ -960,6 +960,11 @@ def release_of(toolchain):
     return 'Lean ' + (version[1:] if version[:1] == 'v' and version[1:2].isdigit() else version)
 
 
+# Match the common licence and notice filenames listed in operator/package.md.
+# A separator matters: a list of licensees is not a licence notice.
+NOTICE_NAME = re.compile(r'(?:LICEN[CS]E|COPYING|NOTICES?|THIRD[-_]PARTY[-_]NOTICES?)(?:[._-].+)?', re.I)
+
+
 def local_libraries(project, requires, packages):
     """Make path dependencies travel with the Lake project, including inherited ones.
 
@@ -1019,7 +1024,7 @@ def local_libraries(project, requires, packages):
         if len(files) == start:
             raise CanonError(f'No Lean library sources found for {name}. Check its lean_lib roots or pin it in Git.')
         for path in folder.iterdir():
-            if path.is_file() and path.stem.upper() in ('LICENSE', 'LICENCE', 'COPYING', 'NOTICE'):
+            if path.is_file() and NOTICE_NAME.fullmatch(path.name):
                 include(path)
     return files
 
@@ -1027,10 +1032,9 @@ def local_libraries(project, requires, packages):
 def build_files(library, name, project, version, top_module):
     """`lean-toolchain`, `lakefile.toml` and `lake-manifest.json` of the published layout.
 
-    The toolchain, the `[[require]]` blocks and the packages are those of the Lake project the Lean
-    environment runs in, and the manifest states the version of the format that the project's manifest
-    states, since that version says which form the entries of the packages have. Without such a project
-    the toolchain is the version Lean reports and nothing is required."""
+    Preserve the project's toolchain, Git revisions and manifest format. Include
+    local libraries and rewrite their paths in the TOML and manifest together.
+    Without a project, use the version Lean reports and require no packages."""
     package = re.sub(r'[^a-z0-9_]', '_', name.lower())
     requires, packages, form, bundled = [], [], '1.3.0', {}
     if project is not None:
@@ -1959,10 +1963,17 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
     modules = [path for relative, path in files_under(package / 'lean' / library).items() if relative.endswith('.lean')]
     top = package / 'lean' / (library + '.lean')
     modules += [top] if top.is_file() else []
+    # The short dependency list in "requires" omits inherited packages.
+    local = package / 'lean' / 'local-packages'
+    bundled = sorted(p.name for p in local.iterdir() if p.is_dir()) if local.is_dir() else []
     entries = index['entries']
     statements = correspondence['statements']
+    earlier = [f"`{name}` ({', '.join(entries[name]['axioms']) or 'none'})"
+               for name, used in freeze['axioms'].items() if set(used) != set(entries[name]['axioms'])]
+    warning = ('The index before the package build reported different axioms for ' + ', '.join(earlier)
+               + '. The two builds may have used different versions of a dependency.') if earlier else ''
     return {'name': name, 'title': plain(title), 'library': library, 'root': root, 'main': main,
-            'toolchain': toolchain, 'requires': requires, 'pinned_commit': commit,
+            'toolchain': toolchain, 'requires': requires, 'bundled': ', '.join(bundled), 'pinned_commit': commit,
             'modules': len(modules), 'lines': sum(len(read_text(path).splitlines()) for path in modules),
             'declarations': len(entries), 'theorems': sum(e['kind'] == 'theorem' for e in entries.values()),
             'definitions': sum(e['kind'] != 'theorem' for e in entries.values()),
@@ -1972,6 +1983,7 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
             'compared': ', '.join(f'`{name}`' for name in freeze['compared']),
             'axioms_root': ', '.join(freeze['axioms'][root]) or 'none',
             'axioms_main': ', '.join(freeze['axioms'][main]) or 'none',
+            'axiom_warning': warning,
             'timeline_entries': len(timeline_entries),
             'publications': sum(entry['kind'] in PUBLICATION for entry in timeline_entries),
             'archive': archive['archive'], 'archive_files': archive['files'], 'archive_bytes': archive['archive_bytes'],
@@ -2041,7 +2053,8 @@ def provenance_lines(given):
 def import_check(root, library):
     return (f"The program used the research repository’s first commit to identify the module that stated `{root}`. "
             f"It followed that module’s direct and indirect imports within `{library}`. "
-            "Each imported file in `lean/` matches its version in that commit after line-ending normalization.")
+            "Each imported file in `lean/` matches its version in that commit after line-ending normalization. "
+            "This comparison excludes external dependencies.")
 
 
 def readme_text(facts, root_words, root_statement, main_statement, outline, obtained, check_output, config, licence,
@@ -2080,7 +2093,11 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               f"- `lean/` contains the library `{facts['library']}`, its build files, `Check.lean`, "
               '`Challenge.lean` and `Solution.lean`. The same folder holds the comparator configuration '
               'in `comparator.json` and the registry metadata in `formalization.yaml`.',
-              '- `records/`: one record for each public declaration, and `bibliography.bib`. For research files named '
+              *([f"- `lean/local-packages/` contains the Lean sources and Lake configuration for {facts['bundled']}. "
+                 "The library counts below exclude these dependencies."]
+                if facts.get('bundled') else []),
+              f"- `records/` contains one record per public declaration of `{facts['library']}` "
+              'and `bibliography.bib`. For research files named '
               'under `evidence/`, look in `canon/evidence/` in the knowledge archive. Check the archived version '
               'before applying it to a proof edited for this package.',
               '- `dependency-map/` contains the [dependency map](dependency-map/dependency_map.html). Open the '
@@ -2104,8 +2121,9 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               f"{counted(facts['declarations'], 'public declaration')}.",
               f"- Lean reports the following axioms for `{facts['root']}`: {facts['axioms_root']}."
               + ('' if same else f" For `{facts['main']}`: {facts['axioms_main']}."),
+              *(['- ' + facts['axiom_warning']] if facts.get('axiom_warning') else []),
               '- ' + import_check(facts['root'], facts['library'])
-              + ' This file comparison covers the local imports only. The module that stated the original '
+              + ' The module that stated the original '
               'proposition could itself change as the proof developed.',
               f"- For {facts['compared']}, the program compared the statements in `Challenge.lean` with those in the "
               'library after Lean interpreted them. `Check.lean` can print a theorem and '
@@ -2117,7 +2135,8 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
                                 f"`{facts['main']}`, follow the argument in the Lean files. The dependency map also "
                                 'shows references in statements, so a path alone cannot establish that one proof uses another.']),
               '', '### Records and paper', '',
-              f"- Each public declaration has a written record ({counted(facts['records'], 'record')}). "
+              f"- The library `{facts['library']}` has a written record for each public declaration "
+              f"({counted(facts['records'], 'record')}). "
               'The program assigned each rewritten record to an independent AI reader for comparison with '
               'the Lean argument. A record carried over unchanged may have had no such comparison. A later '
               'edit to a citation can also fall outside the comparison.',
@@ -2180,7 +2199,10 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               'Check which results the paper actually cites and how it verifies the hypotheses of any general '
               'theorem it applies. Consult the records for the passages the source readers could verify.', '',
               '## The licence', '',
-              f'Everything in this folder is under {licence}. See [LICENSE](LICENSE) for the full text.', '',
+              f'The project licence is {licence}. See [LICENSE](LICENSE) for the full text.'
+              + (' Bundled libraries may have separate terms. Check the licence and notice files in each '
+                 'directory under `lean/local-packages/` and consult the original source for any missing terms.'
+                 if facts.get('bundled') else ''), '',
               '## The registry', '',
               'The do-math packaging command prepared these files locally. It did not submit them.', '',
               f"The files in `lean/` are intended for a formal-proof registry that runs Lean’s comparator. "
