@@ -1,6 +1,6 @@
 ## Finish your independent review
 
-Whether you’re reviewing a candidate or investigating published work, you need two complete independent reports in addition to your own examination. Look for two from Claude Opus, each from its own conversation. Check each reader’s model, effort, briefing and coverage against the requirements of this assignment. See `context/reference/examinations.md` for the exact models and effort required.
+Whether you’re reviewing a candidate or investigating published work, you need two complete independent reports in addition to your own examination. Look for one from Claude Opus and one from GPT-6.3-Astra. Check each reader’s model, effort, briefing and coverage against the requirements of this assignment. See `context/reference/examinations.md` for the exact models and effort required.
 
 If an unfinished `assessment.json` is already in `output/`, move it back under `work/` while you complete the review.
 

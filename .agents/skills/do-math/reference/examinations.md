@@ -75,7 +75,7 @@ The examiner has no veto. A separate reviewer will judge a peer’s candidate. A
 
 ## Official sub-reviews
 
-As lead reviewer, obtain two reports from `claude/claude-opus-5-5`, each from its own fresh conversation. For both, use the effort recorded in `end_check.effort` in your `launch.json`. Every candidate review and every comprehensive review requires both reports in addition to your own examination, even if you use that model yourself.
+As lead reviewer, obtain one report from `claude/claude-opus-5-5` at `high` effort and one from `codex/gpt-6.3-astra` at `medium` effort. Every candidate review and every comprehensive review requires both reports in addition to your own examination, even if you use one of those models yourself.
 
 ### Brief both readers on the whole assignment
 
@@ -115,10 +115,10 @@ Otherwise, use `commands.subreview` from `input.json` for that report. Replace t
 | Argument | Value |
 |---|---|
 | `--model <model>` | The full identifier above |
-| `--folder <folder>` | A new or empty folder under `work/`, such as `work/opus-1` when running from your session folder |
+| `--folder <folder>` | A new or empty folder under `work/`, such as `work/opus` when running from your session folder |
 | `--brief <file>` | The file containing the briefing, outside both sub-reviewers’ folders |
 
-Keep the default effort from `end_check.effort` in `launch.json`. The command runs only the model you name.
+Add `--effort <effort>` with the effort required for that model. Without it, the command uses the effort recorded in `end_check.effort` in your `launch.json`. The command runs only the model you name.
 
 The reader works in a numbered subfolder. Look for the results directly in the folder you passed to `--folder`. The command records its status and the details of each attempt in `examination.json`. It saves the reader’s final message in `report.md`.
 

@@ -935,13 +935,13 @@ def main(argv=None):
     p.add_argument('--conditions', type=Path, help='later user instructions for the organizer’s independent study, without proposal details')
     p.add_argument('--resume', type=int, metavar='NUMBER', help='reuse the numbered examination in this session with its original briefing')
     p = sub.add_parser('subreview', help='obtain one official report as lead reviewer',
-                       description='Use the required model and your launch effort. The command tries no other model. '
+                       description='Use the required model and effort. The command tries no other model. '
                                    'Repeat with the same folder and briefing to recover an interrupted call.')
     p.add_argument('session', type=Path)
-    p.add_argument('--model', required=True, help='the required model, claude/claude-opus-5-5')
+    p.add_argument('--model', required=True, help='the required model, claude/claude-opus-5-5 or codex/gpt-6.3-astra')
     p.add_argument('--folder', required=True, type=Path, help='a separate folder under work/ for this sub-review. Reuse it to resume.')
     p.add_argument('--brief', type=Path, help='the complete briefing, required for a new sub-review')
-    p.add_argument('--effort', help='keep the default from end_check.effort in launch.json')
+    p.add_argument('--effort', help='the effort required for that model. The default is end_check.effort in launch.json')
     args = parser.parse_args(argv)
     try:
         if args.command == 'examine':

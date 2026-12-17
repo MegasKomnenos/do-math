@@ -12,7 +12,7 @@ If someone else prepared the instance, first [identify it and check its state](.
 
 Use Windows or Linux with Python 3.12 or later, Git and the Lean environment the problem requires. The program supplies its own Git identity for local commits.
 
-Check that the account running the commands can launch both native command-line clients, Codex and Claude. Make sure both are authenticated. Each official review requires two reports from Claude Opus, even if you choose Codex for all six research roles.
+Check that the account running the commands can launch both native command-line clients, Codex and Claude. Make sure both are authenticated. Each official review requires reports from both Claude Opus and GPT-6.3-Astra, even if you choose a single provider for all six research roles.
 
 Choose a stable location for the instance. It stores absolute paths and has its own Git repository. Allow gigabytes of space for sessions, builds and history. Use an absolute path that doesn’t exist yet. Keep it outside a development repository or use `git check-ignore` in that repository to verify that Git ignores the location.
 
