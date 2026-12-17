@@ -236,6 +236,8 @@ class Run:
         self.ending = threading.Event()
         self.broker_lock, self.broker_attempt = threading.Lock(), float('-inf')
         self.state = self.sessions = self.settings = None
+        # The root's hash that leaves binder names out, as the index of the research has it (load).
+        self.root_match = None
 
     # -- state, products and steps ----------------------------------------------------------------------
 
@@ -482,8 +484,8 @@ class Run:
         closing pass can, its readings and its comparisons stand: the manuscript is kept,
         `paper.typeset_only` makes the machine checks and the typesetting once more, and what that
         pass leaves open is closed as above. Where that pass failed as well, and where the run that
-        wrote the manuscript failed, nothing takes the manuscript up: the folder is deleted, and the
-        paper is written anew."""
+        wrote the manuscript left it failing, this pipeline does not take the manuscript up: the folder
+        is deleted, and the paper is written anew."""
         out = Path(out)
 
         def log():
@@ -578,7 +580,8 @@ class Run:
             if not problems:
                 problems, index = self.build(stage, extract, records, modules, onto)
             if not problems and extract and whole:
-                problems = package.index_problems(index, self.root, self.statement_hash, self.allowed)
+                problems = package.index_problems(index, self.root, self.statement_hash, self.allowed,
+                                                  posed_match=self.root_match)
             if not problems and keep is not None:
                 (stage / (canon.EXTRACT_MODULE + '.lean')).unlink(missing_ok=True)
                 canon.copy_tree(stage, keep)
@@ -835,6 +838,8 @@ class Run:
         """The values every stage uses, from the pinned research and the state."""
         meta = read_json(self.work / 'source' / 'instance.json')
         self.library, self.root, self.statement_hash = meta['library'], meta['root'], meta['root_statement_hash']
+        research = canon.read_index(self.work / 'source' / 'canon' / 'index.json')['entries'].get(self.root) or {}
+        self.root_match = research.get('match_hash') if research.get('statement_hash') == self.statement_hash else None
         self.allowed = self.settings['lean']['allowed_axioms']
         self.expect_mb = self.settings['lean']['calibration_expect_mb']
         self.definitions = self.state['definitions']
@@ -1045,8 +1050,10 @@ class Run:
                                                  modules=[self.state['root_module']], onto=index, whole=False)
                 if not found:
                     root = derived['entries'].get(self.root)
-                    if root is None or root['kind'] != 'theorem' or root['statement_hash'] != self.statement_hash:
-                        found = ['the root does not have the statement that was posed']
+                    if root is None or root['kind'] != 'theorem':
+                        found = [f'the root {self.root} is not a theorem of the library']
+                    elif root['statement_hash'] != self.statement_hash:
+                        found = [package.posed_hash_problem(self.root, root, self.statement_hash, self.root_match)]
                     elif self.root_changed(index, derived):
                         found = self.root_changed(index, derived)
                     elif canon.beyond_allowed(root, self.allowed):
@@ -1055,7 +1062,9 @@ class Run:
                     elif main not in package.rests_from(derived, self.root):
                         found = [f'the root does not rest on {main} in this derivation']
                     elif main != self.root:
-                        found = canon.statement_differences(index, derived, main, 'the research library')
+                        found = self.statement_found(index, derived, f'the main theorem {main}', main,
+                                                     'The package describes the main theorem as the research '
+                                                     'library states it.', 'the research library')
                         if not found and derived['entries'][main]['source_sha'] != entries[main]['source_sha']:
                             found = [f'The derivation changed {main}. Keep that declaration intact and replace '
                                      'only the proof of the root.']
@@ -1222,8 +1231,8 @@ class Run:
         taken = self.work / 'lib' / '1-taken' / 'lean'
         review = read_json(self.work / 'lib' / '2-review' / 'review.json')
         kept = set(read_json(self.work / 'lib' / '1-taken' / 'taken.json')['kept'])
-        index = {'entries': {name: entry for name, entry in
-                             read_json(self.work / 'lib' / '0-selected' / 'index.json')['entries'].items() if name in kept}}
+        selected = read_json(self.work / 'lib' / '0-selected' / 'index.json')
+        index = {'entries': {name: entry for name, entry in selected['entries'].items() if name in kept}}
         library = tree('lean/', taken)
         target = self.work / 'lib' / '3-parts'
 
@@ -1243,7 +1252,12 @@ class Run:
                              "only if you changed your part and finished your share of the item. Otherwise use false." for c in owned
                              if type(answered.get(c['id'], {}).get('done')) is not bool]
                 if not problems and (files or deleted):
-                    problems, _ = self.library_ok('part-' + output.parent.name, base=taken, replace=files, delete=deleted)
+                    # The merge compares the main theorem and the root with those before the step, and discards a
+                    # part for what it finds (merge_parts). No session of the part is left then, so the comparison
+                    # is made here as well, where the session can still be told what it found.
+                    problems, made = self.library_ok('part-' + output.parent.name, base=taken, replace=files,
+                                                     delete=deleted, extract=True, whole=False)
+                    problems = problems or self.fixed_changed(selected, made)
                 if problems:
                     raise Unusable(problems)
                 return {'files': files, 'deleted': deleted, 'report': report}
@@ -1269,13 +1283,13 @@ class Run:
 
         `parts` are (id, files, deleted) in the order they are added. A part that touches a file an
         earlier part touched is discarded. So is a part with which the library does not pass the check
-        that the merged library has to pass. A part was accepted on its build alone, so a proof that it
-        left open, an axiom, or a name that differs from another only in case shows first in the index.
-        So does a part that changed what the main theorem states, or after which the proof of the root no
-        longer rests on that theorem: the index is compared with `before`, the index of the library that
-        the parts were made from, and followed from the root (main_changed). Each part is therefore
-        added under that same check. Every discarded part is recorded.
-        Returns (index, the ids merged, the ids discarded)."""
+        that the merged library has to pass. A part was accepted on its build and on the comparison of
+        the main theorem and the root with those before (fixed_changed), so a proof that it left open,
+        an axiom, or a name that differs from another only in case shows first in the index of the
+        merged library. So does what the main theorem or the root states where two parts changed it
+        together: the index is compared with `before`, the index of the library that the parts were
+        made from, and followed from the root. Each part is therefore added under that same check.
+        Every discarded part is recorded. Returns (index, the ids merged, the ids discarded)."""
         merged, discarded, replace, delete = [], [], {}, []
         for pid, files, deleted in parts:
             if (set(files) | set(deleted)) & (set(replace) | set(delete)):
@@ -1290,7 +1304,7 @@ class Run:
             """What is wrong with the library that has these changes, and its index."""
             problems, index = self.library_ok(name, base=base, replace=replace, delete=delete, extract=True,
                                               records=records, keep=keep)
-            return problems or self.main_changed(before, index) + self.root_changed(before, index), index
+            return problems or self.fixed_changed(before, index), index
 
         problems, index = checked(label, replace, delete, keep)
         if problems and merged:
@@ -1322,9 +1336,8 @@ class Run:
         stood, and the package carries them as they were written. A library in which the theorem states
         something else still builds where the proofs that use it compile as they are, and its index
         passes every other check. So the two indexes are compared as the runner compares the root with
-        the one that was posed (canon.statement_differences): the statement, every element that it
-        names, and from a definition among them what its body names, a definition also by its source
-        text, which includes its comment.
+        the one that was posed (canon.statement_differences): the statement and every element it rests
+        on (canon.statement_scope), a definition also by its source text, which includes its comment.
 
         The selection also chose a proof of the root that rests on the main theorem (read_decision), and
         the account and the README present the root as proved from that theorem. A step that leaves the
@@ -1338,10 +1351,8 @@ class Run:
         name = name or main
         entries = before['entries']
         stood = before if name == main else {'entries': {**entries, name: entries[main]}}
-        found = canon.statement_differences(stood, index, name, 'the library before this step')
-        problems = [f'This step changed the statement or definitions of the main theorem {name}. '
-                    'The package describes the original result. Restore the statement and the definitions '
-                    'it depends on. Differences: ' + '; '.join(found)] if found else []
+        problems = self.statement_found(stood, index, f'the main theorem {name}', name,
+                                        'The package describes the main theorem as stated at selection.')
         if name not in package.rests_from(index, self.root):
             problems.append(f'The revised proof of {self.root} no longer depends on the main theorem {name}. '
                             'The package requires a proof that uses it.')
@@ -1350,20 +1361,32 @@ class Run:
     def root_changed(self, before, index):
         """What a step changed in what the root states, where the main theorem is another theorem; empty when nothing.
 
-        `before` is the index of the library that the step was given and `index` the index of the library
-        it made. Every check of a library holds the root to the statement the instance fixed by the
-        identity of Lean's term (package.index_problems), and that term names the definitions under the
-        statement without their bodies. The bodies are held where they stand in a definition module,
-        whose bytes stay (package.definition_problems). A definition that the root's statement rests on
-        can also stand in the root's own module, which is no definition module, and a step can then give
-        it another body under a root whose term is the same. So the root is compared between the two
-        indexes as the main theorem is (main_changed), whose comparison is this one where the root is the
-        main theorem. Nothing is compiled."""
+        The root's statement hash (package.index_problems) covers the names of definitions used
+        in the statement. Their bodies can change outside the modules kept byte for byte
+        (package.definition_problems), even in the root's own module. Compare the two indexes
+        for those changes too. When the root is the main theorem, main_changed already does this."""
         if self.root == self.state['main']:
             return []
-        found = canon.statement_differences(before, index, self.root, 'the library before this step')
-        return [f'This step changed the statement or definitions of the root {self.root}: '
-                + '; '.join(found)] if found else []
+        return self.statement_found(before, index, f'the root {self.root}', self.root,
+                                    'The package proves the root as it was posed.')
+
+    def statement_found(self, before, index, what, name, why, earlier='the library before this step'):
+        """What the comparison of one statement between two indexes found, as one problem; empty when nothing.
+
+        `earlier` names the library used for comparison. The problem gives the differences, the
+        comparison of theorem hashes without binder names where available (package.term_hash_words)
+        and the reason for preserving the statement."""
+        found = canon.statement_differences(before, index, name, earlier=None)
+        if not found:
+            return []
+        hashes = package.term_hash_words(before, index,
+                                         canon.statement_scope((before['entries'], index['entries']), [name]))
+        return [f'In the check of {what} against {earlier}, '
+                + '; '.join(found) + '.' + hashes + f' {why}']
+
+    def fixed_changed(self, before, index):
+        """What a step changed in what the main theorem or the root states (main_changed, root_changed)."""
+        return self.main_changed(before, index) + self.root_changed(before, index)
 
     def part_files(self, folder):
         """What an accepted part left in its folder: its files by path under lean/, and the files it deleted."""
@@ -1415,7 +1438,10 @@ class Run:
             if strange:
                 raise Unusable(['Use full declaration names as keys and values in renames.json and in the '
                                 '"declaration" field of removed.json. Invalid names: ' + ', '.join(json.dumps(value, ensure_ascii=False) for value in strange)])
-            problems, arranged = self.library_ok('arrange-' + output.parent.name, files=texts, extract=True, records=records)
+            # Lean is asked about what the records claim to prove or refute under the names that the returned
+            # library has. A record that names a renamed declaration would otherwise lose a claim that still holds.
+            problems, arranged = self.library_ok('arrange-' + output.parent.name, files=texts, extract=True,
+                                                 records=package.renamed_records(records, renames, removed))
             if not problems:
                 now = arranged['entries']
                 for old in renames:
@@ -1816,7 +1842,8 @@ class Run:
         write_json(target / 'requests.json', answers)
         # The exit check.
         current = package.read_records(records)
-        problems = package.index_problems(index, self.root, self.statement_hash, self.allowed, current)
+        problems = package.index_problems(index, self.root, self.statement_hash, self.allowed, current,
+                                          self.root_match)
         judged = {verdict['declaration'] for verdict in verdicts}
         problems += [f"the record of {item['declaration']} was listed and has no verdict" for item in todo
                      if item['declaration'] not in judged]
@@ -2004,8 +2031,11 @@ class Run:
                     elif not answer['closed'] and not is_text(answer.get('note')):
                         problems.append(f"Item {item['id']}: explain in note why the request remains open.")
                 if not problems and (files or deleted):
-                    problems, _ = self.library_ok('fold-' + output.parent.name, base=arranged / 'lean', replace=files,
-                                                  delete=deleted)
+                    # As for a part of the simplification (simplify): the comparison that the merge makes is made
+                    # here too, where the session can still be told what it found.
+                    problems, made = self.library_ok('fold-' + output.parent.name, base=arranged / 'lean', replace=files,
+                                                     delete=deleted, extract=True, whole=False)
+                    problems = problems or self.fixed_changed(index, made)
                 if problems:
                     raise Unusable(problems)
                 return {'files': files, 'deleted': deleted, 'report': report}
@@ -2378,7 +2408,8 @@ class Run:
                      for name, found in axioms.items() if set(found) - set(self.allowed)]
         problems += package.definition_problems(lean, first, self.definitions)
         if entries[self.root]['statement_hash'] != self.statement_hash:
-            problems.append('the statement of the root is not the statement that was posed')
+            problems.append(package.posed_hash_problem(self.root, entries[self.root], self.statement_hash,
+                                                       self.root_match))
         # Lake rebuilds bundled libraries from source. Use the same Check.lean results for the
         # registry, paper materials and README, even when only the root was compared.
         checked = {name: axioms[name] for name in (self.root, main) if name in axioms}

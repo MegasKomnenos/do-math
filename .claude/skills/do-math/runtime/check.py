@@ -27,8 +27,8 @@ from runtime_support import read_json
 from settings import PRODUCERS
 
 VERDICTS = ('confirmed', 'not_confirmed', 'undetermined', 'not_applicable')
-# The one finding of check_session for which the host of a review resumes no turn (ending.supervise), since a
-# candidate that changed is the runner's to restore: the files of the candidate under review changed after the
+# The one finding of check_session that does not hold back a review's decision to end (ending.own_ending), since
+# a candidate that changed is the runner's to restore: the files of the candidate under review changed after the
 # review was assigned. Before it ends, the review can remove the files that were added to the folder, which
 # `commands.check` names for it (check_report); after that the runner restores the candidate or has a new one
 # made (Runner.recover_candidate).
@@ -130,7 +130,7 @@ def prepared_candidate(root):
     What Python left in the folder after the receipt was written is no edit (canon.DERIVED). It is removed
     before the files are compared."""
     path = Path(root) / PREPARED
-    need(path.is_file(), 'the candidate has not been prepared; run commands.prepare and correct what it reports')
+    need(path.is_file(), 'the candidate has not been prepared; run commands.prepare and correct the errors it reports')
     receipt = read_json(path)
     remove_derived(root)
     need(receipt.get('tree') == tree_hash(root, skip=BESIDE_CANDIDATE),
@@ -737,24 +737,6 @@ def assessment_check(data, root, candidate, model, instance, sid):
     need(set(resolved) == resolutions,
          '"resolutions" needs one entry per proposed resolution. Missing judgments — '
          + ', '.join(sorted(resolutions - set(resolved))))
-    # The published bibliography entries the candidate would replace (canon.merged_bibliography). Records anywhere
-    # in the canon cite a work by its key, so review says for each key whether the corrected entry is the same
-    # work, and the runner puts in place only the entries review selected (Runner.bibliography_selected).
-    corrected = set(change['replace_bibliography'])
-    selected = {}
-    for row in array(data.get('bibliography', []), 'assessment.bibliography'):
-        need(row.get('key') in corrected,
-             f"\"bibliography\" judges {row.get('key')!r}, which the candidate does not list under "
-             '"replace_bibliography". Listed keys — ' + (', '.join(sorted(corrected)) or 'none'))
-        need(row['key'] not in selected, f"\"bibliography\" judges the key {row['key']} twice")
-        need(type(row.get('replaces')) is bool,
-             f"bibliography entry {row['key']}: say with \"replaces\" whether to use the corrected entry (true) "
-             'or keep the published one (false)')
-        text(row.get('reason'), f"bibliography entry {row['key']}: reason")
-        selected[row['key']] = row['replaces']
-    need(set(selected) == corrected,
-         '"bibliography" needs one entry per key under "replace_bibliography" in change.json. Missing judgments — '
-         + ', '.join(sorted(corrected - set(selected))))
     known = set(model['elements']) | set(receipt['added'])
     concerns_check(data.get('concerns', []), model, judged)
     # A report names a description of the canon or one that the candidate brings: the line of a module the
@@ -906,9 +888,10 @@ def organization_check(data, root, model):
     Its change adds theorems proved in Lean from the allowed axioms, among them agreements of two definitions
     or statements and private theorems of the canon made public, or rearranges modules; `retire` names an
     alternative proof whose text now stands under the statement's own name. It also carries descriptions,
-    and the account of the problem as a whole. The machine checks of that change are made when it is
-    prepared and again at publication. Which published changes the organizer answers for is the runner's
-    record and not part of this output (Runner.make_pack, Runner.publish)."""
+    bibliography entries for the works its texts cite, and the account of the problem as a whole. The
+    machine checks of that change are made when it is prepared and again at publication. Which published
+    changes the organizer answers for is the runner's record and not part of this output (Runner.make_pack,
+    Runner.publish)."""
     for key in ('title', 'description'):
         text(data.get(key), f'"{key}" in organization.json')
     # Older guides asked organizers to supply batch and reread. Neither controls the assignment.
@@ -921,11 +904,13 @@ def organization_check(data, root, model):
         need(ROOT_QUESTION not in (canonical_question(model, merge['from']), canonical_question(model, merge['into'])),
              'question q0 keeps its identity: it is not merged into another question, and no question is merged into it')
         text(merge.get('reason'), 'question merge reason')
-    for name in ('evidence', 'bibliography.bib'):
-        need(not (Path(root) / name).exists(),
-             f'Only a peer can submit {name}. Move it out of output/ and tell the peer which result needs it')
+    need(not (Path(root) / 'evidence').exists(),
+         'An organizer’s change carries no evidence files. Evidence enters the canon with a peer’s candidate, '
+         'whose review reads it. commands.submit gives a peer a folder of work with its report.md. '
+         'Move evidence/ out of output/')
     if not (Path(root) / 'change.json').exists():
-        held = [name for name in ('lean', 'rewrite', 'replace', 'records', 'questions', 'descriptions')
+        held = [name for name in ('lean', 'rewrite', 'replace', 'records', 'questions', 'descriptions',
+                                  'bibliography.bib')
                 if (Path(root) / name).exists()] + (['"delete" of organization.json'] if data.get('delete') else [])
         need(not held, ', '.join(held) + ': this takes effect only as part of a change. Include change.json '
                        'and run commands.prepare with organization.json in place')
@@ -937,9 +922,11 @@ def organization_check(data, root, model):
         prepared_candidate(root)
         need(not change['questions'] and not change['resolutions'] and not change['approaches']
              and set(change['understanding']) <= {ROOT_QUESTION + '.md'},
-             'An organizer may submit only Lean modules, permitted replacements, records, descriptions and the account of '
-             f'{ROOT_QUESTION}. Leave other question accounts, proposed questions, resolutions and approach entries '
-             'to a peer. To merge equivalent questions, use "merge_questions" in organization.json.')
+             'An organizer’s change holds only Lean modules, permitted replacements, records, bibliography entries, '
+             'descriptions and the account of '
+             f'{ROOT_QUESTION}. Other question accounts, proposed questions, resolutions and approach entries enter '
+             'the canon with a peer’s candidate. commands.submit gives a peer a folder of work with its report.md. '
+             'To merge equivalent questions, use "merge_questions" in organization.json.')
         # The lines of modules and the descriptions of folders under descriptions/ are part of an organizer's
         # change as well; load_change has read them. A report that a description did not lead to an element is
         # a note for the organizers (canon_index.due_text), written by a peer in descriptions/reports.json of

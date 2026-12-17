@@ -1,6 +1,9 @@
 """The shared Lean broker, which serves several instances, with a fake lean; no Lean is run."""
 
+import contextlib
+import io
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -196,6 +199,31 @@ class SharedBrokerTests(SharedFixture):
         for (instance, paths), job in zip(self.places.items(), jobs):
             self.assertEqual([p.name for p in paths.jobs.glob("j*")], [job])
             self.assertEqual(self.result(instance, job)["status"], "finished")
+
+    def test_a_request_without_an_estimate_carries_the_figure_of_its_own_instance(self):
+        # The client of an instance fills a missing estimate from that instance's files: its calibration table,
+        # which the shared broker keeps in the instance's folder, and its settings. lean.calibration_expect_mb is
+        # no setting of the pool. So a compile measured in one instance gives the other no figure.
+        runtime_support.write_json(self.other / "settings.json",
+                                   {**self.settings, "lean": {**self.settings["lean"], "calibration_expect_mb": 96}})
+        self.join()
+        measured = self.ask(self.instance, "A.lean", expect_mb=40, alloc_mb=40, sleep=1)
+        self.turn(lambda: self.result(self.instance, measured))
+        closure = self.result(self.instance, measured)["closure"]
+        table = lean_broker.Calibration(self.paths.calibration)
+        figure = math.ceil(table.baseline(closure) + table.entry(closure)["excess_mb"][0])
+        jobs = {}
+        for instance in self.places:
+            path = source(instance / "sessions" / "s1" / "work" / "B.lean")
+            out = io.StringIO()
+            with patch.object(lean_broker, "ensure_broker", return_value={}), contextlib.redirect_stdout(out):
+                self.assertEqual(lean_broker.main(["submit", str(instance), str(path), "--session", "s1"]), 0)
+            jobs[instance] = json.loads(out.getvalue())
+        self.assertNotIn(figure, (64, 96))
+        self.assertEqual([receipt["expect_mb"] for receipt in jobs.values()], [figure, 96])
+        self.turn(lambda: all(self.result(instance, receipt["job"]) for instance, receipt in jobs.items()))
+        self.assertEqual([(self.result(instance, receipt["job"])["status"], self.result(instance, receipt["job"])["expect_mb"])
+                          for instance, receipt in jobs.items()], [("finished", figure), ("finished", 96)])
 
     def test_an_error_in_one_instance_leaves_the_other_served(self):
         brokers = self.join()

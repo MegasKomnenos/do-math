@@ -17,7 +17,6 @@ Layout under <instance>/canon/:
                            the record of a retired proof
     history/questions/<id>/  what the replacement of a question's understanding left behind, and the
                            understanding of a question merged into this one
-    history/bibliography/<key>/  what the replacement of a bibliography entry left behind
     bibliography.bib       the sources of every result taken from the literature
     index.json             the structural index, extracted by machine at each publication that changes a Lean source
     records.json           what the records declare about their elements, gathered at each publication that
@@ -33,7 +32,8 @@ import re
 import shutil
 import uuid
 
-from runtime_support import first_commit, git, read_json, remove_file, remove_tree, replace_file, write_text
+from runtime_support import (InstanceLock, first_commit, git, read_json, remove_file, remove_tree, replace_file,
+                             write_text)
 
 EXTRACT_MODULE = 'DoMathExtract'
 ROW_MARK = '@@canon '
@@ -449,7 +449,7 @@ def with_importers(lean_root, library, modules):
 
 # ----------------------------------------------------------------------------- candidates
 
-CHANGE_KEYS = {'title', 'description', 'replace', 'questions', 'resolutions', 'retire', 'replace_bibliography'}
+CHANGE_KEYS = {'title', 'description', 'replace', 'questions', 'resolutions', 'retire'}
 
 
 def load_change(candidate):
@@ -462,9 +462,9 @@ def load_candidate(candidate):
 
     A candidate mirrors the canon: lean/ holds new modules, records/ new or replacing records,
     approaches/ entries, questions/ replacing understanding texts, evidence/ files, and
-    bibliography.bib entries to add or to put in place of published ones. change.json names what cannot be
-    read from the layout: which existing declarations get a new proof, which published bibliography entries
-    are replaced, and the questions proposed or resolved.
+    bibliography.bib entries to add. change.json names what cannot be read from the layout:
+    which existing declarations have replacements, and the questions proposed or resolved. Omitting
+    `file` from a replacement keeps the Lean declaration intact (apply_lean).
 
     descriptions/ holds the lines of modules and the descriptions of folders (canon_index). Their names are
     returned under `module_lines` and `folder_descriptions`. Its file reports.json says which description
@@ -501,7 +501,7 @@ def load_candidate(candidate):
     seen = set()
     for item in replace:
         if not isinstance(item, dict) or set(item) - {'declaration', 'file', 'imports'}:
-            raise CanonError('a replacement has "declaration", "file" and optionally "imports". Remove any other keys')
+            raise CanonError('a replacement has "declaration" and optionally "file" and "imports". Remove any other keys')
         name = item.get('declaration')
         if not isinstance(name, str):
             raise CanonError('a replacement needs "declaration", the full name of the declaration whose proof it replaces')
@@ -509,7 +509,8 @@ def load_candidate(candidate):
             raise CanonError(f'"replace" lists {name} twice. Propose just one replacement per declaration.')
         seen.add(name)
         name_parts(name)
-        relative_file(candidate, item.get('file'), f'"file" of the replacement of {name}')
+        if 'file' in item:
+            relative_file(candidate, item['file'], f'"file" of the replacement of {name}')
         imports = item.setdefault('imports', [])
         if not isinstance(imports, list) or not all(isinstance(i, str) and i for i in imports):
             raise CanonError('"imports" lists module names. Use an array of nonempty strings')
@@ -521,12 +522,6 @@ def load_candidate(candidate):
             raise CanonError('a retirement has "alternative", "into" and "reason"')
         if not all(isinstance(value, str) and value.strip() for value in item.values()):
             raise CanonError('"alternative", "into" and "reason" of a retirement are nonempty text')
-    keys = data.setdefault('replace_bibliography', [])
-    if not isinstance(keys, list) or not all(isinstance(key, str) and key.strip() for key in keys):
-        raise CanonError('change.json "replace_bibliography" is an array of bibliography keys. '
-                         'Use an array of nonempty strings')
-    if len({key.casefold() for key in keys}) != len(keys):
-        raise CanonError('"replace_bibliography" lists a key twice. Name each corrected entry once.')
     files = lambda folder, suffix: sorted(p.relative_to(candidate / folder).as_posix()
                                           for p in (candidate / folder).rglob('*' + suffix) if p.is_file())
     data['modules'] = files('lean', '.lean')
@@ -581,7 +576,7 @@ PLAIN_COMPONENT = re.compile(f"[{LEAN_LETTERS}][{LEAN_LETTERS}{LEAN_SUBSCRIPTS}0
 def path_name(path):
     """The declaration name a record path follows; the inverse of name_path.
 
-    A component that is not a plain identifier is written between « and », as Lean prints it."""
+    A component that is not a plain identifier is written between « and » for use in Lean source."""
     parts = []
     for part in PurePosixPath(path).parts:
         if part.endswith('%'):
@@ -608,7 +603,9 @@ def apply_rearrangement(lean_root, candidate, delete):
     """An organizer's rearrangement: complete module files under rewrite/lean/ and modules to delete.
 
     Only the organizer rewrites existing files, and what it may change is checked afterwards from the
-    index: every element keeps its name and statement. Returns the modules written and those removed."""
+    index and the text (check_applied): every element keeps its name, its kind and its text, and an element
+    whose unchanged text Lean gives another statement hash is reported to the organizer. Returns the modules
+    written and those removed."""
     from lean_broker import MODULE_PART
 
     lean_root, source = Path(lean_root), Path(candidate) / 'rewrite/lean'
@@ -643,10 +640,12 @@ def apply_lean(lean_root, candidate, change, index, bases=None, library=None):
     """Apply a candidate's Lean part to a module root: add its modules, replace the named declarations.
 
     A new module never replaces a file. A replacement puts the candidate's complete declaration text
-    where the declaration stands now, found through the index, and adds the imports it names. bases
-    maps a replaced declaration to the identity of the text the candidate was prepared against; when
-    the canon holds another text now, another publication replaced that proof in between, and
-    applying this one would silently discard it. Returns the modules whose source changed."""
+    where the declaration stands now, found through the index, and adds the imports it names. A
+    replacement without a file keeps the declaration intact. It can still add imports or change the
+    written proof or a claim in the record. The module counts as changed and is compiled with the
+    candidate, and review judges the replacement. `bases` maps each replaced declaration to the hash
+    of its source at preparation. A different hash in the canon signals an intervening edit that the
+    replacement could overwrite. Returns the modules added or marked as changed."""
     lean_root, candidate = Path(lean_root), Path(candidate)
     bases = bases or {}
     changed = []
@@ -681,8 +680,9 @@ def apply_lean(lean_root, candidate, change, index, bases=None, library=None):
                 raise CanonError(f'the source of {entry["name"]} does not match the index. Check for an intervening publication and try again.')
             if bases.get(entry['name'], entry['source_sha']) != entry['source_sha']:
                 raise replaced_since(entry['name'])
-            replacement = (candidate / item['file']).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
-            text = replace_span(text, entry['span'], replacement)
+            if 'file' in item:
+                replacement = (candidate / item['file']).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
+                text = replace_span(text, entry['span'], replacement)
         imports = [name for _, item in items for name in item['imports']]
         if imports:
             text = add_imports(text, imports)
@@ -1033,9 +1033,9 @@ def extraction_source(library, modules, pairs, imports=None):
     proof terms. A row gives what Lean alone can know: the kind, the source span, the printed
     statement, hashes of the statement, the canon constants the statement and the proof use, the
     library theorems the proof uses, whether the constant's own term contains `sorry`, and the axioms
-    the constant depends on. The hash `statement` is of the type as it prints, the names of its binders
-    included. `term` is Lean's expression hash, independent of binder names. For discovery only,
-    `match_hash` also numbers universe parameters in declaration order, as samePair aligns them.
+    the constant depends on. `statement` hashes the internal type string (including binder names)
+    and the universe parameter count. `term` is Lean's expression hash, which ignores binder names.
+    `match_hash` pairs the count with that hash after numbering universe parameters in declaration order.
 
     The axioms are the answer of `Lean.collectAxioms`, the function behind `#print axioms`: every
     axiom reached from the constant through everything it uses, in the canon and in the imported
@@ -1152,9 +1152,7 @@ end {EXTRACT_MODULE}
 '''
 
 
-# The identity of the extraction file apart from the modules and pairs it is asked about. A build that
-# was staged with another extraction printed rows of another form, so whoever kept such a build stages
-# it again: the runner for a publication, `prepare` and `verify` for a candidate.
+# The identity of the extraction apart from the modules and pairs it is asked about.
 EXTRACTION = sha256_text('private dependencies v2\n' + extraction_source('', [], []))[:16]
 
 
@@ -1379,62 +1377,86 @@ def beyond_allowed(entry, allowed):
     return sorted(found)
 
 
+def statement_scope(indexes, names):
+    """The names of the entries that the statements of `names` rest on in any of the given indexes, `names`
+    among them.
+
+    `indexes` holds the entries of each index: of one, or of the two that a comparison is between. The walk
+    starts at each of `names` and goes to every entry its statement names, and from a definition also to
+    what its body names, since the body of a definition is part of what a statement built on it says. A
+    theorem met on the way is followed by its statement alone, whatever its proof names. What is reached is
+    followed in every index, so a dependency that only one of them has is reached as well."""
+    reached, pending = set(), list(names)
+    while pending:
+        current = pending.pop()
+        if current in reached:
+            continue
+        reached.add(current)
+        for entries in indexes:
+            entry = entries.get(current)
+            if entry is not None:
+                pending += entry['statement_uses'] + ([] if entry['kind'] in STATEMENT_KINDS else entry['uses'])
+    return reached
+
+
 def statement_differences(first, now, name, earlier='the first commit'):
     """How a statement, with every definition under it, differs between two indexes of one canon.
 
     `first` is the index as the instance's first commit has it and `now` the index as it stands. The
-    result is empty when the statement of `name` is the same in both, and otherwise says what differs.
-    The comparison starts at `name` and goes to every entry its statement names, and from a definition
-    also to what its body names, since the body of a definition is part of what a statement built on it
-    says. A theorem met on the way counts by its statement alone, whatever its proof became. Each entry
-    reached must be in both indexes with the same kind and the same statement, by the identity Lean's
-    term has (`statement_hash`), and a definition also with the same source text (`source_sha`). What
-    is reached is followed in both indexes, so a dependency that exists only now is found as well.
+    result is empty when the comparison finds the statement of `name` the same in both, and otherwise
+    says what differs. The comparison covers `name` and every entry its statement rests on in either
+    index (statement_scope). A theorem met on the way counts by its statement alone, whatever its proof
+    became. Each entry reached must be in both indexes with the same kind and the same statement hash
+    (`statement_hash`), and a definition also with the same source text (`source_sha`).
+
+    The statement hash covers Lean's internal type string, including binder names, and the number
+    of universe parameters (extraction_source). Moving a declaration can change a generated binder
+    name alone. The reviewer of the root (Runner.check_root) or the package editor judges what a
+    difference means. The latter also gets the comparison without binder names when available
+    (finalize.Run.statement_found).
 
     The comparison reads the two indexes and compiles nothing. What it cannot see is a declaration
     that is no entry, such as a private helper of a definition, and a definition whose unchanged text
     Lean would read as another term.
 
     The finalize pipeline compares the library before and after one of its steps in the same way
-    (finalize.Run.main_changed). `earlier` is what the result calls the first of the two indexes."""
+    (finalize.Run.main_changed). Pass `earlier=None` when the caller names the baseline once for the list."""
     before, after = first['entries'], now['entries']
-    found, reached, pending = [], set(), [name]
-    while pending:
-        current = pending.pop()
-        if current in reached:
-            continue
-        reached.add(current)
+    found = []
+    for current in statement_scope((before, after), [name]):
         old, new = before.get(current), after.get(current)
         if old is None or new is None:
             found.append(f'{current} is part of the statement or its dependencies but is missing '
-                         + (f'from {earlier}' if old is None else 'from the current canon'))
+                         + (f'from {earlier or "the earlier library"}' if old is None else 'from the current canon'))
         elif old['kind'] != new['kind']:
             found.append(f"{current} was declared as {old['kind']} and is now declared as {new['kind']}")
         elif old['statement_hash'] != new['statement_hash']:
-            found.append(f'the statement of {current} differs from the one in {earlier}')
+            found.append(f'the statement hash of {current} differs' + (f' from the one in {earlier}' if earlier else ''))
         elif old['kind'] not in STATEMENT_KINDS and old['source_sha'] != new['source_sha']:
-            found.append(f'the text defining {current} differs from the version in {earlier}')
-        for entry in (old, new):
-            if entry is not None:
-                pending += entry['statement_uses'] + ([] if entry['kind'] in STATEMENT_KINDS else entry['uses'])
+            found.append(f'the text defining {current} differs' + (f' from the version in {earlier}' if earlier else ''))
     return sorted(found)
 
 
 # ----------------------------------------------------------------------------- building through the broker
 
 def start_build(instance, lean_root, library, session, expect_mb, extract, pairs, fresh=False, targets=None,
-                index=None):
+                index=None, unmeasured=None, standing=()):
     """Queue one broker build of the library under lean_root, with an extraction of the named modules.
+
+    `expect_mb` is the memory estimate that goes with every module the build compiles. With None the broker's
+    client takes it from what the broker has measured of compiles with the targets' imports, and for imports
+    it has not measured from `unmeasured` or, without that, from the instance's settings
+    (lean_broker.default_estimate).
 
     The extraction file is one more target of the same build, so it is compiled after the modules it
     imports and its output is kept with the build like any target's. A pair can name a declaration in a
-    module that no extracted module imports: a new proof in a new module need not import the module of
-    the statement its record says it proves or refutes. An extraction asked about pairs therefore imports
-    the modules of the declarations its pairs name as well. `index` is the index of the canon that the
-    tree under lean_root was copied from, and it gives the module of each declaration that canon has. A
-    module the change left as it was still holds its declarations. A declaration the change brought or
-    moved stands in a module the change wrote, and such a module is among the extracted ones
-    (with_importers). The compile of the extraction loads every module the file imports, with its
+    module that no extracted module imports. This holds both for the claims in `pairs` and for the
+    previously confirmed pairs that `prepare` and `verify` pass in `standing` for their reports.
+    The extraction therefore imports the modules of the declarations in both lists. `index`
+    is the index of the canon that the tree under lean_root was copied from, and it gives the module of
+    each declaration that canon has. A module the change left as it was still holds its declarations. A
+    declaration the change brought or moved stands in a module the change wrote, and such a module is
+    among the extracted ones (with_importers). The compile of the extraction loads every module the file imports, with its
     proofs, so the file imports these modules and no others. Without `index` it imports every module of
     the library. Returns the build ID."""
     from lean_broker import Paths, build
@@ -1443,17 +1465,23 @@ def start_build(instance, lean_root, library, session, expect_mb, extract, pairs
     if not names:
         raise CanonError(f'no module of the library {library} under {lean_root}')
     files = [str(lean_root / module_file(m)) for m in (targets if targets is not None else names)]
-    if extract or pairs:
+    asked = [*pairs, *standing] if standing else pairs
+    if extract or asked:
         imports = None
-        if pairs and index is None:
+        if asked and index is None:
             imports = names
-        elif pairs:
-            named = {index['entries'][name]['module'] for _, declaration, target in pairs
+        elif asked:
+            named = {index['entries'][name]['module'] for _, declaration, target in asked
                      for name in (declaration, target) if name in index['entries']}
             imports = sorted(set(extract) | (named & set(names)))
+        if standing:
+            # Look up modules by the names Lean printed. For source, quote their components as for records:
+            # Lean can print a name such as Small.alt✝ without the « » it needs here.
+            pairs = list(pairs) + [(kind, path_name(name_path(a)), path_name(name_path(b))) for kind, a, b in standing]
         write_text(lean_root / (EXTRACT_MODULE + '.lean'), extraction_source(library, extract, pairs, imports))
         files.append(str(lean_root / (EXTRACT_MODULE + '.lean')))
-    return build(Paths(instance), lean_root, files, expect_mb, session, fresh_targets=fresh)['build']
+    return build(Paths(instance), lean_root, files, expect_mb, session, fresh_targets=fresh,
+                 unmeasured=unmeasured)['build']
 
 
 def build_outcome(instance, build_id):
@@ -1563,9 +1591,52 @@ def required_pairs(records_by_path):
     return pairs
 
 
+def confirmed_pairs(index):
+    """The (kind, declaration, target) pairs between two entries of the index that Lean confirmed.
+
+    The index keeps Lean's answer to a pair under the kind and the two names, joined by `|` (parse_rows). A Lean
+    name can contain that character, so a split counts only if both names are entries in the index."""
+    entries = index['entries']
+    return [(kind, names[:at], names[at + 1:])
+            for kind, _, names in (key.partition('|') for key, confirmed in index['pairs'].items() if confirmed)
+            for at, char in enumerate(names)
+            if char == '|' and names[:at] in entries and names[at + 1:] in entries]
+
+
+def standing_pairs(index, modules):
+    """The pairs that Lean confirmed for the canon whose index this is (confirmed_pairs) and that have a
+    declaration the index has in one of `modules`: for the build of a candidate, the modules it extracts again
+    and the modules the change removes (canon_tool.build_candidate).
+
+    Lean's answer is about the two statements as Lean read them when the pair was asked about. A change can
+    give a declaration another statement hash under its unchanged text, and that is reported to the session
+    that judges the change (check_applied). Whether Lean still confirms the claims the declaration is part of
+    bears on that judgment, and it is a comparison of two statements that Lean makes exactly and a session can
+    hardly make by hand. So the build of a candidate asks Lean about these pairs again, and the report carries
+    the answers (statement_relations). A build reads again the declarations of the modules it extracts and no
+    others, and a declaration that the change takes out of its module stood in a module the change wrote,
+    which is extracted (with_importers), or in one it removed."""
+    modules = set(modules)
+    entries = index['entries']
+    return [(kind, declaration, target) for kind, declaration, target in confirmed_pairs(index)
+            if entries[declaration]['module'] in modules or entries[target]['module'] in modules]
+
+
+def statement_relations(old, new, name, answers):
+    """Lean's answers in this build for pairs involving `name` that the old index marked as confirmed.
+
+    Both declarations must remain. The merged index also holds earlier answers, so only pairs in this
+    build's `answers` appear in the report."""
+    return [{'claim': 'proves' if kind == 'same' else 'refutes', 'declaration': declaration, 'target': target,
+             'confirmed': answers[key]}
+            for kind, declaration, target in confirmed_pairs(old)
+            if name in (declaration, target) and declaration in new['entries'] and target in new['entries']
+            and (key := f'{kind}|{declaration}|{target}') in answers]
+
+
 def surviving_matches(index, entries):
     # A rearrangement can move a theorem out of a deleted module. Its old entry has already
-    # been dropped, but check_applied still requires the statement to survive under this name.
+    # been dropped, but check_applied still requires the declaration to survive under this name.
     result = []
     for group in index.get('matches', ()):
         remaining = [name for name in group if name in entries]
@@ -1593,8 +1664,10 @@ def combine_matches(index, links):
 
 def match_plan(index, added, records):
     """Compare one representative per known class in each hash bucket touched by an addition.
-    Existing types cannot change. A declared alternative already checked by the main build needs
-    no second comparison. Older entries without a normalized hash can still match by printed type."""
+    Only the additions are compared: a theorem of the canon whose statement the change alters is reported
+    or refused by check_applied, and its place in a class is not asked about again here. A declared
+    alternative already checked by the main build needs no second comparison. Older entries without a
+    normalized hash can still match by printed type."""
     entries = index['entries']
     combine_matches(index, ((a, b) for kind, a, b in required_pairs(records)
                             if kind == 'same' and index['pairs'].get(f'same|{a}|{b}')))
@@ -1811,18 +1884,99 @@ def relationship_errors(model, records, added, replaced):
     return errors
 
 
+def statement_report(name, before, after):
+    """What the index holds, before and after a change, of a declaration to which the change gives another
+    statement hash (check_applied).
+
+    The statement hash covers Lean's internal type string, including binder names, and the number of
+    universe parameters (extraction_source). For a theorem, `match_hash` combines that count with the
+    term hash after numbering universe parameters in declaration order. It ignores binder names.
+    The report compares the two entries' `match_hash` values when both are available. The signatures
+    in `statement_before` and `statement_after` can hide generated names and inferred instances, so
+    they can read the same even when the hashes differ.
+
+    A session reads the report in the summary of `prepare` or `verify`, in the receipt and in the result that
+    `verify` leaves. There it also holds `relations`, the claims the declaration is part of with what Lean
+    answered about them in that build (statement_relations), which the build of a candidate adds
+    (canon_tool.build_candidate). The publication compares what it finds with those two files by
+    `declaration` and `statement_hash_after` (Runner.advance_build), and its reports hold no `relations`."""
+    if after['kind'] != 'theorem':
+        match = 'not recorded: the index keeps this hash for theorems only'
+    elif not before.get('match_hash') or not after.get('match_hash'):
+        match = "not recorded: the canon's index entry has none"
+    else:
+        match = 'same' if before['match_hash'] == after['match_hash'] else 'different'
+    return {'declaration': name, 'kind': after['kind'],
+            'module_before': before['module'], 'module_after': after['module'],
+            'source_text': 'unchanged' if before['source_sha'] == after['source_sha'] else 'changed',
+            'statement_before': before['statement'], 'statement_after': after['statement'],
+            'statement_hash_before': before['statement_hash'], 'statement_hash_after': after['statement_hash'],
+            'match_hash': match}
+
+
+def statement_report_words(report):
+    """A statement report in words, for a refusal and for the reason of a publication that failed."""
+    module = (f"It stands in {report['module_before']}" if report['module_before'] == report['module_after'] else
+              f"It stands in {report['module_before']} in the canon and in {report['module_after']} with this change")
+    match = {'same': 'is the same in both', 'different': 'differs as well'}.get(
+        report['match_hash'], 'is ' + report['match_hash'])
+    printed = (f"Lean prints the statement the same way in both: `{report['statement_after']}`."
+               if report['statement_before'] == report['statement_after'] else
+               f"Statement as printed in the canon: `{report['statement_before']}`. "
+               f"Statement as printed with this change: `{report['statement_after']}`.")
+    return (f"{report['declaration']} ({report['kind']}): the text of the declaration is {report['source_text']}, "
+            f"and its statement hash is {report['statement_hash_before']} in the canon and "
+            f"{report['statement_hash_after']} with this change. {module}. The hash that leaves binder names "
+            f"out (match_hash) {match}. {printed}")
+
+
+def proof_change_words(before, after, expected, found):
+    """What a refusal says of a proof or a body that Lean made differently with a change: the dependencies it
+    has now and had not, those it has no longer, and whether it is complete in Lean before and after.
+
+    `before` and `after` are the two index entries. `expected` and `found` are the dependencies as the
+    caller compares them, which for an organizer's change are those of the canon with the references the
+    change redirects already turned."""
+    words = {'complete': 'complete', 'sorry': 'open, with sorry', None: 'absent'}
+    gained, lost = sorted(set(found) - set(expected)), sorted(set(expected) - set(found))
+    parts = []
+    if gained:
+        parts.append('Dependencies added — ' + ', '.join(gained) + '.')
+    if lost:
+        parts.append('Dependencies removed — ' + ', '.join(lost) + '.')
+    if before['lean_proof'] != after['lean_proof']:
+        parts.append(f"Lean proof in the canon — {words[before['lean_proof']]}. "
+                     f"With this change — {words[after['lean_proof']]}.")
+    return ' '.join(parts)
+
+
 def check_applied(old, new, change, records_by_path, existing_record, allowed_axioms, organizer=False, sources=None,
-                  model=None):
-    """What a candidate added and replaced, and the reasons it cannot be published as it is.
+                  model=None, root=None):
+    """What a candidate added and replaced, the reasons it cannot be published as it is, and what it reports.
 
     old and new are the index before and after the candidate. records_by_path maps the name path
     of each candidate record to the record; existing_record(name) gives the record the canon has
-    for a declaration, or nothing. The checks are those a machine can decide: a statement that
-    changed in place, a proof changed without a replacement, a declaration without a record, a
-    record without a declaration, a claim of another proof or a refutation that Lean did not
-    confirm, an axiom, a definition left open, a proof the candidate does not replace that Lean
-    made anew from its unchanged text, and a theorem that Lean proves from the allowed axioms
-    before the candidate and not after it.
+    for a declaration, or nothing. The refusals, under `errors`, are those a machine can decide: a
+    statement hash or a kind that changed with the text of its declaration, a proof changed without
+    a replacement, a declaration without a record, a record without a declaration, a claim of another
+    proof or a refutation that Lean did not confirm, an axiom, a definition left open, a proof the
+    candidate does not replace that Lean made anew from its unchanged text, and a theorem that Lean
+    proves from the allowed axioms before the candidate and not after it.
+
+    Outside the fixed scope below, a different statement hash under unchanged text gives a report in
+    `statement_reports` (statement_report). The hash changes
+    where Lean reads the same text as another term, as it can after a change in what the module imports,
+    and it changes as well where only the name differs that Lean makes for a binder the author left
+    unnamed, a name that holds the path of the module. Which of the two happened is judged by the session
+    that prepared the candidate, and by the review of a peer's candidate, from the report and the sources.
+    Each build checks the claims in the records it applies (required_pairs). For the session's judgment,
+    `prepare` and `verify` also report Lean's answers about previously confirmed pairs (statement_relations).
+    Publication asks only about the records it applies. Other pairs keep the earlier answers (update_index).
+    `root` is the root declaration of the instance. For the root and for every declaration its statement
+    rests on (statement_scope) the same finding is refused: the instance keeps the root as it was posed,
+    and the comparisons that guard it are made by the statement hash (Runner.__init__, Runner.check_root,
+    package.index_problems). Without `root` nothing is held in this way, as where the index before the
+    change is empty.
 
     An organizer's change is held to the text of the canon as well. `sources` is then the pair of module
     roots that old and new were extracted from, and every declaration that stands in both indexes with
@@ -1846,6 +2000,9 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
     # in the module the canon already has; the check below refuses any other new declaration in such a module.
     private = {item['user'] for key, item in old['hidden'].items()
                if key.startswith('_private.') and not item['generated']} if organizer else set()
+    # The declarations whose statement hash the instance holds fixed: the root and what its statement rests on.
+    fixed = statement_scope((old['entries'], new['entries']), [root]) if root else set()
+    reports = []
 
     def folded(names, seen=frozenset()):
         """`names` with each theorem of `public` among them replaced by what its statement and proof name."""
@@ -1865,11 +2022,16 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
         if item['alternative'] in new['entries'] or before is None or after is None:
             errors.append(f"To retire {item['alternative']} into {item['into']}, "
                           "remove the alternative declaration and keep the original one")
-        elif (sorted(folded(set(after['uses']) - {item['alternative']}) - {item['into']})
-              != sorted({moved.get(u, u) for u in before['uses']} - {item['into']})
-              or after['lean_proof'] != before['lean_proof']):
-            errors.append(f"Transferring the proof of {item['alternative']} to {item['into']} changes its "
-                          'dependencies or whether it is complete in Lean. Preserve the original proof.')
+        else:
+            found = folded(set(after['uses']) - {item['alternative']}) - {item['into']}
+            expected = {moved.get(u, u) for u in before['uses']} - {item['into']}
+            if found != expected or after['lean_proof'] != before['lean_proof']:
+                errors.append(f"Transferring the proof of {item['alternative']} to {item['into']} changes its "
+                              'dependencies or whether it is complete in Lean. '
+                              + proof_change_words(before, after, expected, found)
+                              + f" The proof that stands under {item['into']} after the transfer has to be the "
+                              f"proof of {item['alternative']}, with the same dependencies and the same "
+                              'completeness.')
     if organizer and sources is not None:
         errors += organizer_text_errors(old, new, change, sources, private, public)
     # The names that a module of a peer's change declares although the canon has them in another module.
@@ -1899,34 +2061,44 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                           'Check what the existing declaration provides. Reuse it where it suffices. '
                           'If you have a different result or another proof worth keeping, choose a new name.')
             continue
-        if before['statement_hash'] != after['statement_hash'] or before['kind'] != after['kind']:
-            if before['kind'] == after['kind'] and before['source_sha'] == after['source_sha']:
-                # The text is the one the canon has, and the extraction gives it another hash now, in one of the
-                # two ways that the message names: through what the module imports (with_importers), or through the
-                # name Lean makes for a binder that has none, since the hash is taken of the type as it prints with
-                # its binder names (extraction_source, `text`). The check cannot tell the two apart and cannot say
-                # whether the meaning differs.
-                errors.append(f'the statement of {name} elaborates differently with this change although its text is '
-                              'unchanged. Check for new imports, including indirect ones. A new type class instance '
-                              'or notation can change how Lean reads the declaration. Lean can also give an unnamed binder '
-                              'a different name when a declaration moves or earlier lines change. The check '
-                              'includes binder names and cannot establish that the meaning stayed the same. '
-                              + ('Keep the declaration in its original module and preserve the preceding text and imports'
-                                 if organizer else
-                                 'Try a separate proof in a new module with "proves" in its record, or restrict '
-                                 'new instances and notation with "local" or "scoped"'))
+        refusal = None
+        if before['kind'] != after['kind']:
+            refusal = (f"{name} is declared as {before['kind']} in the canon and as {after['kind']} with this "
+                       'change. A declaration keeps its kind under its name.')
+        elif before['statement_hash'] != after['statement_hash']:
+            found = statement_report(name, before, after)
+            if before['source_sha'] != after['source_sha']:
+                refusal = (statement_report_words(found) + ' A declaration keeps its statement under its name, '
+                           'binder names included, since the statement hash is taken with them. A different '
+                           'statement enters under a new name.')
+            elif name in fixed:
+                refusal = (statement_report_words(found) + ' '
+                           + (f'{name} is the root' if name == root else
+                              f'The statement of the root {root} rests on {name}')
+                           + '. The instance keeps the root as it was posed, and the comparisons that guard it '
+                           'are made by this hash, so the statement hash of the root and of every declaration '
+                           'its statement rests on has to stay the one the canon holds.')
             else:
-                errors.append(f'the statement of {name} changed in place; a different statement enters under a new name')
+                # The text is the one the canon has, and the extraction gives it another hash now: through what
+                # the module imports (with_importers), or through the name Lean makes for a binder that has none,
+                # since the hash is taken of the type as it prints with its binder names (extraction_source,
+                # `text`). The declaration goes on to the checks below of what its body or its proof names.
+                reports.append(found)
+        if refusal:
+            errors.append(refusal)
         elif name not in replaced and not organizer and before['source_sha'] != after['source_sha']:
             errors.append(f'the source of {name} changed although the candidate does not replace it')
         elif after['kind'] not in STATEMENT_KINDS and set(before['uses']) != set(after['uses']):
             # A tactic inside a definition can select a different lemma after an import.
             # Check the edge where it changed, even if all callers still name this definition.
             expected = {moved.get(u, u) for u in before['uses']} - {name}
-            if folded(after['uses']) - {name} != expected:
+            found = folded(after['uses']) - {name}
+            if found != expected:
                 errors.append(f'The dependencies of the definition {name} changed. '
-                              'Check which lemma or instance Lean selected after the change to the imports. '
-                              'Preserve the dependencies of the existing definition.')
+                              + proof_change_words(before, after, expected, found)
+                              + ' Check which lemma or instance Lean selected after the change to the imports. '
+                              'The body of a definition is part of every statement built on it, so the '
+                              'definition has to keep the dependencies it has in the canon.')
         elif (name not in replaced and not organizer and after['kind'] in STATEMENT_KINDS
               and (after['lean_proof'] != before['lean_proof'] or set(after['uses']) != set(before['uses']))):
             remade.add(name)
@@ -1935,9 +2107,13 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             # and a tactic of this proof now finds a lemma there. What a proof names decides what its statement
             # rests on (knowledge.settle), and no review has seen this proof.
             errors.append(f'The source of {name} is unchanged. Lean now reports different dependencies or a different '
-                          'completion status for its proof. An added import can change what '
-                          'a tactic finds. Check which import affected this proof. If a replacement needs that '
-                          'import, consider a separate proof in a new module with "proves" in its record')
+                          'completion status for its proof. '
+                          + proof_change_words(before, after, before['uses'], after['uses'])
+                          + ' An added import can change what a tactic finds. Check which import affected this '
+                          'proof. What a proof names decides what its statement rests on, and no review has read '
+                          'this proof, so the candidate has to leave it as Lean made it for the canon. If a '
+                          'replacement needs that import, consider a separate proof in a new module with '
+                          '"proves" in its record')
         if name in replaced and before['kind'] not in STATEMENT_KINDS:
             errors.append(f'{name} is a definition; a definition is not replaced in place. '
                           'Remove it from "replace". To revise the explanation, supply just the record. '
@@ -1952,12 +2128,13 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                     errors.append(f'the text of the definition {name} changed; a rearrangement moves a '
                                   'definition and does not rewrite it')
             elif (after['lean_proof'] != before['lean_proof']
-                  or sorted(folded(set(after['uses']) - {name}) - {name})
-                  != sorted({moved.get(u, u) for u in before['uses']} - {name})):
+                  or folded(set(after['uses']) - {name}) - {name} != {moved.get(u, u) for u in before['uses']} - {name}):
                 remade.add(name)
                 errors.append(f'The dependencies of {name} or the completeness of its Lean proof changed. '
-                              'Preserve the argument. You can redirect references to a retired proof or to a '
-                              'private theorem you make public in this change')
+                              + proof_change_words(before, after, {moved.get(u, u) for u in before['uses']} - {name},
+                                                   folded(set(after['uses']) - {name}) - {name})
+                              + ' A rearrangement leaves each argument as the canon has it. It can redirect '
+                              'references to a retired proof or to a private theorem this change makes public')
             elif public & set(after['uses']) and (sorted(beyond_allowed(after, allowed_axioms))
                                                   != sorted(beyond_allowed(before, allowed_axioms))):
                 # The theorem it names now is proved in Lean from the allowed axioms, and the private declaration
@@ -2064,8 +2241,8 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                               'whose proof the candidate does not replace. '
                               + ('An organizer can use "replace" only to redirect references. Preserve the '
                                  'existing argument and relationship fields'
-                                 if organizer else 'List the declaration in "replace" and include its complete '
-                                 'Lean declaration even if only the written proof changes. If you meant to edit '
+                                 if organizer else 'List the declaration in "replace". Where the Lean declaration '
+                                 'stays as the canon has it, leave "file" out of that entry. If you meant to edit '
                                  'the explanation alone, check the current record for an intervening change'))
         if organizer and name in added and entry['kind'] in STATEMENT_KINDS:
             foreign = beyond_allowed(entry, allowed_axioms)
@@ -2074,6 +2251,7 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
     if not errors:
         errors.extend(relationship_errors(model, records_by_path, added, replaced))
     return {'added': added, 'replaced': replaced, 'records': sorted(records), 'errors': errors,
+            'statement_reports': reports,
             'retired': [{'alternative': item['alternative'], 'into': item['into']} for item in change['retire']]
             if organizer else []}
 
@@ -2184,15 +2362,13 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
     (canon_index.apply_descriptions). The receipt records this revision separately from the
     structural index revision. Without descriptions the result is empty and no receipt is read.
 
-    Evidence files are immutable. A second publication of identical bytes is a no-op. A bibliography entry
-    is replaced only under a key that the candidate names in "replace_bibliography" and that `applied` lists
-    under `bibliography`, which leaves out the keys review declined (Runner.bibliography_selected); `applied`
-    has that list for a candidate that names a key. The replaced entry leaves its difference under
-    history/bibliography/."""
+    Evidence files are immutable. A second publication of identical bytes is a no-op.
+
+    The candidate's bibliography entries under keys the canon does not have are added to its file. The file is
+    read and written again under the lock that the `bibliography` command holds while it replaces an entry
+    (bibliography_lock), so neither loses what the other wrote."""
     candidate = Path(candidate)
-    evidence, bibliography, sources = supporting_files(
-        canon, candidate, change,
-        declined=[key for key in change['replace_bibliography'] if key not in applied['bibliography']])
+    evidence = supporting_files(canon, candidate, change, installing=True)
     paths = {name_path(name): name for name in applied['records']}
     for relative in change['records']:
         name = paths.get(relative[:-3])
@@ -2243,11 +2419,10 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
             stream.flush()
             os.fsync(stream.fileno())
         replace_file(temporary, target)
-    if bibliography is not None:
-        for key, (old, new) in sources.items():
-            history_entry(canon, key, 'entry', revision, change_id, old, new, 'bibliography.bib',
-                          folder=PurePosixPath('bibliography') / path_part(key))
-        write_text(canon.bibliography, bibliography)
+    addition = candidate / 'bibliography.bib'
+    if addition.is_file():
+        with bibliography_lock(canon):
+            merge_bibliography(canon.bibliography, addition.read_text(encoding='utf-8-sig'), installing=True)
     import canon_index
     described = canon_index.candidate_descriptions(candidate)
     if not (described['modules'] or described['folders']):
@@ -2262,106 +2437,173 @@ BIB_ENTRY = re.compile(r'@\w+\s*\{\s*([^,\s]+)\s*,')
 
 
 def bibliography_pieces(text):
-    """A BibTeX text cut before each entry, as (piece, key) pairs whose pieces join to the text again.
+    """A bibliography file cut before each line that begins an entry, as (key, piece) in the order of the file.
 
-    A piece runs from the `@` of its entry to the next entry, and its key is the entry's own. The key is None
-    for what stands before the first entry and for a piece that does not begin as an entry does."""
-    pieces = re.split(r'(?=^[ \t]*@)', text.replace('\r\n', '\n'), flags=re.MULTILINE)
-    return [(piece, match[1] if (match := BIB_ENTRY.match(piece.strip())) else None) for piece in pieces]
+    Put together again, the pieces are `text`. The text of an entry is its piece without the white space
+    around it: two entries are compared by it (merged_bibliography), and the hash of an entry is taken of it
+    (entry_hash). A piece that holds no entry, such as a comment before the first one, has the key None."""
+    pieces = []
+    for piece in re.split(r'(?=^[ \t]*@)', text, flags=re.MULTILINE):
+        match = BIB_ENTRY.match(piece.strip())
+        pieces.append((match[1] if match else None, piece))
+    return pieces
 
 
-def merged_bibliography(path, addition, replace=(), declined=(), bases=None):
-    """Return the new text of the bibliography, or None where it stays as it is, and the entries replaced.
+def merged_bibliography(path, addition, installing=False):
+    """Return the extended file or None if there are no new keys.
 
-    An entry under a key the bibliography lacks is added at the end. Never let an existing key change
-    meaning unnoticed: an entry that differs from the published one under its key is refused, unless the
-    candidate names the key under "replace_bibliography" in change.json. `replace` holds the keys so named
-    whose corrected entries go in, and `declined` those that review left as they are (check.assessment_check),
-    whose entries in the candidate are passed over. A corrected entry takes the place of the published one
-    where that stands.
-
-    `bases` gives, for each key of `replace`, the published entry the candidate was prepared against, as the
-    receipt holds it (canon_tool.build_candidate). A published entry that is neither that one nor the
-    corrected one was changed by another publication since, and the correction is refused. Without `bases`
-    nothing is compared: the candidate is being prepared, or the publication that asked before is putting it
-    in place (apply_written).
-
-    The entries replaced are returned as {key: (published entry, corrected entry)}. A corrected entry that
-    equals the published one replaces nothing and is not among them: the publication may be repeating a step
-    after the runner was ended, or another publication may have made the same correction."""
+    Preparation and the start of publication (supporting_files) compare incoming entries with the
+    file and earlier entries in the addition. Keys ignore case. Entry text must match after line
+    ending normalization and trimming outer whitespace. At installation (apply_written), the first
+    entry stands without another comparison, preserving any intervening bibliography correction."""
     current = path.read_text(encoding='utf-8-sig') if path.exists() else ''
-    pieces = bibliography_pieces(current)
-    published = {}
-    for number, (_, key) in enumerate(pieces):
-        if key is not None:
-            published.setdefault(key.casefold(), number)
-    named = {key.casefold(): key for key in (*replace, *declined)}
-    passed = {key.casefold() for key in declined}
-    incoming, added, replaced = {}, [], {}
-    for piece, key in bibliography_pieces(addition):
-        if key is None:
-            continue
-        entry, folded = piece.strip(), key.casefold()
-        if folded in incoming:
-            if incoming[folded] != entry:
-                raise CanonError(f'Conflicting bibliography key {key}. The candidate gives two different entries '
-                                 'under this key. Keep one entry for each work.')
-            continue
-        incoming[folded] = entry
-        if folded not in published:
-            if folded in named:
-                raise CanonError(f'"replace_bibliography" names {named[folded]}, but canon/bibliography.bib has no '
-                                 'entry under that key. List only keys of published entries. A new entry needs no listing.')
-            added.append(entry)
-            continue
-        number = published[folded]
-        old, old_key = pieces[number][0].strip(), pieces[number][1]
-        if folded in named and (named[folded] != old_key or key != old_key):
-            raise CanonError(f'Write the bibliography key as published — {old_key} — both under '
-                             '"replace_bibliography" and in the corrected entry.')
-        if old == entry or folded in passed:
-            continue
-        if folded not in named:
-            raise CanonError(f'Conflicting bibliography key {key}. Compare the works. Reuse the published '
-                             'entry if it is the same work, or choose a new key and update all citations. '
-                             'To correct the published entry of the same work, list the key under '
-                             '"replace_bibliography" in change.json.')
-        if bases is not None and bases.get(old_key) != old:
-            raise CanonError(f'The published bibliography entry under {old_key} changed after this candidate was '
-                             'prepared. Compare the corrected entry with the current one in canon/bibliography.bib '
-                             'and keep what each correction established.')
-        replaced[old_key] = (old, entry)
-        shell = pieces[number][0]
-        pieces[number] = (shell[:len(shell) - len(shell.lstrip())] + entry + shell[len(shell.rstrip()):], old_key)
-    for folded, key in named.items():
-        if folded not in incoming:
-            raise CanonError(f'"replace_bibliography" names {key}, but bibliography.bib in the candidate has no '
-                             'entry under that key. Supply the complete corrected entry there.')
-    if not added and not replaced:
-        return None, replaced
-    if replaced:
-        current = ''.join(piece for piece, _ in pieces)
+    seen, added = {}, []
+    for text, incoming in ((current, False), (addition, True)):
+        for key, piece in bibliography_pieces(text.replace('\r\n', '\n')):
+            if key is None:
+                continue
+            entry = piece.strip()
+            previous = seen.get(key.casefold())
+            if previous is None:
+                seen[key.casefold()] = entry
+                if incoming:
+                    added.append(entry)
+                continue
+            if incoming and previous != entry and not installing:
+                raise CanonError(f'Conflicting bibliography key {key}.')
     if added:
-        current = (current.rstrip() + '\n\n' if current.strip() else '') + '\n\n'.join(added) + '\n'
-    return current, replaced
+        return (current.rstrip() + '\n\n' if current.strip() else '') + '\n\n'.join(added) + '\n'
 
 
-def merge_bibliography(path, addition):
-    merged, _ = merged_bibliography(path, addition)
+def merge_bibliography(path, addition, installing=False):
+    merged = merged_bibliography(path, addition, installing)
     if merged is not None:
         write_text(path, merged)
 
 
-def supporting_files(canon, candidate, change, bases=None, declined=()):
-    """Check before preparation and again before installation by the single publisher.
+# How long a writer of the bibliography waits for another one. The command holds the lock for one read and one
+# replacement of the file, and a replacement that Windows refuses is tried again for up to a minute (replace_file).
+BIBLIOGRAPHY_LOCK_SECONDS = 90.0
+
+
+def bibliography_lock(canon):
+    """The lock of whoever reads the canon's bibliography in order to write it again: the publication, which adds
+    the entries of a candidate (apply_written), and the `bibliography` command, which replaces one entry
+    (replace_bibliography_entry). It is held from that read to that write and for nothing else. The file stands
+    under runner/ and not in the canon, whose files a publication commits. The OS releases the lock if the
+    holder dies."""
+    return InstanceLock(canon.instance / 'runner' / 'bibliography.lock', wait=BIBLIOGRAPHY_LOCK_SECONDS,
+                        refusal='Another process is writing the bibliography and still holds its lock.')
+
+
+def entry_hash(entry):
+    """The identity of a bibliography entry: the SHA-256 of its text with every line end as LF."""
+    return sha256_text(entry.replace('\r\n', '\n'))
+
+
+def bibliography_entry(canon, key):
+    """The text of the entry that the canon's bibliography holds under `key`, or None where it holds none."""
+    if not canon.bibliography.is_file():
+        return None
+    pieces = bibliography_pieces(canon.bibliography.read_bytes().decode('utf-8-sig'))
+    return next((piece.strip().replace('\r\n', '\n') for found, piece in pieces if found == key), None)
+
+
+def malformed_entry(text, key):
+    """Why `text` is not one BibTeX entry under `key`, or None where it is one: it begins with `@`, a type and
+    `key` between `{` and a comma, no later line of it begins with `@`, and its braces close. The bibliography
+    is cut before every line that begins with `@` (bibliography_pieces), whether or not a key can be read
+    there, as none can in `@comment{…}`. A replacement with such a line would be read back without it, under
+    another hash than the one the command returned for it. Whether the entry describes the right work is not
+    asked here."""
+    entry = text.strip()
+    match = BIB_ENTRY.match(entry)
+    if not match or sum(1 for _, piece in bibliography_pieces(entry) if piece.strip()) != 1:
+        return ('The replacement has to be one BibTeX entry. It begins with @, the entry type and the key, '
+                f'as in @article{{{key}, and no later line of it begins with @.')
+    if match[1] != key:
+        return f'The replacement has the key {match[1]}. An entry is replaced under its own key, {key}.'
+    depth = 0
+    for char in entry:
+        depth += (char == '{') - (char == '}')
+        if depth < 0:
+            break
+    if depth:
+        return 'The braces of the replacement do not close.'
+    return None
+
+
+def replace_bibliography_entry(canon, key, sha256, replacement):
+    """Put the entry in the file `replacement` in place of the entry that the canon's bibliography holds under
+    `key`, if that entry still has the hash `sha256` (entry_hash). Returns what the `bibliography` command prints.
+
+    Three things are checked, none of which is a judgment: the bibliography has an entry under `key`, its hash
+    is `sha256`, and the replacement is one BibTeX entry under the same key (malformed_entry). The hash is the
+    one the caller read the entry with, so an entry that another session or a publication changed since is not
+    written over. Whether the replacement describes the same work, and whether its details are right, is the
+    caller's to establish.
+
+    On success the result names the key and the hash of the entry now in place. A failure names under `failed`
+    the check that did not hold (`key`, `sha256`, `replacement`) or `write` for the lock or the file, gives the
+    reason and, where the entry exists, its hash as the bibliography holds it. The bibliography is changed by
+    one step alone, the replacement of its file by a complete new one (replace_file), so after any failure it
+    is the file it was. Every byte outside the entry stays as it is. The new file is written under runner/
+    first, as the summary of the records is (Runner.publish): a file in the canon's folder could be taken into
+    the commit of a publication or removed by the runner as an unfinished write of its own.
+
+    Once that step has succeeded the result is a success. What follows it, the removal of the staged file and
+    the release of the lock, changes nothing in the bibliography, so an error there is no failure of the
+    replacement. The OS releases a lock that stays held when the process ends."""
+    current = written = None
+
+    def failed(check, reason):
+        return {'replaced': False, 'key': key, 'failed': check, 'reason': reason,
+                **({'sha256': current} if current else {})}
+
+    try:
+        with bibliography_lock(canon):
+            text = canon.bibliography.read_bytes().decode('utf-8-sig') if canon.bibliography.is_file() else ''
+            pieces = bibliography_pieces(text)
+            place = next((number for number, (found, _) in enumerate(pieces) if found == key), None)
+            if place is None:
+                other = next((found for found, _ in pieces if found and found.casefold() == key.casefold()), None)
+                return failed('key', f'The bibliography has no entry under the key {key}.'
+                              + (f' It has one under {other}.' if other else ''))
+            piece = pieces[place][1]
+            current = entry_hash(piece.strip())
+            if sha256 != current:
+                return failed('sha256', f'The entry that the bibliography holds under {key} has the hash {current}, '
+                              f'and the hash given is {sha256}.')
+            try:
+                entry = Path(replacement).read_text(encoding='utf-8-sig').replace('\r\n', '\n').strip()
+            except (OSError, UnicodeDecodeError) as exc:
+                return failed('replacement', f'The replacement file could not be read ({exc}).')
+            problem = malformed_entry(entry, key)
+            if problem:
+                return failed('replacement', problem)
+            pieces[place] = (key, piece[:len(piece) - len(piece.lstrip())] + entry + piece[len(piece.rstrip()):])
+            staged = canon.instance / 'runner' / 'bibliography.staged'
+            try:
+                write_text(staged, ''.join(piece for _, piece in pieces))
+                replace_file(staged, canon.bibliography)
+                written = entry_hash(entry)
+            finally:
+                staged.unlink(missing_ok=True)
+    except (OSError, RuntimeError, UnicodeDecodeError) as exc:
+        if written is None:
+            return failed('write', f'The bibliography was not changed ({exc}).')
+    return {'replaced': True, 'key': key, 'sha256': written}
+
+
+def supporting_files(canon, candidate, change, installing=False):
+    """Check before preparation and again where the publication begins and where it installs.
 
     Any text can refer to evidence or cite a work, including texts belonging
     to another declaration. Resolve conflicting storage before publishing any part.
 
-    Returns the evidence files to install, the new text of the bibliography or None, and the bibliography
-    entries replaced (merged_bibliography). `bases` and `declined` are for the corrected entries that
-    change.json names under "replace_bibliography": the published entries the receipt holds, and the keys
-    whose correction review declined.
+    Returns the evidence files to install, each with its destination. A bibliography entry of the candidate
+    under a key the canon has with another text is refused (merged_bibliography), except with `installing`:
+    the installation adds the entries under new keys and compares nothing again (apply_written).
     """
     def digest(path):
         with path.open('rb') as stream:
@@ -2398,13 +2640,9 @@ def supporting_files(canon, candidate, change, bases=None, declined=()):
                              'and update every reference to the new file.')
         evidence.append((source, target))
     addition = candidate / 'bibliography.bib'
-    named = change['replace_bibliography']
-    if not addition.is_file() and not named:
-        return evidence, None, {}
-    bibliography, replaced = merged_bibliography(
-        canon.bibliography, addition.read_text(encoding='utf-8-sig') if addition.is_file() else '',
-        [key for key in named if key not in declined], [key for key in named if key in declined], bases)
-    return evidence, bibliography, replaced
+    if addition.is_file() and not installing:
+        merged_bibliography(canon.bibliography, addition.read_text(encoding='utf-8-sig'))
+    return evidence
 
 
 def history_files(canon, name):

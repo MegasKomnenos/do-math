@@ -1,6 +1,6 @@
 # Tools and working files
 
-Use the commands in your pack to consult the canon, coordinate with other researchers and check your work. Try out ideas and prepare your contribution in your session folder. The runner updates the shared files.
+Use the commands in your pack to consult the canon, coordinate with other researchers and check your work. Try out ideas and prepare your contribution in your session folder.
 
 If you’re [taking over a task](taking-over.md), use the paths and session ID in your own pack. A command in an earlier report may still point to the session that wrote it.
 
@@ -16,8 +16,6 @@ Keep notes, calculations, working copies and caches under `work/`. Put the work 
 | Peer | Keep `work/report.md` and develop the candidate in `output/`. | The [candidate for review](change-format.md) |
 | Reviewer | Keep `work/report.md` and draft the review under `work/`. | [Feedback, any repair request and the assessment](review-output.md) once the review is complete |
 | Organizer | Keep `work/report.md` and draft the proposal under `work/`. | The [decision and any change](organizer-output.md) once the proposal is substantially complete, in time for preparation and examination |
-
-As a reviewer or organizer, keep inherited drafts under `work/` too. The **session host**, the program that runs your turns, checks `output/` whenever a turn ends normally. If the files pass, your session can end. A review can pass before you’ve read both independent reports. An organizer’s decision can pass before you’ve addressed the findings of an earlier examination.
 
 ### Working with another session’s files
 
@@ -67,11 +65,12 @@ Your pack lists commands for several roles. Use the ones your assignment calls f
 |---|---|---|
 | Check what changed or contact another researcher | `updates`, `message` | “Current research and coordination” below |
 | Read the canon, follow dependencies or check out a working copy | `canon` | [The canon](canon.md) |
+| Read a published bibliography entry with its hash or replace the entry | `canon` with `bibliography` | [Correcting a published entry](literature.md#correcting-a-published-entry) |
 | Find published and unpublished work related to a mathematical question | `search` | [Searching the canon by meaning](canon.md#searching-the-canon-by-meaning) |
 | Compile Lean through the broker and recover the result | `lean` | [Lean](lean.md) |
 | Post a board description for an `attempt` or `peer` session | `work` | [Describing your work on the board](work.md) |
 | Choose and take a question as an explorer | `question_lease`, `question_wait`, `question_take`, `question_release` | Your explorer guide |
-| Submit a finished part while continuing an attempt, exploration or formalization | `submit` | [Retained work](retained-work.md) |
+| Send work to a peer as a producer or organizer | `submit` | [Part of an investigation](retained-work.md#submitting-a-part-of-your-work-while-the-task-goes-on) or [an organizer’s submission](retained-work.md#submitting-as-an-organizer) |
 | As a peer, test new module descriptions. As an organizer, test module and folder descriptions. | `canon` with `descent-test` | [The candidate change](change-format.md) and [Organizer output](organizer-output.md) |
 | Prepare a change after any description tests | `prepare` | [The candidate change](change-format.md) and [Organizer output](organizer-output.md) |
 | Commission an advisory examination as a peer or organizer | `examine` | [Examinations](examinations.md) |
@@ -150,7 +149,7 @@ While a submission is at stage `peer` or `review`, you can address its folder by
 
 ### Check what happened
 
-If you submit part of your work, follow its progress as you continue. [Retained work](retained-work.md#following-a-submission) explains how to distinguish collection, refusal and publication. If you discover a correction, editing your original won’t change the submitted copy. Contact the session handling it if you can.
+[Retained work](retained-work.md#following-a-submission) explains how to distinguish collection, refusal and publication. Editing your original won’t change the submitted copy. If you find an error, contact the session handling it while you can.
 
 Once you’ve prepared or assessed a proposal, check for updates again while you can still revise your work. Check how any intervening changes affect the claims that depend on them.
 
@@ -258,7 +257,7 @@ Pass on the relevant terms, declaration names and Lean statements you’ve found
 
 Have the agent read each answer in full and follow up on the sources it points to. Before the agent develops a missing result or method, make sure it knows what you’ve already checked in the [literature](literature.md) and how to look for anything you haven’t covered.
 
-For work in Lean, supply [the Lean guide](lean.md), your canon and broker commands, your session ID, the source paths and the relevant settings. Ask the agent to follow the canon’s conventions and estimate memory use before compiling. The compilation job belongs to your session even when the agent submits it.
+For work in Lean, supply [the Lean guide](lean.md), your canon and broker commands, your session ID, the source paths and the relevant settings. Ask the agent to follow the canon’s conventions. The compilation job belongs to your session even when the agent submits it.
 
 For computations, include the instructions above on estimating costs, comparing alternatives and managing jobs.
 
@@ -276,20 +275,26 @@ Follow [Examinations](examinations.md) for the briefing, reports and recovery co
 
 Before you finish, run `commands.check` on the output you intend to submit. What it checks depends on your role. You still need to judge whether the mathematics is correct, the explanation is clear and the assignment is complete.
 
-On success, the command prints `{"ok": true, "errors": []}` and exits with code 0. The check can stop at the first fault. Correct any errors and check again.
+On success, the command prints `{"ok": true, "errors": []}` and exits with code 0. The check can stop at the first fault. The message identifies the unmet requirement and, where applicable, the file, field or element. Correct any errors and check again.
 
 * For a producer, the check looks for filesystem links in `output/` and validates a `no_research` outcome and any availability report. An empty `output/` can pass. Check for yourself that you’ve left the report, evidence and outcome your role requires.
 * For a peer or organizer, it checks the proposed change or decision and requires a completed advisory examination report for the task.
 * For a reviewer, it checks the assessment and supporting files. You are responsible for obtaining both independent reports and judging the evidence.
 
+For a change, the [preparation receipt](change-format.md#preparing-the-candidate) must match the files and show `ok: true`. If the output check truncates `errors`, the receipt has the full list. The check ignores `statement_reports` and `descent_reports`.
+
 ### What ends the session
 
-**Producers and peers** ordinarily get another turn in the same conversation to decide whether the work is finished. Follow [Retained work](retained-work.md) to end a turn or answer the runner. The host collects `output/end-decision.json` separately after a turn. Even if the output passes, the host can reject a decision with the wrong request ID or an invalid `basis`.
+Each session has a **host**, the program that runs its turns. After a turn, it normally resumes the conversation to ask whether you’ve finished. The request gives an ID and instructions. If work remains, leave the ordinary request unanswered and continue.
 
-As a peer, keep the candidate consistent with the evidence as you revise it. If an interruption cuts a resumed turn short and the candidate passes the output check, the runner can send it straight to review.
+If you’re ready to finish but have no request yet, end the turn. A decision written before a request doesn’t count. To answer a request, write `output/end-decision.json` with the current ID as your last edit and end the turn.
 
-**Reviewers and organizers** finish by submitting their output. Whenever a turn ends normally, the host checks `output/` even if you haven’t run `commands.check` yourself. It can also check when Claude cuts a response short at its output limit. If the files pass, the session can end before you get another turn.
+The host collects the decision separately and checks the ID and `basis`. When a peer, reviewer or organizer decides to finish, the host also checks the output. A fault normally brings another turn with the reason. If the check reports only a changed frozen candidate, the reviewer’s decision ends the session.
 
-**Handing over.** Whatever your role, if the runner warns that the conversation is nearly full and you need a successor, follow the warning’s instructions to hand over the task. You can do this before the output passes. A valid handover takes priority over a reviewer’s or organizer’s automatic output check.
+When the runner collects the output of a peer, reviewer or organizer, it checks the files again. If that check finds a fault, a new session in the same role ordinarily takes over and receives the reason in `task.previous_error`.
+
+**Producers and peers** use [Retained work](retained-work.md#continuing-an-attempt-exploration-formalization-or-peer-session) to choose a `basis` or, in an attempt or exploration, to end before research starts.
+
+**Handing over.** Whatever your role, if the runner warns that the conversation is nearly full and you need a successor, follow the warning’s instructions to hand over the task. You can do this before the output passes.
 
 If you’re handing over an attempt or exploration, first remove any `no_research` outcome. When a turn ends normally, the host reads that outcome before the decision. If the conversation runs out of room before you can hand over the task, a new session continues from the files that survived.

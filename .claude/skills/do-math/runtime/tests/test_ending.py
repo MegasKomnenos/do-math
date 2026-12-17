@@ -8,9 +8,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from check import check_session
 from cli_adapter import Command
 from coordination import board, session_live
-from ending import context_message, request_prompt, run_turn
+from ending import CHECK_FAULT, context_message, request_prompt, run_turn
+from examine import MANDATE_FAULT
 from launch import (CODEX_CONTEXT_MESSAGE_TOKENS, CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, codex_model_list, open_messages,
                     send_message, worker_command)
 from message_hook import WHOLE, deliver
@@ -342,41 +344,141 @@ class EndingTests(InstanceCase):
                 engine.state['pipelines'][pipeline]['stage'] = 'done'
                 engine.save()
 
-    def test_a_review_whose_turn_ended_without_its_assessment_is_resumed_in_the_same_conversation(self):
+    def test_a_review_whose_turn_ended_without_its_assessment_is_asked_in_the_same_conversation(self):
         # The first turn ends as a reviewer's does while the sub-reviewers it delegated to are still at work:
-        # cleanly, and without an assessment. The second turn leaves one.
-        engine, sid, directory = self.prepare(role='review', config={'assess_at': 1})
+        # cleanly, and without an assessment. The second turn leaves one, and the decision to end.
+        engine, sid, directory = self.prepare(role='review', config={'assess_at': 1, 'end_after': 1,
+                                                                    'basis': 'task_completed'})
         with patch('ending.worker_command', side_effect=self.command) as resume:
             self.assertEqual(session_host(directory), 0)
         self.assertEqual(resume.call_count, 1)
         self.assertEqual(resume.call_args.kwargs['resume_id'], '01234567-89ab-cdef-0123-456789abcdef')
         state = read_json(directory / 'end-check.json')
         self.assertEqual((state['resumptions'], state['authorization']['source'], state['authorization']['basis']),
-                         (1, 'runner', 'output_checked'))
-        # The next turn was given the text of a review for a resumed turn and what the transport check found,
-        # the missing assessment. It was asked for no end decision: its prompt carries no ID of a request.
+                         (1, 'worker', 'task_completed'))
+        # The next turn was asked as the resumed turn of every role is: with the text of a review for a resumed
+        # turn and the ID of the request that its decision answers. The first turn left no decision, so the host
+        # made no check of its output, and nothing is reported of it.
         prompt = (directory / 'turns/0001/prompt.txt').read_text(encoding='utf-8')
         request = read_json(directory / 'turns/0001/request.json')
-        self.assertIn('assessment.json', request['previous_error'])
-        self.assertIn(request['previous_error'], prompt)
+        self.assertIsNone(request['previous_error'])
         self.assertIn(self.resume_text('review'), prompt)
-        self.assertNotIn(request['id'], prompt)
+        self.assertIn(request['id'], prompt)
+        # The decision ended the session once the output had passed the transport check.
+        checked = read_json(directory / 'turns/0001/decision-check.json')
+        self.assertEqual((checked['decision']['request_id'], checked['error']), (request['id'], None))
         # The runner collects that same session with its assessment; no second review takes the assignment.
         engine = Runner(self.instance, self.skill)
         _, job = self.collected(engine, sid, directory)
         self.assertEqual(job['status'], 'done')
         self.assertEqual(len([j for j in engine.state['jobs'].values() if j['role'] == 'review']), 1)
 
-    def test_an_organizer_finishes_with_its_organization_and_uses_an_end_decision_only_to_hand_over(self):
-        # The first turn omitted the organization. The resumed turn submits it with no change to the canon.
-        _, _, folder = self.prepare(role='organizer', config={'idle_at': [0]})
+    def test_output_that_passes_the_check_does_not_end_a_review_or_an_organizer_that_has_not_decided(self):
+        # The first turn leaves output that passes the transport check, and no turn leaves a decision. The host
+        # ends nothing on the output: it asks after each turn, and ends the session at the limit of resumptions,
+        # as it ends a peer there (test_output_limit_at_the_last_allowed_peer_turn_sends_its_candidate_to_review).
+        for role in ('review', 'organizer'):
+            with self.subTest(role=role):
+                engine, sid, directory = self.prepare(maximum=1, role=role)
+                with patch('ending.worker_command', side_effect=self.command) as resume:
+                    self.assertEqual(session_host(directory), 0)
+                self.assertEqual(resume.call_count, 1)
+                state = read_json(directory / 'end-check.json')
+                self.assertEqual((state['resumptions'], state['authorization']['source'],
+                                  state['authorization']['basis']), (1, 'runner', 'resumption_limit'))
+                self.assertIsNone(read_json(directory / 'turns/0001/request.json')['previous_error'])
+                self.assertEqual(read_json(directory / 'turns/0001/decision-check.json'),
+                                 {'decision': None, 'error': None})
+                self.assertEqual(check_session(directory), [])
+                if role == 'review':
+                    # At that limit the runner puts the output to the transport check and takes what passes.
+                    _, job = self.collected(engine, sid, directory)
+                    self.assertEqual(job['status'], 'done')
+
+    def test_a_decision_to_end_counts_only_once_the_output_passes_the_transport_check(self):
+        # The session answers the request of its second turn with a decision to end while its output lacks the
+        # file its role leaves. The host runs the transport check on the decision, does not end the session, and
+        # tells the next turn what the check found, under a new request. The third turn leaves the output and
+        # decides again, and the session ends on that decision. No new session takes the assignment.
+        for role, config, missing in (('review', {'assess_at': 2}, 'assessment.json'),
+                                      ('organizer', {'idle_at': [0, 1]}, 'organization.json'),
+                                      ('peer', {'idle_at': [0, 1]}, 'change.json')):
+            with self.subTest(role=role):
+                engine, sid, directory = self.prepare(role=role, config={**config, 'end_after': 1,
+                                                                        'basis': 'task_completed'})
+                state = self.run_host(directory)
+                self.assertEqual((state['resumptions'], state['authorization']['source'],
+                                  state['authorization']['basis']), (2, 'worker', 'task_completed'))
+                first, second = (read_json(directory / f'turns/{turn}/request.json') for turn in ('0001', '0002'))
+                fault = second['previous_error']
+                self.assertIsNone(first['previous_error'])
+                self.assertTrue(fault.startswith(CHECK_FAULT.format(fault='Missing file in output/ — ' + missing)))
+                self.assertNotEqual(first['id'], second['id'])
+                self.assertIn(fault, (directory / 'turns/0002/prompt.txt').read_text(encoding='utf-8'))
+                self.assertEqual(read_json(directory / 'turns/0001/decision-check.json'),
+                                 {'decision': None, 'error': fault})
+                self.assertIsNone(read_json(directory / 'turns/0002/decision-check.json')['error'])
+                s, job = self.collected(engine, sid, directory)
+                self.assertEqual((s['status'] == 'failed', job['retries']), (False, 0))
+
+    def test_a_peer_whose_candidate_changed_after_it_was_prepared_is_told_so_and_ends_in_the_same_session(self):
+        # The peer decided to end, and a file of its candidate was written after the candidate had been prepared.
+        # The runner's transport check refuses such a candidate, and a new peer would take the task up. The host
+        # makes that check when it reads the decision: the peer is told what the check found, prepares the
+        # candidate again in the next turn and ends on its decision there, and its candidate goes to review.
+        engine, sid, directory = self.prepare(role='peer', config={'end_after': 1, 'basis': 'task_completed'})
+
+        def edited_after_preparation(session, folder, command, state, provider):
+            result = run_turn(session, folder, command, state, provider)
+            if Path(folder).name == '0001':
+                (directory / 'output/report.md').write_text('Rewritten after the candidate was prepared.',
+                                                            encoding='utf-8')
+            return result
+
+        with patch('ending.run_turn', side_effect=edited_after_preparation):
+            state = self.run_host(directory)
+        self.assertEqual((state['resumptions'], state['authorization']['source']), (2, 'worker'))
+        self.assertEqual(read_json(directory / 'turns/0002/request.json')['previous_error'], CHECK_FAULT.format(
+            fault='the candidate changed after it was prepared; run commands.prepare again'))
+        s, job = self.collected(engine, sid, directory)
+        self.assertEqual((s['status'], job['status'], job['retries']), ('ended', 'done', 0))
+        self.assertEqual(engine.state['pipelines'][job['pipeline']]['stage'], 'review')
+        self.assertEqual((directory / 'candidate/report.md').read_text(), 'Research through turn 2.')
+
+    def test_a_peer_or_an_organizer_cannot_end_on_its_decision_before_its_examination(self):
+        # The output is complete but for the report of the adversarial examination that the task needs. The
+        # transport check asks for that report last, so the decision to end does not count, and the session is
+        # told why. At the limit of resumptions the runner's check refuses the output for the same reason, and
+        # a new session of the role takes the assignment.
+        for role in ('peer', 'organizer'):
+            with self.subTest(role=role):
+                engine, sid, directory = self.prepare(maximum=1, role=role, config={
+                    'unexamined': True, 'end_after': 1, 'basis': 'task_completed'})
+                state = self.run_host(directory)
+                self.assertEqual((state['resumptions'], state['authorization']['basis']), (1, 'resumption_limit'))
+                self.assertEqual(read_json(directory / 'turns/0001/decision-check.json'),
+                                 {'decision': None, 'error': CHECK_FAULT.format(fault=MANDATE_FAULT)})
+                s, job = self.collected(engine, sid, directory)
+                self.assertEqual((s['status'], job['status'], job['last_error']),
+                                 ('failed', 'pending', MANDATE_FAULT))
+
+    def test_an_organizer_ends_on_its_decision_and_can_hand_its_task_over(self):
+        # The first turn omitted the organization. The resumed turn leaves it, with no change to the canon, and
+        # the decision to end.
+        _, _, folder = self.prepare(role='organizer', config={'idle_at': [0], 'end_after': 1,
+                                                              'basis': 'task_completed'})
         state = self.run_host(folder)
-        self.assertEqual((state['resumptions'], state['authorization']['basis']), (1, 'output_checked'))
+        self.assertEqual((state['resumptions'], state['authorization']['source'], state['authorization']['basis']),
+                         (1, 'worker', 'task_completed'))
         prompt = (folder / 'turns/0001/prompt.txt').read_text(encoding='utf-8')
-        self.assertIn('organization.json', read_json(folder / 'turns/0001/request.json')['previous_error'])
-        self.assertIn('`output/end-decision.json`', prompt)
+        request = read_json(folder / 'turns/0001/request.json')
+        self.assertIsNone(request['previous_error'])
+        self.assertIn(self.resume_text('organizer'), prompt)
+        self.assertIn(request['id'], prompt)
         self.assertEqual(read_json(folder / 'output/organization.json')['title'], 'A pass')
-        self.assertFalse((folder / 'turns/0001/submitted-end-decision.json').exists())
+        self.assertEqual(read_json(folder / 'turns/0001/submitted-end-decision.json')['request_id'], request['id'])
+        # The decision is a receipt of its turn and no part of the output that is published.
+        self.assertFalse((folder / 'output/end-decision.json').exists())
 
         # An unfinished pass can instead answer the warning and leave the organization for its successor.
         _, _, folder = self.told(role='organizer', config={'idle_at': [0], 'context_at': [0],
@@ -400,23 +502,27 @@ class EndingTests(InstanceCase):
         self.assertEqual((job['task']['previous_error'], job['task']['previous_partial_sessions']),
                          (job['last_error'], [str(directory)]))
 
-    def test_a_review_whose_candidate_changed_is_left_to_the_runner_without_a_further_turn(self):
-        # Restoring a candidate that changed after the review was assigned is the runner's work, so the host
-        # resumes nothing for that one finding of the transport check and names it in the authorization.
-        # What the runner then does with the candidate is tested in test_publication.
+    def test_a_review_whose_candidate_changed_ends_on_its_decision_without_a_further_turn(self):
+        # Restoring a candidate that changed after the review was assigned is the runner's work. When that is
+        # the one finding of the transport check, it does not hold the review's decision to end back: the host
+        # resumes no further turn for it, as it does for every other finding
+        # (test_a_decision_to_end_counts_only_once_the_output_passes_the_transport_check), and the session ends
+        # on its decision. What the runner then does with the candidate is tested in test_publication.
         candidate = self.root / 'candidate'
         candidate.mkdir()
         (candidate / 'report.md').write_text('The candidate as it stands now.', encoding='utf-8')
-        _, _, directory = self.prepare(role='review', config={'assess_at': 9}, task={
+        _, _, directory = self.prepare(role='review', config={'assess_at': 9, 'end_after': 1}, task={
             'kind': 'candidate', 'candidate': str(candidate),
             'candidate_hashes': {'report.md': 'the hash fixed when the review was assigned'}})
         with patch('ending.worker_command', side_effect=self.command) as resume:
             self.assertEqual(session_host(directory), 0)
-        resume.assert_not_called()
+        # One resumed turn, in which the review was asked and decided; none after the check of that decision.
+        self.assertEqual(resume.call_count, 1)
+        self.assertEqual(check_session(directory), ['candidate changed after review assignment'])
         authorization = read_json(directory / 'end-check.json')['authorization']
-        self.assertEqual((authorization['source'], authorization['basis'], authorization['explanation'],
-                          authorization['resumptions']),
-                         ('runner', 'output_checked', 'candidate changed after review assignment', 0))
+        self.assertEqual((authorization['source'], authorization['basis'], authorization['resumptions']),
+                         ('worker', 'no_way_forward', 1))
+        self.assertIsNone(read_json(directory / 'turns/0001/decision-check.json')['error'])
 
     def test_guidance_edits_reach_next_turn_without_restarting_host(self):
         self.changes_guides = True  # this test rewrites two resume texts, so it works on its own copy of the guides
@@ -440,6 +546,8 @@ class EndingTests(InstanceCase):
         self.assertNotIn('Role update between turns.', (first / 'prompt.txt').read_text(encoding='utf-8'))
         self.assertIn('Role update between turns.', (second / 'prompt.txt').read_text(encoding='utf-8'))
         self.assertEqual((first / 'guidance/explore.md').read_bytes(), original_role)
+        # The folder of a turn keeps every text its prompt was made from, the one on research among them.
+        self.assertEqual((first / 'guidance/research.md').read_bytes(), (guidance / 'research.md').read_bytes())
         self.assertIn(b'Role update between turns.', (second / 'guidance/explore.md').read_bytes())
 
     def test_limit_authorizes_end_instead_of_waiting_or_resuming_indefinitely(self):
@@ -670,19 +778,21 @@ class EndingTests(InstanceCase):
         self.assertTrue(read_json(directory / 'candidate/prepared.json')['ok'])
         self.assertEqual(read_json(directory / 'candidate/change.json')['title'], 'Retained investigation')
 
-    def test_a_review_whose_turn_ended_at_the_output_limit_is_told_the_reason_and_what_the_check_found(self):
+    def test_a_review_whose_turn_ended_at_the_output_limit_is_told_the_reason_and_asked(self):
         # A review runs on Claude by default, where one response can reach the output-token cap. Its turn then
-        # ends with a failed exit and without an assessment. The host resumes the same conversation and tells
-        # it both things: why the turn ended and what the transport check found.
-        _, _, directory = self.prepare_claude(role='review', config={'output_limit_at': [0], 'assess_at': 1})
+        # ends with a failed exit and without an assessment. The host resumes the same conversation, tells it
+        # why the turn ended and asks whether it has finished, as it does a producing session and a peer
+        # (test_output_limit_resumes_same_conversation_with_the_reason). The turn left no decision, so no check
+        # of its output was made. The review ends on the decision of the resumed turn.
+        _, _, directory = self.prepare_claude(role='review', config={'output_limit_at': [0], 'assess_at': 1,
+                                                                     'end_after': 1, 'basis': 'task_completed'})
         state = self.run_host(directory)
         self.assertEqual(read_json(directory / 'turn-termination.json')['result']['exit_code'], 1)
         self.assertEqual((state['resumptions'], state['authorization']['source'], state['authorization']['basis']),
-                         (1, 'runner', 'output_checked'))
+                         (1, 'worker', 'task_completed'))
         told = read_json(directory / 'turns/0001/request.json')['previous_error']
         self.assertIn('exceeded the output-token limit', told)
-        self.assertIn('**Output check failed**\n\n', told)
-        self.assertIn('assessment.json', told)
+        self.assertNotIn('assessment.json', told)
         self.assertNotIn('End decision check', told)
 
     def test_output_limit_is_resumable_only_for_the_claude_stream(self):
@@ -1505,9 +1615,9 @@ class EndingTests(InstanceCase):
         self.assertNotIn('continues', job['task'])
         self.assertEqual(engine.state['pipelines'][job['pipeline']]['stage'], 'peer')
 
-    def test_a_review_ends_on_a_decision_of_its_own_only_where_the_decision_hands_its_task_over(self):
-        # A review writes no decision to end on: its session ends when its output passes the transport check. The
-        # one decision of a review that its host takes is the answer to the message that hands the task over.
+    def test_a_review_answers_the_message_about_its_conversation_as_every_role_does(self):
+        # A review can answer the message that its conversation is nearly full by handing its task over, before
+        # its output passes the transport check.
         engine, sid, directory = self.told(role='review', config={'context_at': [0], 'context_basis': 'handed_over',
                                                                   'assess_at': 9})
         state = self.run_host(directory)
@@ -1523,11 +1633,23 @@ class EndingTests(InstanceCase):
         # The guide to taking a task over goes to every session that continues a task, whatever its role, so the
         # pack of this review holds it among its guides (context.assemble).
         self.assertIn('<!-- begin reference/taking-over.md -->', pack)
-        # A review that answers the message on another basis has not ended by that. This one left its assessment
-        # in the same turn, so it ends as a review does, on the check of its output.
+        # A review that answers the message with the decision to finish ends on it in that turn, the first one
+        # here, when it has left its assessment and the output passes the transport check.
         _, _, directory = self.told(role='review', config={'context_at': [0], 'context_basis': 'task_completed'})
-        authorization = self.run_host(directory)['authorization']
-        self.assertEqual((authorization['source'], authorization['basis']), ('runner', 'output_checked'))
+        state = self.run_host(directory)
+        self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
+                         ('worker', 'task_completed', 0))
+        # Without its assessment the same answer does not end the session. The next turn is told what the check
+        # found and is asked the request of the message again, under the ID that the message names.
+        _, _, directory = self.prepare_claude(maximum=1, role='review', config={
+            'context_at': [0], 'context_basis': 'task_completed', 'assess_at': 9})
+        state = self.run_host(directory)
+        self.assertEqual((state['authorization']['basis'], state['resumptions']), ('resumption_limit', 1))
+        request = read_json(directory / 'turns/0001/request.json')
+        self.assertEqual((request['id'], request['previous_error']),
+                         (read_json(directory / 'submitted-end-decision.json')['request_id'],
+                          CHECK_FAULT.format(fault='Missing file in output/ — assessment.json')))
+        self.assertIn('context', request)
         # A review that had written the decision which hands its task over, and whose next request then no longer
         # fitted the window, has handed the task over all the same, as a producing session has ended on its answer
         # there (test_a_decision_written_before_the_turn_met_the_limit_of_the_window_ends_the_session): the review
@@ -1662,36 +1784,48 @@ class EndingConfigurationTests(unittest.TestCase):
             guidance = Path(tmp) / 'resume'
             shutil.copytree(Path(__file__).resolve().parents[2] / 'resume', guidance)
             request = {'id': 'current-request', 'previous_error': 'Stale decision'}
-            for role in ('attempt', 'formalizer', 'explore', 'peer'):
+            # Every role is asked in the one frame: the text of the role, the ID of the request that its decision
+            # answers, and what the turn before left to report. The text on taking the mathematics up again follows
+            # the text of a producing role and of a peer, before the frame goes on; a review and an organizer are
+            # not given it.
+            self.assertEqual({path.name for path in guidance.iterdir()},
+                             {'common.md', 'research.md', 'attempt.md', 'formalizer.md', 'explore.md', 'peer.md',
+                              'review.md', 'organizer.md'})
+            research = (guidance / 'research.md').read_bytes().decode('utf-8-sig').strip()
+            for role in ('attempt', 'formalizer', 'explore', 'peer', 'review', 'organizer'):
                 prompt = request_prompt(request, role, guidance)
-                self.assertIn((guidance / (role + '.md')).read_bytes().decode('utf-8-sig').strip(), prompt)
+                text = (guidance / (role + '.md')).read_bytes().decode('utf-8-sig').strip()
+                self.assertIn(text, prompt)
                 self.assertIn('current-request', prompt)
                 self.assertIn('Stale decision', prompt)
                 self.assertNotIn('{{', prompt)
-            # A review and an organizer are told what the transport check found; they are asked for no end decision.
-            from ending import OUTPUT_ROLES
-            self.assertEqual(set(OUTPUT_ROLES), {'review', 'organizer'})
-            for role in OUTPUT_ROLES:
-                prompt = request_prompt(request, role, guidance)
-                self.assertIn((guidance / (role + '.md')).read_bytes().decode('utf-8-sig').strip(), prompt)
-                self.assertIn('Stale decision', prompt)
-                self.assertNotIn('current-request', prompt)
-                self.assertIn('Write `output/end-decision.json` only to hand over unfinished work.', prompt)
-                self.assertNotIn('{{', prompt)
+                if role in ('review', 'organizer'):
+                    self.assertNotIn(research, prompt)
+                    self.assertNotIn('## Continuing the research', prompt)
+                else:
+                    self.assertIn(text + '\n\n' + research, prompt)
+                    self.assertLess(prompt.index(research), prompt.index('## How to respond'))
             (guidance / 'peer.md').unlink()
             with self.assertRaises(FileNotFoundError):
                 request_prompt(request, 'peer', guidance)
+            # The text that a producing role and a peer are given besides their own is refused when it holds nothing,
+            # and a review is asked without it.
+            (guidance / 'research.md').write_bytes(b' \n')
+            with self.assertRaises(ValueError) as refused:
+                request_prompt(request, 'explore', guidance)
+            self.assertEqual(str(refused.exception), 'continuation guidance must not be empty')
+            self.assertIn('current-request', request_prompt(request, 'review', guidance))
+            (guidance / 'research.md').write_bytes((research + '\n').encode('utf-8'))
             # A frame that lacks one of its markers, or holds one twice, is refused, and the refusal names the marker.
-            for frame, role, markers in (('common.md', 'explore', ('{{role_guidance}}', '{{previous_error}}', '{{request_id}}')),
-                                         ('output.md', 'review', ('{{role_guidance}}', '{{previous_error}}'))):
-                installed = (guidance / frame).read_bytes()
-                for marker in markers:
-                    for changed in (installed.replace(marker.encode(), b''), installed + marker.encode()):
-                        (guidance / frame).write_bytes(changed)
+            installed = (guidance / 'common.md').read_bytes()
+            for marker in ('{{role_guidance}}', '{{previous_error}}', '{{request_id}}'):
+                for changed in (installed.replace(marker.encode(), b''), installed + marker.encode()):
+                    (guidance / 'common.md').write_bytes(changed)
+                    for role in ('explore', 'review'):
                         with self.assertRaises(ValueError) as refused:
                             request_prompt(request, role, guidance)
-                        self.assertEqual(str(refused.exception), f'continuation {frame} needs exactly one {marker}')
-                (guidance / frame).write_bytes(installed)
+                        self.assertEqual(str(refused.exception), f'continuation common.md needs exactly one {marker}')
+            (guidance / 'common.md').write_bytes(installed)
             # A role text that holds nothing is refused before the placeholders are looked at.
             (guidance / 'attempt.md').write_bytes(b' \n')
             with self.assertRaises(ValueError) as refused:
@@ -2023,17 +2157,39 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
                         finish, handover = text.split('## If the task needs another conversation')
                         self.assertEqual('no_research' in finish, role in ('attempt', 'explore'))
                         self.assertEqual('Remove any `no_research` outcome' in handover, role in ('attempt', 'explore'))
-                        self.assertEqual('End the turn without `output/end-decision.json`.' in finish,
-                                         role in ('review', 'organizer'))
+                        # Every role finishes on a decision under the ID of the message. A role whose output
+                        # the host checks before the decision counts is told of that check.
+                        self.assertIn('"request_id": "' + request['id'] + '", "decision": "end", '
+                                      '"basis": "task_completed"', finish)
+                        self.assertEqual('The host repeats the output check when you decide to finish. If the host '
+                                         'resumes the conversation over a fault, the next message gives the fault.'
+                                         in finish, role in ('peer', 'review', 'organizer'))
+                        self.assertEqual('For a change, check test results for its module lines and folder descriptions, '
+                                         'then run `commands.prepare`. A decision alone needs no preparation.'
+                                         in finish, role == 'organizer')
+                        self.assertEqual('after edits to the proposal.' in finish, role == 'organizer')
+                        # A reviewer that hands over is told what its successor starts from, and no further task.
+                        self.assertEqual('Your successor starts from `work/report.md` and the work in `output/`, and '
+                                         'finds a draft under `work/` where that report names it.' in handover,
+                                         role == 'review')
                         self.assertIn('write `output/end-decision.json`', handover)
                         self.assertIn('"basis": "handed_over"', handover)
-                        self.assertEqual('"basis": "task_completed"' in text, role not in ('review', 'organizer'))
                         self.assertEqual('both independent sub-reviews' in text, role == 'review')
                         self.assertEqual('a completed advisory examination' in text, role == 'peer')
-                        self.assertEqual('the advisory examination and address its findings' in text, role == 'organizer')
+                        self.assertEqual('Keep the proposal intact until the advisory examination ends. Address its findings. '
+                                         'Repeat applicable tests and preparation after edits to the proposal.'
+                                         in finish, role == 'organizer')
                         repeated = request_prompt(request, role, RUNTIME.parent / 'resume', provider=provider)
                         self.assertIn('Invalid answer', repeated)
                         self.assertIn(text, repeated)
+                        self.assertIn('It’s the `id` in `end-request.json`', text)
+                        self.assertIn('Run `commands.check` on your finished output. Fix any errors and check again. '
+                                      'Write `output/end-decision.json` with exactly these four fields and your own '
+                                      'explanation.', finish)
+                        self.assertIn('Use `no_way_forward` only if your role allows you to end with unresolved work. '
+                                      'In that case, explain what sustained work on the difficulty and a serious search for '
+                                      'alternatives taught you and why you see no meaningful way forward within '
+                                      'your assignment. Make the decision your last edit and end the turn.', finish)
 
     def test_a_message_that_cannot_be_written_leaves_the_turn_running_and_its_request_open(self):
         # The host looks at the stream inside the loop that keeps the turn. When the message cannot be written

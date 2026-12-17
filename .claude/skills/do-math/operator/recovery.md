@@ -162,20 +162,22 @@ In either case, the runner sends the deferred work to a peer in a separate pipel
 Use the child’s `producer` ID to open `sessions/<producer>/output/`. In the folder named by `submission.reconciliation`, open `conflicts.json`. For each affected text or proof, compare the versions the runner could recover.
 
 * `base` shows what was in the canon when the peer ran preparation. The peer may have started writing against an earlier version. Use `base_state` to distinguish an empty starting point from a version the runner couldn’t recover.
-* `proposed` is the version in the frozen candidate.
+* `proposed` is the version in the frozen candidate. For a proof, `null` means the replacement omitted `file` and kept the Lean declaration as it stood at preparation.
 * `current` shows what the canon contained when the runner prepared the reconciliation report, **after** any partial publication.
 
-If a proof is in dispute, compare its written record too. The argument can change while the Lean declaration stays the same. Check the live canon for later changes and follow the new pipeline through review.
+For a disputed proof, compare the written records too. Look in `texts` for any deferred record. The argument can change while the Lean declaration stays the same. Check the live canon for later changes and follow the new pipeline through review.
 
 #### A build or publication check failed
 
-If compilation failed, find the first module that failed. If a build succeeded but a check found a changed statement or reference, trace the imports of the affected module. A new import can change how Lean interprets a statement, definition or proof in a file nobody edited.
+For a candidate, look for a replacement peer **on the same pipeline**. The runner cancels the old review job and points the peer to the completed review in `task.previous_review`. That peer handles any requested repairs without a separate repair pipeline. Follow the new candidate through review.
 
-For a candidate, look for a replacement peer **on the same pipeline**. Inspect `task.previous_error` on the new job. The runner cancels the old review job and points the replacement peer to the completed review in `task.previous_review`.
+An organizer’s change goes back to an organizer if it conflicts with other work or fails a check. For either kind of proposal, read `task.previous_error` on the replacement’s job.
 
-That peer handles any repairs requested in the canceled review. The runner creates no separate repair pipeline for that request. Follow the new candidate through review.
+If compilation failed, find the first module that failed. If a build succeeded but a check found a changed reference, trace the imports of the affected module. A new import can change how Lean interprets a definition or proof in a file nobody edited.
 
-If an organizer’s change conflicts with other work or fails, it goes back to an organizer. A failed publication doesn’t by itself refute the argument.
+If the reason includes `The check at the publication reports a changed statement hash`, the [Lean guide](../reference/lean.md#when-the-same-text-gets-a-different-statement-hash) explains how to interpret the old and new hashes for the named declaration.
+
+A failed publication doesn’t by itself refute the argument.
 
 #### A reviewer requested mathematical repairs
 
@@ -195,24 +197,28 @@ A pending retry may have a null `session`. Look for other sessions with the same
 
 A host can resume the same conversation many times in one slot. Open `end_check` in the session entry. Compare `resumptions` with `maximum` to see how many more turns the host can start.
 
-For a live session, compare `status` inside `end_check` with the session’s `end-check.json`. A host marked `waiting_dispatch` is either paused by a stop or about to check whether it can start the next turn. A host marked `waiting_provider` is waiting for the model or provider.
+For a live session, compare `status` inside `end_check` with the session’s `end-check.json`. A host marked `waiting_dispatch` is either paused by a stop or about to check whether it can start the next turn. A host marked `waiting_provider` is waiting for the model or provider. A peer, reviewer or organizer in either state may already have written its output. The runner collects it only after the session ends.
 
 If the conversation has ended, read `source`, `basis` and `explanation` under `authorization` to find out who ended it and why.
 
-Producers and peers normally reconsider whether their work is complete after a turn. Both `task_completed` and `no_way_forward` can send work on to the next stage. Read the explanation and report to see what the researcher finished. An explorer can complete a worthwhile investigation while the question stays open. An attempt may have proved several lemmas without resolving the difficulty that prompted it.
+Researchers in every role normally reconsider whether their work is complete after a turn. Both `task_completed` and `no_way_forward` can send work on to the next stage. Read the explanation and report to see what the researcher finished. An explorer can complete a worthwhile investigation while the question stays open. An attempt may have proved several lemmas without resolving the difficulty that prompted it.
 
 For a producer, check `retention.cli_activity` and `retention.native_activity` after collection. Either kind of activity counts as retained material, as does anything left inside `output/` or `work/`. A board description or question assignment in `declaration.json` alone doesn’t count. Read the files and conversation to see what mathematics survived.
 
-A reviewer or organizer normally finishes when the host confirms that the output has the structure and references the next stage needs. This **transport check** can’t certify the mathematics. For a peer or organizer, it also checks for a completed advisory examination. If `output_checked` mentions a changed candidate, the runner has to recover that candidate.
+When a peer, reviewer or organizer decides to finish, the host checks the structure and references the next stage needs. For a peer or organizer, it also checks for a completed advisory examination. This **transport check** can’t certify the mathematics.
 
-A provider refusal can arrive after the session has written a valid `output/end-decision.json` for the current request. The host can still accept that decision. Check `end_check.authorization`. If the host sees a cancellation from the operator before it decides, the cancellation overrides the decision.
+If the host rejects the decision, look under `error` in that turn’s `decision-check.json`. If the conversation resumes, the next prompt includes the reason.
+
+If the check reports only [a changed frozen candidate](#a-frozen-candidate-changed), the host accepts the reviewer’s decision to end. The runner records `candidate changed after review assignment` as the review job’s `last_error`.
+
+A provider refusal can arrive after the session has written a valid `output/end-decision.json` for the current request. The host can still accept the decision. If the host sees a cancellation from the operator before it decides, the cancellation takes precedence.
 
 | What ended the conversation | Where to look |
 |---|---|
 | `handed_over` or `context_limit` | The job returns to `pending` with the folder in `task.continues`, normally without a failure delay. A new session in that role gets a new pack. The work and any held question stay with the task. |
 | `interrupted` or `resume_unavailable` for a producer | If material survived, the task normally continues in a new session. For `interrupted`, the exception below can send the work directly to a peer. If nothing survived, the runner can retry the job from the start. |
-| Interrupted peer, reviewer or organizer | Look for a replacement with access to the partial work. If a peer was cut off after its host requested a resumed turn, a candidate that passes the transport check can still go to review. Check the job and candidate before assuming there was a replacement. |
-| `resumption_limit` | The host ended the session at the configured limit. Retained producer work goes to a peer. Output from a peer, reviewer or organizer still has to pass the transport check. If it fails, another session is needed. |
+| Interrupted peer, reviewer or organizer | Look for a replacement with access to the partial work. If a peer was cut off after its host requested a resumed turn, a candidate that passes the transport check can still go to review. Check the job and candidate before assuming there was a replacement. A reviewer or organizer cut off at that point is replaced even if its output was complete. |
+| `resumption_limit` | The last allowed turn ended without a decision the host accepted. Retained producer work goes to a peer. For other roles, the output goes on if it passes the transport check at collection. Otherwise, another session is needed. |
 | `kill-session` | User-directed cancellation can override an ending already written. Retained producer work goes to a peer. If the host recorded cancellation as an interruption, a peer, reviewer or organizer needs a replacement. Verify collection and any retry. |
 
 If a peer, reviewer or organizer ended with `resume_unavailable`, look for `resumption_identity_error` in `end_check`. If the resumed client reported a different, invalid or conflicting conversation ID, the runner assigns a replacement to check the partial work. Otherwise, the existing output can proceed if it passes the transport check.
@@ -276,7 +282,7 @@ Restarting the runner can release pending work immediately. Check the user’s a
 Coordinate updates with everyone using the installation. An installation update leaves previously indexed declarations untouched. If an older index grouped a private helper with a definition or theorem solely because their names shared a prefix, check the caller’s actual premises in Lean before relying on its recorded settlement. Rebuilding the same sources in a separate copy can reveal differences. Preserve the original research and verdicts while you investigate. Even within a single session, different parts of an update can take effect at different times.
 
 * A live runner, host or broker keeps the code it has already loaded. Each separate command a session calls loads its installed script afresh.
-* New sessions receive updated guides. Existing sessions keep their launch pack, but the host rereads the guidance before each resumed turn. It inserts `resume/<role>.md` into `resume/output.md` for a reviewer or organizer and into `resume/common.md` for every other role. Missing or invalid guidance can end the host. Inspect `host.log`, correct the installation and verify the next resumption.
+* New sessions receive updated guides. Existing sessions keep their launch pack, but the host rereads the guidance before each resumed turn. Which files it reads depends on the code the host loaded when it started. A host started from this version inserts `resume/<role>.md`, followed for a producer or peer by `resume/research.md`, into `resume/common.md`. Missing or invalid guidance can end the host. Inspect `host.log`, correct the installation and verify the next resumption.
 
 Avoid mixing incompatible versions. Update between paper and package runs where possible. Those processes may read new instructions while running old code. If an update can’t wait, preserve the work and use the appropriate [paper](paper.md) or [package](package.md) continuation procedure afterward.
 
@@ -341,10 +347,12 @@ Wait for `lean.state_request_answered: true` in the runner’s `status` report. 
 
 In the `restart-broker` response, `held_sessions` lists the IDs of sessions paused between turns. These sessions can stay open during the restart. Use each ID to look in `sessions/<id>/` for saved candidate checks that may predate the change. [Check which environment each build used](#what-a-compatibility-build-leaves-unchecked) before relying on it.
 
-Before restoring dispatch, build the canon through the broker to check compatibility. Set `$targets` to an array of paths relative to `canon/lean/` that covers every module in the library. Set `$estimate` to the probable peak private memory use in MiB for the largest individual compile, as described in the [Lean guide](../reference/lean.md). On Windows, split long lists of targets into successive builds.
+Before restoring dispatch, build the canon through the broker to check compatibility. Set `$targets` to an array of paths relative to `canon/lean/` that covers every module in the library. On Windows, split long lists of targets into successive builds.
+
+For targets without matching measurements in the new environment, the client uses `lean.calibration_expect_mb`. The option `--expect-mb <MiB>` sets the build’s [estimate for one compile](../reference/lean.md#how-much-memory-the-broker-reserves).
 
 ```powershell
-python "$skill/runtime/lean_broker.py" build $instance "$instance/canon/lean" $targets --expect-mb $estimate --session operator --no-wait
+python "$skill/runtime/lean_broker.py" build $instance "$instance/canon/lean" $targets --session operator --no-wait
 ```
 
 Save the returned `build` value as `$buildId`. Collect each build with `python "$skill/runtime/lean_broker.py" wait $instance $buildId`. If the wait is interrupted, use the same ID again.
@@ -367,4 +375,4 @@ To check which environment a candidate build used, follow the evidence for that 
 
 Treat missing, null or empty values as unknown. Check any independent evidence saved at the time. If the records disagree or evidence is missing, including after cleanup, don’t count the earlier build as a fresh check. Even matching keys and versions can miss changes to library files in place. Report which checks ran in the new environment and what remains unverified.
 
-A successful build doesn’t regenerate the structural index. Lean can elaborate unchanged source differently in a new environment. Later preparation, verification or publication may detect a changed statement when extracting an affected module. If the candidate itself can’t explain the difference, investigate the environment change and tell the user.
+A compatibility build leaves the structural index unchanged. Lean can interpret the same source differently in a new environment. The next extraction of an affected module during preparation, verification or publication may reveal [a different statement hash](../reference/lean.md#when-the-same-text-gets-a-different-statement-hash). If the candidate itself can’t explain the difference, investigate the environment change and tell the user.

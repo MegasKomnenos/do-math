@@ -15,8 +15,6 @@ Examine the whole assignment even if you find a serious error early on. Then dec
 
 If `task.continues` lists earlier sessions, start with [the handover](../reference/taking-over.md). On a retry, check `task.previous_error` and look for earlier work in `task.previous_partial_sessions`. Keep recovered drafts and unfinished work under `work/`. Before relying on a report, check what each session actually examined.
 
-If your output passes the host’s checks at the end of a turn, the host can end your session even if an independent report is missing. Wait until you have both reports and have finished your own examination before writing `output/assessment.json`.
-
 Run `commands.updates` as you begin. Read your messages and check recent publications for changes that could affect your judgment. To find work in progress, check both the board and `comprehensive_reviews`. Comprehensive reviews have no board entry.
 
 For each published argument you examine, run `view <element> --full` to see the written record, verdict and **proof version**. Read the Lean declaration with `view <element> --part source`. Check the version and verdict again after reading the evidence. A new argument can appear under the same name, and a later review can change the verdict without changing the proof.
@@ -47,6 +45,7 @@ The producer’s report may also name a request the runner refused to collect. C
 
 - For a producer’s submission, judge the part submitted. The `by` field names the session that submitted it. Work from the copy, even if a search returns a report from the parent task. The producer remains responsible for the rest of the investigation.
 - For `by: "operator"`, check cited originals and any prior parts the work relies on. Material that came directly from the user may have no earlier source in the instance.
+- For `role: "organizer"`, `by` names the organizer’s session. There’s no parent investigation. The report points to the evidence for the proposal.
 - For `role: "review"`, check every item in the repair request against the evidence and the candidate. A peer may have good grounds to dispute a proposed correction. If there’s a `repair_exception`, read it to find out which defect prompted this round.
 - For a reconciliation, including one combined with a repair, use the `reconciliation` field in `submission.json` to find `output/<reconciliation>/conflicts.json`. Where available, compare the original proposal with the versions from preparation and from the time of the reconciliation report. Check what has changed since then.
 
@@ -60,11 +59,11 @@ Form your own judgment before consulting the peer’s advisory reports under `wo
 
 #### If the frozen copy has changed
 
-If `commands.check` reports `candidate changed after review assignment`, first move any `output/assessment.json` back under `work/`. Keep it there until you’ve checked the coverage of all three readings and obtained any missing reports. Otherwise the host could accept the assessment as soon as the files match.
+If `commands.check` reports `candidate changed after review assignment`, inspect the lists `added`, `changed` and `missing` under `candidate` in the command output. Remove any files you introduced. Restore a changed or missing file from the peer’s `output/` only if the copy’s SHA-256 matches the value for that path in `task.candidate_hashes`. You’ll find those hashes in your `input.json`. The pack omits them.
 
-Inspect the lists `added`, `changed` and `missing` under `candidate` in the command output. Remove any files you introduced. Restore a changed or missing file from the peer’s `output/` only if the copy’s SHA-256 matches the value for that path in `task.candidate_hashes`. You’ll find those hashes in your `input.json`. The pack omits them.
+Run the check again because the lists can be truncated. The check compares the candidate before it reads your assessment, so it reports a fault in the assessment only once the files match.
 
-Run the check again because the lists can be truncated. The host checks the candidate before looking for your assessment, so you can expect a missing assessment error once the files match. If you can’t restore the exact files, leave the assessment unfinished. The runner can recover the candidate for another review or have a peer prepare it again.
+If you can’t restore the exact files, the review remains incomplete. When you [end work on this copy](../reference/tools.md#what-ends-the-session), the runner sets aside any assessment, keeps any index reports and restores the candidate for another review or has a peer prepare it again.
 
 Once the files match, check which versions you and each sub-reviewer examined. The file check can’t tell you what anyone read before the repair. Recheck any part of your judgment that may have relied on different material. Count an independent report only if you can establish that it covers the full assigned candidate. Follow [Obtain both independent reports](#obtain-both-independent-reports) to replace any report that falls short before submitting your assessment.
 
@@ -114,9 +113,11 @@ Compare each Lean declaration with the record and the mathematics the author int
 
 Check whether the hypotheses can hold together. Inconsistent hypotheses make an implication vacuously true. Look at the types Lean uses after coercion and check conventions at the boundaries, such as how subtraction works on natural numbers or where a sequence starts. Check what Lean inferred from notation, coercions and default arguments. If another instance could change a definition’s meaning, check that the author specified the intended one. When imports change, check the definitions in modules that inherit those imports too.
 
+Does the candidate preserve the meaning of the existing statements? The [`statement_reports`](../reference/lean.md#when-the-same-text-gets-a-different-statement-hash) in the frozen `prepared.json` can differ from those in `work/verify/outcome.json` if you verify against a later revision.
+
 For a proposed solution, check that the proof establishes the fixed root or its exact negation. Compare the Lean statement and definitions with the problem in words. If the runner reports a difference from the first commit, compare both revisions. If the words and Lean differ, give the operator a case that distinguishes the formulations and explain how the difference affects the result.
 
-For any other mismatch, give both versions in your reason for the element and explain the consequences. Judge the proof against the Lean statement. Confirm a written argument for the intended claim only if it also establishes the Lean proposition. A corrected statement needs a new name.
+For any other mismatch, give both versions and explain the consequences. Judge the proof against the Lean statement. Confirm a written argument for the intended claim only if it also establishes the Lean proposition. A corrected statement needs a new name.
 
 For a definition, test whether it denotes the intended object throughout its domain. Check known values and look for duplicates in the canon and the imported library. Use the search answers, the results of `list --about` for the underlying objects and the index to examine likely locations. If you find an equivalent definition, name it in your reason so others can establish the relationship.
 
@@ -129,6 +130,8 @@ For a statement offered without proof, explain what would follow from it and whe
 Check what justifies each essential step. Give a difficult argument time to become clear. Unfamiliar notation can obscure a sound inference just as a familiar method can make an unsupported step look routine. Be as careful in rejecting a proof as in confirming it.
 
 If the proof changes representations, establish the correspondence over the range it needs. For a cited theorem, open the source. Say what you read, what the source proves, how its objects correspond to those in the argument and why its hypotheses hold here.
+
+Review the citations and [bibliography entries](../reference/literature.md#the-bibliography) too, including background references. Does each citation lead to the passage that supports it? Do both new and published entries accurately identify the works and versions the texts under review cite?
 
 For a computation, check the inputs, arithmetic, range, code and actual output. Reproduce as much as you need to reach a judgment. Check the transcription of a table separately from any calculation that uses it. A table can establish a claim over the range it covers. Extending a pattern to other inputs requires an argument of its own.
 
@@ -153,7 +156,7 @@ If a table covers only some of the required cases and the proof gives no argumen
 
 An error in the explanation may leave the proof intact. If the argument relies on the disputed sentence, check it as you would any other step. If the error lies outside the argument and the proof is sound, give the correction and confirm the proof.
 
-For an addition or replacement, put the correction in the element’s `reason`. An edit to the record alone receives no element verdict, so explain the correction in feedback. In a comprehensive review, record it in the findings and feedback.
+In a comprehensive review, record the correction in the findings and feedback.
 
 ### Check complete Lean proofs yourself
 
@@ -203,7 +206,7 @@ Judge a computation by what it establishes and how it fits into the proof. How r
 
 ### What can enter the canon?
 
-Decide whether to publish the candidate as a whole. You can’t edit it or discard individual additions. You can, however, select the candidate for publication and decline a proposed replacement for an existing proof or a correction to a published bibliography entry. Decide separately which questions to admit or resolve.
+Decide whether to publish the candidate as a whole. You can’t edit it or discard individual additions. You can, however, select the candidate for publication and decline a proposed replacement for an existing proof. Decide separately which questions to admit or resolve.
 
 Publish useful work and make its limitations clear. A failed approach, an unconfirmed proof or a refuted assertion can still offer useful mathematics. A later peer may be able to repair a gap if readers can see where it is. Exclude the candidate when there’s nothing useful to preserve.
 
@@ -213,7 +216,7 @@ Inspect every proposed module and replacement declaration, even if you plan to d
 
 For each proposed replacement, check the current declaration and its record. A declaration ending in `sorry` may already have a written proof. If the proposed proof is the first under that name, the runner installs it with your verdict when it publishes that part of the candidate.
 
-If a proof already exists, compare the arguments and their records. A correction can matter even if the mathematical argument stays the same. For example, the revised Lean body may now name a lemma the written proof used all along.
+If a proof already exists, compare the arguments and their records. A correction can matter even if the argument stays the same. The revised Lean body may now name a lemma the written proof used all along. The peer can also revise just the written proof. When the `replace` entry in `change.json` omits `file`, the Lean text under review is the declaration as it stood in the canon at preparation.
 
 Prefer an improvement you can accept. A better proof may also deserve to replace a held proof even if it still needs work. If the proposed proof is wrong or offers no improvement, keep the existing one. Explain what your choice preserves or gives up.
 
@@ -225,14 +228,6 @@ For each replacement you select for publication, check `task.concern_targets`. F
 
 Report defects in the earlier proof whether or not the replacement can enter the canon. Identify the exact argument each finding would affect.
 
-### Should a corrected bibliography entry replace the published one?
-
-A candidate can correct a published bibliography entry under its existing key. The manifest lists each such key under `replace_bibliography`. If the corrected entry goes in, every citation of that key in the canon leads to it. That includes records whose `source` field names the key as the work that establishes their result.
-
-Compare the corrected entry with the published one. The frozen `prepared.json` gives the published entry under `bibliography_bases` as it stood at preparation. Check the current `canon/bibliography.bib` too, since another publication may have changed the entry. Confirm in a registry or in the work itself that both entries describe the same work and that each corrected detail is right. Search the records, approach entries and question accounts for the key to see which work and version the citing texts rely on.
-
-A correction that points existing citations to a different work or version changes what published texts claim. Such a work needs its own key. In your reason for each decision, say what you confirmed and what you couldn’t check. [Review output](../reference/review-output.md#corrected-bibliography-entries) explains how to record the decision.
-
 ### Will readers find and understand the results?
 
 Compare each record’s description and explanation with the declaration and its proof. Does the weight reflect the result’s role in the argument? If the formalization changes strategy, the written proof must reflect that change.
@@ -241,9 +236,9 @@ When a proof divides the problem into parts, explain in the element’s reason w
 
 If the argument reduces a difficult step to a stronger claim, explain what might make that claim easier to prove or why the original obstacle remains. Judge the correctness of the reduction separately from its usefulness.
 
-Read each new module description alongside the descriptions of neighboring modules and compare it with the module’s contents. Would a researcher who needed the result for a different purpose know to look here? Compare the purposes and results of the blind descent test with the standard in [Records](../reference/records.md). Even when the test passes for the chosen purposes, you still need to make that broader judgment.
+Read each new module description alongside the descriptions of neighboring modules and compare it with the module’s contents. Would a researcher who needed the result for a different purpose know to look here? Compare the [test results](../reference/change-format.md#the-blind-descent-test) with the purposes the peer chose and the standard in [Records](../reference/records.md#the-blind-descent-test).
 
-If a description failed to lead a reader to an element, explain the problem in feedback. Give the description, element and reader’s purpose in `index_reports`.
+If a researcher overlooked a particular element while browsing the index because of a description, explain the problem in feedback. Give the description, element and original purpose in [`index_reports`](../reference/review-output.md#reports-about-the-index).
 
 Check each approach entry and question account against its sources. Is this the method the researchers tried? Do the cited elements establish the results the text credits to them? Distinguish an obstacle the work demonstrated from a step nobody tried.
 
@@ -333,6 +328,8 @@ Compare both reports with your own examination. Check the evidence at its source
 
 After checking the whole assignment, weigh the benefit of a correction against the cost of a peer, an advisory examination and another full review. A missing argument that supports several results or a simplification that could settle a key premise may justify the cost. You can also keep a hold in place and leave a precise note for later work. Whatever you decide about a repair, include a warning wherever readers would otherwise be misled.
 
+Some corrections need no repair. For a published bibliography entry, use the [correction command](../reference/literature.md#correcting-a-published-entry). For a new entry in the frozen candidate or a record’s `## Literature` section, [address the organizer in feedback](../reference/review-output.md#corrections-for-the-organizer-or-operator). The organizer can act once the work is published.
+
 If a repair is worthwhile, gather everything that needs repair in one request. Give the location and grounds for each item. Include relevant defects outside the candidate. The peer checks your suggestions independently. Even a candidate you exclude can justify a repair.
 
 An initial review of either kind allows one ordinary round of repairs. If `task.repair_round` is positive, request another repair only for a serious outstanding defect, such as a missing essential argument or a false mathematical assertion. Judge the severity by the consequences in this case and explain why they warrant an exception. A further opportunity for improvement alone doesn’t justify another round.
@@ -345,6 +342,8 @@ Once you’ve examined the work and both reports, run `commands.updates` again b
 
 Preserve earlier findings with their evidence. If a proof changed, assess the new argument on its own evidence. Keep the old version number with any judgment on the earlier proof. Follow [Review output](../reference/review-output.md) to identify the exact proof for each withdrawal or restoration.
 
-While you can still act, alert affected sessions to changes in the evidence. Finish the feedback and any repair request, then write `output/assessment.json` last. Run `commands.check` and correct any errors. End the turn with the checked output.
+While you can still act, alert affected sessions to changes in the evidence. Finish the feedback, any repair request and `output/assessment.json`. Run `commands.check` and correct any errors.
 
-If you get another turn, revisit changes before resubmitting. Once your session ends, the review can wait in the publication queue, where you can no longer revise it. Researchers who use the result will need to check what the runner actually published.
+When the review is complete, follow [What ends the session](../reference/tools.md#what-ends-the-session). Check for changes again before you answer the runner.
+
+Once your session ends, the review can wait in the publication queue, where you can no longer revise it. Researchers who use the result will need to check what the runner actually published.

@@ -189,13 +189,13 @@ If two proofs need the same derivation and an element supplies the shared fact, 
 
 A paper can cite a work for background, take a result directly from it or prove a particular case by applying a more general theorem. Use the record to distinguish these uses.
 
-For a result taken directly from the literature, look for the bibliography key the record designates as its source. Cite that work in place of a proof, even if the library has its own proof. State the result in the form given by its element. Give the attribution and precise location supplied by the record. If the plan cites the result in running text, explain there what it says and where to find it.
+When the record designates a direct source for a result, cite that work by its bibliography key in place of a proof, even if the library has its own proof. State the result in the form given by its element. Give the attribution and precise location supplied by the record. If the plan cites the result in running text, explain there what it says and where to find it.
 
 A record may mention a work simply because it poses the problem. That gives the paper a reason to cite it for background even if the answer comes from elsewhere. Before attributing a result to a work, check what the record says was actually found there.
 
 In a proof by **specialisation**, the cited work gives a general theorem and the paper derives the particular result its readers need. For example, a formula for the coefficients of a series may give the required expansion once you choose a particular function.
 
-When the brief proposes such an application, check it against the record. Keep the statement in its particular form. In the proof, cite the general theorem at the specified location, give the data to substitute, verify its hypotheses and carry out the remaining argument. Do the same for a step absorbed into a longer proof.
+When the brief proposes a specialisation, check it against the current record. Keep the statement in its particular form. If the record supports the application, cite the general theorem in the proof with its location in the source, give the substitutions, verify each hypothesis and show how the particular result follows. For an absorbed step, give the argument at the point of use.
 
 Cite only works in the paper’s bibliography. Limit each attribution to what the record supports. Reading an abstract, locating a theorem and checking its proof establish different things. If the authors mention a claim only in a remark, identify it as a remark.
 
@@ -244,7 +244,7 @@ For a theorem, the command checks the proof under that exact name, just as it do
 
 Check the surviving draft statements and formulas against the current elements. Keep supported text in the form supplied, adjusting the wording only to fit the sentence. If the draft asks for more than the materials provide, follow the current elements. A request by itself establishes nothing.
 
-Check the current records and the section brief for the outcome of a source search. Cite a result in place of a proof when its record designates a direct source. If the brief proposes applying a more general theorem, check that the record supports the application, cite the theorem and show how the particular result follows.
+Look in the current records for the outcome of a source search. See [Results from the literature](#results-from-the-literature) for the distinction between a direct source and a proposed specialisation.
 
 ## Presenting the mathematics without the software
 
@@ -389,11 +389,13 @@ When TeX is available, the command typesets the paper and looks for lines extend
 
 Wide lines can remain in a finished PDF, especially in a heading or bibliography that the section editors can’t change.
 
-Each time the command runs the ordinary checks and typesets the manuscript, it allows up to three rounds of repairs. Editors can repair sections in parallel. The introduction editor also handles the abstract. An editor working on the manuscript as a whole handles problems that span sections and TeX errors whose cause may lie elsewhere.
+Repairs for failed machine checks, typesetting errors and wide lines share a limit of three rounds. The plan stays fixed during these repairs. Section editors can work in parallel, with the introduction editor also handling the abstract. An editor working on the whole manuscript handles problems that span sections and TeX errors whose cause may lie elsewhere.
 
-Repairs for these checks leave the plan fixed and count towards the same three-round limit. If editors later revise the manuscript in response to a reading or comparison, the command can repeat the checks with a fresh allowance of up to three rounds.
+If the editors leave all parts unchanged, repairs stop. The report gives each editor’s reasons alongside the problems assigned to that editor.
 
-If the command has to undo changes, it can check the restored manuscript without allowing further repairs. A persistent failure can end production before the remaining checks run.
+A revision prompted by a reading or comparison starts a fresh set of checks with up to three rounds of repairs. The command saves the parts before that revision and before each repair of wide lines.
+
+If machine checks or typesetting still fail, the command restores the last version it saved and checks it without further repairs. The pass ends if no working version can be restored. For a standalone paper, [continuing the run](../operator/paper.md#act-on-findings-after-a-finished-run) gives the editors a fresh allowance of repairs.
 
 ### Readings and comparisons
 
@@ -407,7 +409,7 @@ The command undoes any unsound edit and any changes linked to it through the fin
 
 #### Can a reader follow the paper on its own?
 
-A fresh reader describes the result and the argument and reports where the exposition fails. Each series allows up to three readings. It ends early if a reading is skipped or reports no findings.
+A fresh reader describes the result and the argument and reports where the exposition fails. Each series allows up to three readings. It ends early if a reading is skipped or reports no findings, or if the command undoes a repair and restores the text the reader just saw.
 
 If the first or second reading raises problems, section editors handle those confined to individual sections. An editor then checks the manuscript as a whole and compares the reader’s understanding with the research. This comparison takes place even if every reported problem went to a section editor. Findings from the third reading go to narrow repair.
 
@@ -415,13 +417,13 @@ If the first or second reading raises problems, section editors handle those con
 
 Each reader compares the manuscript with four articles. The series ends when two successive completed readings report no departures or after eight rounds. A skipped round counts towards the limit of eight but leaves the number of favourable readings unchanged. Any departure resets that count, even if an earlier reader reported the same problem.
 
-Departures in rounds one through seven go to ordinary repair. Departures in round eight go to narrow repair. If an ordinary repair changed a part, the command waits until the comparisons with published articles end before requesting another series of readings of the manuscript on its own.
+Departures in rounds one through seven go to ordinary repair. Departures in round eight go to narrow repair. If a change from an ordinary repair survives, readers return to the manuscript on its own after the comparisons end.
 
 Even if the eighth round is skipped or reports no departures, an earlier finding may still need attention. The last report of departures goes to the editor at the resolution stage if only one reading has confirmed the repair or if every round since that report was skipped.
 
 #### Do the numbered statements agree with their elements?
 
-Independent sessions compare the numbered statements in each section with their elements. They also check the citation details for results taken directly from the literature. If they report differences, the command requests repairs and a second comparison. If a part changes, readers first read the paper on its own again. Any remaining differences stay open.
+Independent sessions compare each section’s numbered statements with their elements and check direct citations. Differences go to the editors for repair. If the command restores the version just compared, the first verdicts stand. Otherwise, it requests a second comparison. A revised manuscript gets a fresh reading on its own before that comparison. Any remaining differences stay open.
 
 A change to a definition in one section can alter the meaning of a theorem in another without changing a word of the theorem. The command keeps a verdict only while the manuscript parts, plan and element records match the versions used for the comparison.
 
@@ -467,9 +469,9 @@ A `record_disagreement` describes a difference between the written record and th
 
 Check the proof separately, even for a statement marked `same`. Does the argument establish the full claim under the stated hypotheses, including any boundary cases?
 
-The `cited` field names the source the plan uses in place of a proof. For a numbered result the writers plan to prove by specialisation, look for `instance_of`.
+The `cited` field names the source the plan uses in place of a proof. For a numbered result, `instance_of` describes a specialisation proposed in the draft. The field `instance_of.key_cited` tells you whether the section containing the proof cites the proposed work. Another passage in the same section may account for the citation. Check the derivation in the proof itself.
 
-The `instances` list includes proposed applications from the draft, even for unnumbered elements. An application appears here only if both the element and the bibliography key remain in the materials. Check the actual citation and derivation in the manuscript. The paper may cite the right work in the right section for an entirely different reason.
+The separate `instances` list includes proposed applications even for unnumbered elements. An application appears here only if both the element and the bibliography key remain in the materials.
 
 Under `others`, distinguish the placement specified in the plan from the reader’s observations in `in_text`. Read the note even if `found` is true, since a partial match counts. If `in_text` is missing, there’s no observation. The placement check covers absorbed and cited elements. For a `not_stated` entry, follow `by` to the element used instead.
 

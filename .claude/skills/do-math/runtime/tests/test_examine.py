@@ -9,6 +9,7 @@ import sys
 import time
 import unittest
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from canon_tool import build_candidate
 from check import check_session
 from context import assemble
 import ending
@@ -82,6 +83,9 @@ class AdversarialTests(ExaminationCase):
         prompt = call['prompt']
         for text in ('the sum of the first n odd numbers is n * n', 'theorem root', (session / 'output').as_posix(),
                      '- change.json', 'The sum of odd numbers, Small.oddSum, and its step.', '`rests on`',
+                     'submissions from organizers and the operator', 'comparing the entire candidate with the original work.',
+                     'Open the sources the candidate cites.', 'Do the bibliography entries, new and published, '
+                     'identify the right work and version?',
                      '`list --uses <element>`', '`--deep`',
                      json.dumps(read_json(session / 'input.json')['commands']['canon'], ensure_ascii=False),
                      (session / 'context/reference/canon.md').as_posix(), 'Your report is your final message',
@@ -256,6 +260,22 @@ class AdversarialTests(ExaminationCase):
         self.assertIn(output, second['prompt'])
         self.assertIn('- questions/q0.md', second['prompt'])
         self.assertIn('second line of work', second['prompt'])
+        # The receipt lists the choices of the blind descent test for the descriptions the change carries alone.
+        self.assertIn('For descriptions in the change, `descent_reports` gives the purposes for which a reader '
+                      'missed the target and the items they chose at that level of the index.', second['prompt'])
+        self.assertIn('Each declaration in `statement_reports` has unchanged text but a new statement hash. '
+                      'Binder names alone can change the hash (`lean.md`). Under `relations`, the report lists '
+                      '`proves` and `refutes` pairs involving this declaration. A pair appears only if the old '
+                      'index marks it as confirmed and both declarations remain. `confirmed` gives Lean’s answer in this build.',
+                      second['prompt'])
+        self.assertNotIn('For each statement report in the receipt', second['prompt'])
+        self.assertNotIn('For a theorem the report says whether', second['prompt'])
+        sources = second['prompt'].index('Check every claim against its sources.')
+        coverage = second['prompt'].index('Compare the `q0` account’s coverage and emphasis')
+        literature = ('For a revised literature passage in a record or a new bibliography entry, open the source. '
+                      'Does the cited passage support the claim? Does the entry identify the right work and version?')
+        self.assertIn(literature, second['prompt'][sources:coverage])
+        self.assertEqual(second['prompt'].count(literature), 1)
         folder = session / 'work/examinations/1'
         self.assertEqual((folder / 'understanding.md').read_text(encoding='utf-8'), 'A stand-in report. 1\n')
         self.assertEqual((folder / 'report.md').read_text(encoding='utf-8'), 'A stand-in report. 2\n')
@@ -339,7 +359,11 @@ class AdversarialTests(ExaminationCase):
 
 
     def test_a_peer_cannot_end_before_its_examination(self):
+        # The host puts the output to the transport check when the peer decides to end (ending.own_ending). The
+        # candidate is prepared, so the one thing the check still asks for is the report of the examination.
         session = self.session('peer')
+        write_json(session / 'output/prepared.json', build_candidate(
+            self.instance, session.name, session / 'output', session / 'work/prepare', 64, None, 'peer'))
         turn = session / 'turns/0001'
         turn.mkdir(parents=True)
         state = {'request': {'id': 'r1', 'round': 1, 'previous_error': None}}
@@ -351,7 +375,7 @@ class AdversarialTests(ExaminationCase):
 
         decision, problem = decide()
         self.assertIsNone(decision)
-        self.assertEqual(problem, 'The session cannot end yet: ' + MANDATE_FAULT + '.')
+        self.assertEqual(problem, ending.CHECK_FAULT.format(fault=MANDATE_FAULT))
         self.assertEqual(read_json(turn / 'decision-check.json'), {'decision': None, 'error': problem})
         self.assertEqual(self.examine(session)[0], 0)
         decision, problem = decide()
@@ -472,12 +496,20 @@ class SubreviewTests(ExaminationCase):
         self.assertNotIn('examine', read_json(session / 'input.json')['commands'])
         folder = session / 'work/sol'
         self.script({'refuse': 'usage_limit', 'times': 1})
+        # A new sub-review is given its effort, as it is given its model: the review's own effort is not taken.
         code, result = self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--folder', folder,
                                       '--brief', self.brief())
+        self.assertEqual((code, result['error']), (1, (
+            'Supply --effort with the effort that this model’s official report requires. '
+            'context/reference/examinations.md gives it for each model.')))
+        self.assertEqual((self.calls(), folder.exists()), ([], False))
+        code, result = self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--effort', 'medium',
+                                      '--folder', folder, '--brief', self.brief())
         # No other model is tried in its place.
-        self.assertEqual((code, [(t['model'], t['status']) for t in result['tried']]),
-                         (1, [('codex/gpt-6.2-sol', 'unavailable')]))
-        # The same command, given again, starts it again on the same model.
+        self.assertEqual((code, [(t['model'], t['effort'], t['status']) for t in result['tried']]),
+                         (1, [('codex/gpt-6.2-sol', 'medium', 'unavailable')]))
+        # The same command, given again, starts it again on the same model. Continued in its folder, it needs
+        # no effort and keeps the one it began with.
         code, result = self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--folder', folder)
         self.assertEqual(code, 0, result)
         self.assertEqual(result['report'], (folder / 'report.md').as_posix())
@@ -485,8 +517,8 @@ class SubreviewTests(ExaminationCase):
         self.assertEqual([(c['model'], c['resumed']) for c in calls], [('gpt-6.2-sol', False)] * 2)
         self.assertIn('Examine the candidate. The commands are in the briefing.', calls[1]['prompt'])
         self.assertIn(folder.as_posix(), calls[1]['prompt'])
-        # The effort is the review's own, from launch.json.
-        self.assertEqual(read_json(folder / 'examination.json')['choices'][0]['effort'], 'xhigh')
+        self.assertEqual(read_json(folder / 'examination.json')['choices'][0]['effort'], 'medium')
+        self.assertEqual(result['examiner'], {'model': 'codex/gpt-6.2-sol', 'effort': 'medium'})
         self.assertEqual({line['purpose'] for line in self.usage(session)}, {'subreview'})
         # A completed sub-review is printed again, and a different briefing needs a new folder.
         self.assertEqual(self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--folder', folder)[1]['ok'], True)
@@ -501,7 +533,7 @@ class SubreviewTests(ExaminationCase):
 
         session = self.session('review', task={'kind': 'comprehensive'})
         folder = session / 'work/sol'
-        args = ('--model', SOL['model'], '--folder', folder, '--brief', self.brief())
+        args = ('--model', SOL['model'], '--effort', SOL['effort'], '--folder', folder, '--brief', self.brief())
         self.script({'exit': 3, 'times': 1})
         self.assertEqual(self.subreview(session, *args)[0], 1)
         stale = examine.load(folder)
@@ -514,13 +546,16 @@ class SubreviewTests(ExaminationCase):
 
     def test_only_the_roles_that_have_the_command_give_it(self):
         peer = self.session('peer', 'speer')
-        code, result = self.subreview(peer, '--model', 'codex/gpt-6.2-sol', '--folder', peer / 'work/x',
-                                      '--brief', self.brief())
+        # A request complete in every other way: the role alone is what refuses it.
+        code, result = self.subreview(peer, '--model', 'codex/gpt-6.2-sol', '--effort', 'medium',
+                                      '--folder', peer / 'work/x', '--brief', self.brief())
         self.assertEqual(code, 1)
+        self.assertIn('This command is unavailable to the peer role. Only a lead reviewer can request official '
+                      'sub-reviews.', result['error'])
         review = self.session('review', 'sreview', task={'kind': 'comprehensive'})
         self.assertEqual(self.examine(review)[0], 1)
-        code, result = self.subreview(review, '--model', 'codex/gpt-6.2-sol', '--folder', self.root / 'outside',
-                                      '--brief', self.brief())
+        code, result = self.subreview(review, '--model', 'codex/gpt-6.2-sol', '--effort', 'medium',
+                                      '--folder', self.root / 'outside', '--brief', self.brief())
         self.assertEqual(code, 1)
         self.assertIn('under', result['error'])
         self.assertEqual(self.calls(), [])

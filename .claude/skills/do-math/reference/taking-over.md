@@ -37,17 +37,17 @@ Keep copies from retries under `work/`, separate from the handover. Both lists c
 
 ## Make your working copy
 
-Where you put recovered files depends on your role. For reviewers and organizers, the host checks `output/` whenever a turn ends normally. It can also check when a Claude response reaches its output limit. Your session can end as soon as the files pass, even on your first turn.
-
 * **Producers and peers** start with their own empty `output/`. Producers carry over the report, notebook and results. Peers carry over the candidate.
-* **Reviewers** keep the assessment, feedback and any `repairs/` together in a folder under `work/`. A review can pass the file check even if you’re missing one of the two independent reports.
-* **Organizers** keep the decision and any proposed change together in a folder under `work/`. If an earlier examination is on record, the decision can pass before you’ve addressed the findings.
+* **Reviewers** keep the assessment, feedback and any `repairs/` together in a folder under `work/`.
+* **Organizers** keep the decision and any proposed change together in a folder under `work/`.
 
 ### Recover the output
 
 Copy the contents of the last session’s `output/` into your working copy. Whenever you copy output, omit the top-level `outcome.json` and `end-decision.json`. Those files belong to the session that wrote them.
 
-**As a peer**, also leave `prepared.json` and `descriptions/tests.json` in the earlier session’s folder. Consult them there. Keep `descriptions/purposes.json` with the candidate if present. If a resumed turn is interrupted, an inherited preparation receipt could send the candidate to review while you’re still checking it. Generate your own receipts when you reach [Preparing and submitting the output](#preparing-and-submitting-the-output).
+**As a peer**, also leave `prepared.json` in the earlier session’s folder and consult it there. If a resumed turn is interrupted, an inherited preparation receipt could send the candidate to review while you’re still checking it. Generate your own receipt when you reach [Preparing and submitting the output](#preparing-and-submitting-the-output).
+
+**Peers and organizers** keep `descriptions/purposes.json` and `descriptions/tests.json` with the proposed change if present.
 
 If the report came from an earlier folder, work backward through `continues`, stopping after you’ve checked the folder that supplied the report. From each `output/`, add only files your copy still lacks. Keep track of those files so you can check later whether they still belong. If versions differ, keep the later session’s version for now and investigate the difference.
 
@@ -141,7 +141,7 @@ Classify each discrepancy using one of the four categories below.
 | `missing` | The handover neither includes nor identifies the item. |
 | `incomplete` | The handover omits a detail, such as a hypothesis or the reason an approach stopped, without saying where to find it. An account of an unfinished argument is also incomplete if it omits the reasoning needed to continue. |
 | `conflict` | The accounts disagree and the handover doesn’t identify the earlier account as mistaken. |
-| `file` | A file in the earlier `output/` has no matching relative path in the working copy. Exclude the top-level `outcome.json` and `end-decision.json`. For a peer’s output, also exclude `prepared.json` and `descriptions/tests.json`. |
+| `file` | A file in the earlier `output/` has no matching relative path in the working copy. Exclude the top-level `outcome.json` and `end-decision.json`. For a peer’s output, also exclude `prepared.json`. |
 
 For an established result, the handover can state the claim with its hypotheses, explain how far it was checked and point to the proof.
 
@@ -165,7 +165,7 @@ Use a command to copy the cited passages exactly. Include the source folder, fil
 
 Review both the files reported under `file` and those you’ve already added from older folders. A later session may have deliberately removed a file or replaced it under another name. Use the later work and the comparison findings to decide whether each file still belongs.
 
-In your working copy, keep or restore only the files you need. Producers and peers use `output/`. Producers keep the inherited notebook intact. Reviewers and organizers use the folder under `work/`, even if a recovered file looks ready to submit. Whatever your role, keep recovered notes and scratch files under `work/`.
+In your [working copy](#make-your-working-copy), keep or restore only the files you need. Keep recovered notes and scratch files under `work/`.
 
 Resolve each conflict using the evidence, or explain what remains uncertain and what would settle it. In your report or selection notes, explain where each item stands and why you set any items aside. Preserve those explanations in later handovers so the same discrepancy doesn’t keep coming back.
 
@@ -233,16 +233,14 @@ Leave older files intact and carry over just the passages needed to continue. Fo
 
 Check for updates before submitting your work, including after any preparation or assessment. Compare any intervening publication with the sources you used. A proposal that was ready when the earlier session ended may rely on a proof the runner has since deferred. Check what entered the canon and what’s still with another peer. Make any necessary corrections while you can still revise your work.
 
-**As a reviewer**, finish your own examination and check both independent reports against the evidence. Once the review is ready, put your feedback in `output/` along with only the repairs you intend to request. If you want no repair, omit the entire `repairs/` folder. Write `output/assessment.json` last, following [Review output](review-output.md).
+**As a reviewer**, finish your own examination and check both independent reports against the evidence. Once the review is ready, put your feedback in `output/` along with only the repairs you intend to request. If you want no repair, omit the entire `repairs/` folder. Write `output/assessment.json` following [Review output](review-output.md).
 
-**As an organizer**, check the inherited work against the current canon and address earlier findings in your working copy. Once the proposal is substantially complete, put only the intended files in `output/`.
+**As an organizer**, check the inherited work against the current canon and address earlier findings in your working copy. When the proposal is substantially complete, put only the intended files in `output/`. Leave the earlier `prepared.json` under `work/`.
 
-If you propose a change, put `change.json` and the files it needs there before writing `organization.json`. If an earlier organizer completed the examination, the host can accept a decision on its own. Leave earlier test and preparation receipts in the working copy.
+**As a peer or organizer**, check which module lines and folder descriptions the [test results](change-format.md#the-blind-descent-test) still cover. Run `commands.prepare` for every change in `output/`. A decision alone needs no preparation.
 
-**As a peer or organizer**, run `descent-test` in your own session if your change includes module or folder descriptions. Prepare every change in `output/` with `commands.prepare`. An organizer submitting only `organization.json` skips preparation.
+If an advisory examination is still due, run `commands.examine` on the substantially complete output. This applies even when an organizer submits only `organization.json`. Keep the files unchanged while the examiner works. Follow [Examinations](examinations.md) to address the findings. After edits, see [The candidate change](change-format.md) or [Organizer output](organizer-output.md) for which checks to repeat.
 
-If an advisory examination is still due, run `commands.examine` on the substantially complete output. This applies even when an organizer submits only `organization.json`. Keep the files unchanged while the examiner works. Follow [Examinations](examinations.md) to address the findings. After edits, follow [The candidate change](change-format.md) or [Organizer output](organizer-output.md) to repeat tests and preparation.
-
-When you’re ready to finish, run `commands.check` on the files you intend to submit, correct any errors and check again. As a producer or peer, follow [Retained work](retained-work.md) to answer any request for an end decision. As a reviewer or organizer, end the turn with your completed output.
+When you’re ready to finish, run `commands.check` on the files you intend to submit, correct any errors and check again. Follow [What ends the session](tools.md#what-ends-the-session) to answer the runner. An attempt or exploration that [ends before research starts](retained-work.md#ending-before-research-starts) follows that procedure instead.
 
 If the runner warns that the conversation is nearly full and you need a successor, follow the warning’s instructions to hand over the unfinished task. Any role can hand over before the output passes.

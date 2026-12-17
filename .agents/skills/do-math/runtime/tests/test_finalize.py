@@ -38,6 +38,8 @@ from support import (CHALLENGE, DEFS, ROOT, InstanceCase, fixture_settings, kept
                      template, theorem)
 
 INSTALLED = THIS.parents[2]
+MATCH_HASH_WORDS = ('For `match_hash`, Lean numbers universe parameters in declaration order and pairs their count '
+                    'with the statement’s 32-bit term hash. The hash ignores binder names and whether arguments are implicit.')
 ROOT_STATEMENT = '(n : Nat) : oddSum n = n * n'
 # The statement has a binder without a name, which Lean names after the module that holds the statement.
 STEP = module_text(theorem('sq_step', '(n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + (2 * n + 1)', proof='rfl'))
@@ -693,7 +695,18 @@ class LibraryCheckTests(FinalizeCase):
         check = lambda changed, given=records, wanted=hash_: package.index_problems(changed, 'Small.root', wanted, allowed, given)
         self.assertEqual(check(index), [])
         self.assertEqual(package.index_problems(index, 'Small.root', hash_, allowed), [])
-        self.assertIn('not the statement that was posed', check(index, wanted='another')[0])
+        # A generated binder name alone can change the statement hash. The required value precedes
+        # the separate match_hash comparison.
+        differing = check(index, wanted='another')[0]
+        self.assertEqual(differing, f'the statement hash of the root Small.root is {hash_}. The package must prove the '
+                                    'root as posed, with the recorded `statement_hash` another. This hash covers Lean’s '
+                                    'internal type string, including binder names, and the universe parameter count.')
+        # With the root's second hash as the research has it, the report says whether that one differs too.
+        match = index['entries']['Small.root']['match_hash']
+        for posed, words in ((match, 'agrees with'), ('another', 'differs from')):
+            found = package.index_problems(index, 'Small.root', 'another', allowed, posed_match=posed)[0]
+            self.assertEqual(found, f'{differing} {MATCH_HASH_WORDS} The root’s `match_hash` {words} the one in '
+                                    'the research index.')
 
         def with_entry(name, **changes):
             copy = json.loads(json.dumps(index))
@@ -733,12 +746,8 @@ class LibraryCheckTests(FinalizeCase):
         self.assertTrue(any('Lean did not confirm' in problem for problem in check(index, claim)))
 
     def test_a_definition_under_the_statement_of_the_root_is_compared_where_the_main_theorem_is_another_theorem(self):
-        # A library is held to the root's statement by the identity of Lean's term, which names the definitions under
-        # the statement and does not hold their bodies, and to the bytes of the definition modules. A definition under
-        # the root's statement that stands in the root's own module is held by neither, and the comparison of the main
-        # theorem reaches it only where that theorem names it as well. The index is the research's with such a
-        # definition entered by hand: `Small.goal`, which the statement of the root names and that of
-        # `Small.helper_zero`, taken here for the main theorem, does not.
+        # A definition in the root's own module can change without changing the root's statement hash
+        # or any definition module. The root depends on Small.goal, but the main theorem here does not.
         run = finalize.Run(self.instance, 'odd', finalize.default_config())
         run.root, run.state = 'Small.root', {'main': 'Small.helper_zero'}
         before = canon.read_index(self.instance / 'canon' / 'index.json')
@@ -750,12 +759,73 @@ class LibraryCheckTests(FinalizeCase):
         after['entries']['Small.goal']['source_sha'] = 'another body'
         self.assertEqual(run.main_changed(before, after), [])
         self.assertEqual(run.root_changed(before, after), [
-            'This step changed the statement or definitions of the root Small.root: the text defining Small.goal '
-            'differs from the version in the library before this step'])
+            'In the check of the root Small.root against the library before this step, the text defining Small.goal '
+            'differs. The package proves the root as it was posed.'])
         # Where the root is the main theorem, the comparison of the main theorem is the one of the root.
         run.state = {'main': 'Small.root'}
         self.assertEqual(run.root_changed(before, after), [])
         self.assertEqual(len(run.main_changed(before, after)), 1)
+        # A theorem under the comparison whose statement hash differs is reported with what the index holds of its
+        # second hash, which leaves binder names out: the same where the theorem only moved to another module and
+        # Lean named a binder of its statement after that module, another where the statement is another term.
+        run.state = {'main': 'Small.sq_step'}
+        moved = json.loads(json.dumps(before))
+        moved['entries']['Small.sq_step'].update(statement_hash='the hash in another module', module='Small.Other')
+        found, = run.main_changed(before, moved)
+        self.assertEqual(found, 'In the check of the main theorem Small.sq_step against the library before this step, '
+                                f'the statement hash of Small.sq_step differs. {MATCH_HASH_WORDS} '
+                                '`match_hash` is the same in both libraries for Small.sq_step. The package '
+                                'describes the main theorem as stated at selection.')
+        moved['entries']['Small.sq_step']['match_hash'] = 'another term'
+        self.assertIn(f'{MATCH_HASH_WORDS} `match_hash` differs for Small.sq_step. The package',
+                      run.main_changed(before, moved)[0])
+        del moved['entries']['Small.sq_step']['match_hash']
+        for left, right in ((before, moved), (moved, before)):
+            self.assertIn(f'{MATCH_HASH_WORDS} No `match_hash` comparison is available for Small.sq_step. The package',
+                          run.main_changed(left, right)[0])
+        # The selection compares the main theorem of a derivation with the research library (read_decision), and
+        # says the same of it.
+        moved['entries']['Small.sq_step']['match_hash'] = before['entries']['Small.sq_step'].get('match_hash')
+        why = 'The package describes the main theorem as the research library states it.'
+        found, = run.statement_found(before, moved, 'the main theorem Small.sq_step', 'Small.sq_step', why,
+                                     'the research library')
+        self.assertEqual(found, 'In the check of the main theorem Small.sq_step against the research library, '
+                                f'the statement hash of Small.sq_step differs. {MATCH_HASH_WORDS} '
+                                f'`match_hash` is the same in both libraries for Small.sq_step. {why}')
+        # The index keeps that hash for theorems only, so a definition is reported by its statement hash alone.
+        run.root, run.state = 'Small.root', {'main': 'Small.helper_zero'}
+        typed = json.loads(json.dumps(before))
+        typed['entries']['Small.goal']['statement_hash'] = 'another type'
+        found, = run.root_changed(before, typed)
+        self.assertEqual(found, 'In the check of the root Small.root against the library before this step, '
+                                'the statement hash of Small.goal differs. The package proves the root as it was posed.')
+        typed['entries']['Small.oddSum']['source_sha'] = 'another definition'
+        found, = run.root_changed(before, typed)
+        self.assertEqual(found.count('the library before this step'), 1)
+        self.assertIn('the statement hash of Small.goal differs; the text defining Small.oddSum differs.', found)
+
+    def test_the_claims_of_the_records_are_asked_about_under_the_names_that_an_arrangement_gives(self):
+        # The arrangement can rename a declaration. Lean is asked whether a record's claim to prove or refute another
+        # declaration holds in the returned library, which has the new names: asked under the old ones, a claim about
+        # a renamed declaration would not be confirmed, and the record would be told to drop a relation that holds.
+        records = package.read_records(self.instance / 'canon' / 'records')
+        records['Small/helper_zero'] = {**records['Small/helper_zero'],
+                                        'meta': {**records['Small/helper_zero']['meta'], 'proves': 'Small.simp_one'}}
+        records['Small/twice_zero'] = {**records['Small/twice_zero'],
+                                       'meta': {**records['Small/twice_zero']['meta'], 'refutes': 'Small.stray'}}
+        unreadable = canon.CanonError('records/Small/named_four.md cannot be read')
+        records['Small/named_four'] = unreadable
+        self.assertEqual(canon.required_pairs({path: record for path, record in records.items() if record is not unreadable}),
+                         [('same', 'Small.helper_zero', 'Small.simp_one'), ('negation', 'Small.twice_zero', 'Small.stray')])
+        renamed = package.renamed_records(records, {'Small.simp_one': 'Small.first_odd', 'Small.helper_zero': 'Small.empty_sum'},
+                                          ['Small.unused_two'])
+        self.assertEqual(set(records) - set(renamed), {'Small/helper_zero', 'Small/simp_one', 'Small/unused_two'})
+        self.assertEqual(set(renamed) - set(records), {'Small/empty_sum', 'Small/first_odd'})
+        self.assertIs(renamed['Small/named_four'], unreadable)
+        self.assertEqual(canon.required_pairs({path: record for path, record in renamed.items() if record is not unreadable}),
+                         [('same', 'Small.empty_sum', 'Small.first_odd'), ('negation', 'Small.twice_zero', 'Small.stray')])
+        self.assertEqual(records['Small/helper_zero']['meta']['proves'], 'Small.simp_one')  # the records given are left as they are
+        self.assertEqual(package.renamed_records(records, {}, []), records)
 
     def test_what_a_part_returns_is_held_to_the_modules_it_may_change(self):
         # A part returns files under lean/ and names in its report the files it deleted. Each is a module that the
@@ -2983,6 +3053,8 @@ class RunTests(FinalizeCase):
                       'The `instances` list records proposed applications of general theorems. '
                       'The following declarations are marked for citation: `Small.sq_step`. '
                       'The library proves the corresponding statements in Lean.', readme)
+        self.assertIn('look under `instance_of` for the source and passage. Its `key_cited` field says whether the '
+                      'section containing the proof cites that source. The separate `instances` list', readme)
         self.assertIn('Open the downloaded HTML file in a browser.', readme)
         self.assertIn('The program used the research repository’s first commit to identify the module that '
                       'stated `Small.root`. It followed that module’s direct and indirect imports within `Small`. '
@@ -3352,12 +3424,12 @@ class RunTests(FinalizeCase):
         self.assertEqual((merged / 'Root.lean').read_text(encoding='utf-8'), joined)
 
     def test_a_part_and_an_arrangement_that_change_the_main_theorem_or_do_without_it_are_not_accepted(self):
-        # The package describes the result in the words that the selection wrote of the main theorem as it stood, and
-        # presents the root as proved from that theorem. A part that states the theorem otherwise is accepted on its
-        # build, since what uses the theorem still compiles. So is a part that gives the root a proof without the
+        # The package describes the main theorem as stated at selection, and
+        # presents the root as proved from that theorem. A part that states the theorem otherwise passes its
+        # build, since what uses the theorem still compiles. So does a part that gives the root a proof without the
         # theorem, which stays in the library and states what it stated. An arrangement that does both builds as well.
-        # The merge and the arrangement compare the theorem with the one before and follow what the proofs name from
-        # the root.
+        # Each part and the arrangement are compared with the theorem as it stood before, and what the proofs name is
+        # followed from the root.
         weaker = STEP.replace('oddSum (n + 1) = oddSum n + (2 * n + 1)', 'oddSum n < oddSum (n + 1) + 1')
         self.assertNotEqual(weaker, STEP)
         apart = module_text(theorem('root', ROOT_STATEMENT, uses=['helper_zero', 'twice_zero'], proof='rfl',
@@ -3374,19 +3446,23 @@ class RunTests(FinalizeCase):
         with patch('finalize.Run.records', side_effect=paper.Stop('halted for the test')):
             self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
         self.assertIn('The run stopped at the step `2.5-records`', (self.work / 'report.md').read_text(encoding='utf-8'))
-        # Both parts were accepted on their builds. The merged library does not pass with them, so they are added one
-        # at a time, and each is discarded for its own reason.
-        self.assertEqual(read_json(self.work / 'lib' / '3-parts' / 'parts.json'), {'accepted': ['core', 'aux'], 'discarded': []})
-        self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': [], 'discarded': ['core', 'aux']})
+        # Each part is held to the comparison that the merge makes when its session returns it, so the session is told
+        # what was found. The second session of each part returns the same files, and the part is discarded with that
+        # reason: nothing of either reaches the merge.
+        self.assertEqual(read_json(self.work / 'lib' / '3-parts' / 'parts.json'), {'accepted': [], 'discarded': ['core', 'aux']})
+        self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': [], 'discarded': []})
         without = ('The revised proof of Small.root no longer depends on the main theorem Small.sq_step. '
                    'The package requires a proof that uses it.')
-        changed = ('This step changed the statement or definitions of the main theorem Small.sq_step. '
-                   'The package describes the original result. Restore the statement and the definitions '
-                   'it depends on. Differences: the statement of Small.sq_step differs from the one in '
-                   'the library before this step')
+        changed = ('In the check of the main theorem Small.sq_step against the library before this step, '
+                   f'the statement hash of Small.sq_step differs. {MATCH_HASH_WORDS} `match_hash` differs for '
+                   'Small.sq_step. The package describes the main theorem as stated at selection.')
+        decisions = self.decisions()
         for part, reason in (('core', without), ('aux', changed)):
-            self.assertIn(f'The program discarded part {part} because the merged library failed this check: {reason}',
-                          self.decisions())
+            first, second = [call for call in self.calls('simplify') if call['section'] == part]
+            self.assertTrue(reason not in first['prompt'] and reason in second['prompt'], second['prompt'])
+            self.assertIn(f'## Step 3: the simplification of the part {part}\n\nThe program discarded the proposed edits and '
+                          f'kept the previous files. No usable output for simplify ({part}) after 2 attempts.', decisions)
+            self.assertIn(reason, decisions)
         # The first arrangement went back to a second session, which was told both.
         first, second = self.calls('arrange')
         for reason in (without, changed):
@@ -3409,7 +3485,7 @@ class RunTests(FinalizeCase):
         for name in ('root', 'helper_zero'):
             self.assertEqual((records / (name + '.md')).read_bytes(), (before / (name + '.md')).read_bytes())
 
-    def test_a_last_change_that_changes_what_the_main_theorem_states_is_discarded_when_the_fold_back_is_merged(self):
+    def test_a_last_change_that_changes_what_the_main_theorem_states_goes_back_to_its_session_and_is_discarded(self):
         self.from_the_records()
         plan = script()
         plan['foldback'][0]['output/lean/Small/Step.lean'] = plan['foldback'][0]['output/lean/Small/Step.lean'].replace(
@@ -3418,11 +3494,17 @@ class RunTests(FinalizeCase):
             self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
         folded = self.work / 'lib' / '6-folded'
         outcome = read_json(folded / 'foldback.json')
-        self.assertEqual((outcome['merged'], outcome['discarded']), ([], ['Small']))
+        self.assertEqual((outcome['merged'], outcome['discarded']), ([], []))
         self.assertEqual((folded / 'lean' / 'Small' / 'Step.lean').read_text(encoding='utf-8'), STEP)
+        # The session was told what the comparison found, and a second session returned the same change.
+        found = ('In the check of the main theorem Small.sq_step against the library before this step, '
+                 'the statement hash of Small.sq_step differs.')
+        first, second = self.calls('foldback')
+        self.assertTrue(found not in first['prompt'] and found in second['prompt'], second['prompt'])
         decisions = self.decisions()
-        self.assertIn('The program discarded part Small because the merged library failed this check: This step changed '
-                      'the statement or definitions of the main theorem Small.sq_step.', decisions)
+        self.assertIn('## Step 6: the fold-back of the part Small\n\nThe program discarded the proposed edits and kept the '
+                      'previous files. No usable output for foldback (Small) after 2 attempts.', decisions)
+        self.assertIn(found, decisions)
         self.assertIn('g1 (draft, `Small.sq_step`): not closed. '
                       'The program discarded the edits to this part and kept the previous files.',
                       decisions)
@@ -3807,8 +3889,11 @@ class RunTests(FinalizeCase):
         project, entry, helper = self.lake_with_helper('v4.99.0', 'module\npublic def bound := 1\n')
         self.configure(lean={'cwd': str(project), 'env': {'DO_MATH_TEST_LAKE': 'given'},
                              'allowed_axioms': ['propext', 'Classical.choice', 'Quot.sound', 'Lean.ofReduceBool']})
-        lean = self.halted_after_the_freeze(plan, lake={'needs_variable': 'DO_MATH_TEST_LAKE',
-                                                        'axioms': {'Small.root': ['propext', 'Lean.ofReduceBool']}})
+        with patch('package.renamed_records', wraps=package.renamed_records) as renamed:
+            lean = self.halted_after_the_freeze(plan, lake={'needs_variable': 'DO_MATH_TEST_LAKE',
+                                                            'axioms': {'Small.root': ['propext', 'Lean.ofReduceBool']}})
+        # The library of the arrangement that was accepted was asked about the claims of the records under its names.
+        self.assertEqual(renamed.call_args.args[1:], ({'Small.simp_one': 'Small.first_odd'}, ['Small.unused_two']))
         # The package takes its toolchain, its `[[require]]` blocks and its packages from that project. Its manifest
         # names the packages folder of the published layout, and the one Lake build of the freeze was made on a copy
         # whose manifest names the folder in which the project already holds the packages, so that Lake fetches nothing.
@@ -4806,7 +4891,8 @@ class SelectionTests(FinalizeCase):
                                  {'output/decision.json': decision(options=options[:1])}])
         self.assertEqual(self.stopped_at_the_take(plan), 2)
         second = self.calls('selection')[1]['prompt']
-        self.assertIn('the root does not have the statement that was posed', second)
+        self.assertIn('its derivation is not accepted: the statement hash of the root Small.root is ', second)
+        self.assertIn('The root’s `match_hash` differs from the one in the research index.', second)
         self.assertIn("Option c: to keep the existing proof, the root declaration itself must have a complete proof "
                       "using only the allowed axioms and relying on Small.unused_two.", second)
         self.assertIn('The chosen option is ineligible. Eligible options: a', second)

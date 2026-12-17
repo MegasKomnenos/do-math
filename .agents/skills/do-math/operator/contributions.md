@@ -8,6 +8,7 @@ The user can set conditions on the research and contribute mathematics of their 
 | Lift a condition | [Decide whether later readers need its history](#lift-a-condition) and notify affected sessions. |
 | Reach one current researcher | [Send a message](#message-a-current-session) to that session. |
 | Check a published argument | [Request a comprehensive review](../reference/operations.md#follow-a-request-to-its-effect) of the affected declarations. Submit any proposed correction separately with its evidence. |
+| Correct a published bibliography entry | [Replace the entry](#correct-a-published-bibliography-entry) yourself with the canon command. |
 | Have mathematics developed and reviewed | [Submit it to a peer](#submit-mathematics-for-review). Use [ordered intake](#bring-in-a-development-in-order) when research should wait. |
 | Invite exploration or make existing work easier to find | Publish [questions](#place-a-question-for-explorers) or [index descriptions](#publish-index-descriptions) directly. Neither action gives a verdict on a claim. |
 
@@ -104,6 +105,8 @@ In either case, [message current sessions](#message-a-current-session) that stil
 ## Coordinate work on a publication
 
 Before preparing a submission, question or index description, examine the relevant mathematics in the canon and find out who is working on related changes. Revisit the board, jobs and recent publications as you work and once more before submitting.
+
+In `state.pipelines`, look for `submission` pipelines with `submission.role` set to `organizer`. The field `submission.by` names the organizer’s session. Each pipeline’s `producer` ID identifies the copy in `sessions/<producer>/output/`.
 
 If another researcher could help resolve a conflict or use evidence you have, [message that session](#message-a-current-session) while they can still act. Identify the affected passage or declaration, the version you read and where to check the evidence. Leave the reviewer and sub-reviewers free to judge independently.
 
@@ -221,6 +224,21 @@ If unassigned parts still show `waiting` after collection, check the flag and an
 
 For a replacement, compare both sets of assignments and address any overlap before lifting a stop. [Contact the peers involved](#message-a-current-session) if they need to know which version is current.
 
+## Correct a published bibliography entry
+
+A correction to `canon/bibliography.bib` takes effect immediately. Before replacing an entry, [check which work and version the citations rely on](../reference/literature.md#correcting-a-published-entry).
+
+Use the instance folder in place of a researcher’s session folder. The first command prints the entry and its hash. Save the complete corrected entry outside the instance. Set `$entry` to that file’s path and `$hash` to the hash you read, then run the second command.
+
+```powershell
+python "$skill/runtime/canon_tool.py" bibliography $instance Example2003
+python "$skill/runtime/canon_tool.py" bibliography $instance Example2003 --sha256 $hash --replacement $entry
+```
+
+Check `replaced` in the response. There’s no request to follow and no separate commit. Tell the user what you changed and where you confirmed it.
+
+To propose your own correction to a record’s account of a source, [send the revised text to a peer](#submit-mathematics-for-review).
+
 ## Place a question for explorers
 
 A question gives successive explorers a common starting point. You can ask for a definite answer or invite them to study an important feature of the problem, such as a pattern in the examples or a step where several proofs fail. Leave room for unexpected connections. An exploration can yield a useful insight while the question stays open.
@@ -258,7 +276,7 @@ A competing publication can take an ID and cause the runner to refuse the entire
 
 ## Publish index descriptions
 
-Researchers browsing the index need to decide which folder or module to open. Describe the mathematics in each one, then test whether a reader looking for a particular result chooses the right place. Keep the evidence from those tests. The runner can publish descriptions without checking the test results.
+Researchers browsing the index need to decide which folder or module to open. Describe the mathematics in each one, then test whether a reader looking for a particular result chooses the right place. Keep the evidence from those tests. The runner can publish descriptions without test results.
 
 Use [the canon commands](results.md#look-up-a-result-or-follow-its-dependencies) to read `index` and `index --due`. Record the revision shown by `index`. If a publication intervenes, refresh both listings and check what changed before using a later revision.
 
@@ -266,7 +284,7 @@ In `index --due`, look for reports from readers who missed an element because of
 
 ### Write and test the descriptions
 
-For each module, tell readers what they can find there and which hypotheses apply. For a folder, describe the mathematics its modules cover. Include material a reader might miss and explain how the folder differs from its neighbors. Read [the guidance on descriptions and tests](../reference/records.md) and, for folders, [the organizer’s guidance on boundaries and growth](../reference/organizer-output.md).
+Use the [format and examples for folder and module descriptions](../reference/records.md#describing-folders-and-modules). For a folder, consider [what to include as it grows](../reference/organizer-output.md#decide-how-much-a-folder-should-say).
 
 Prepare the files outside the instance. In [the odd-sum example](start.md), the definition is in the module `OddSum.Defs`. The layout below also shows where to put a folder description if the library later acquires a folder called `OddSum.Bounds`.
 
@@ -276,21 +294,15 @@ descriptions/folders/OddSum/Bounds.md
 descriptions/purposes.json
 ```
 
-Write plain paragraphs without headings or code fences. Use one paragraph for a module description. A folder description can have several. If a folder contains material that belongs elsewhere, describe what readers will actually find there. Add a final paragraph beginning `Boundary:` to explain what’s out of place and where it belongs.
+Use the [blind descent test](../reference/records.md#the-blind-descent-test) to check whether readers can find the results. Include every applicable purpose from the reports of missed elements. If a result has moved, test the description that should lead to it now.
 
-The **blind descent test** shows a reader one level of the proposed index. For each search question you supply, the reader chooses which folders or modules to open. The test keeps the intended destination hidden.
-
-In `descriptions/purposes.json`, put the search question in `purpose` and the expected folder or module in `target`. For a new question, use the canon’s terms, names and formulations for the mathematics the researcher already knows. Explain what they need to find without naming the destination or copying its description.
-
-For each reported miss, preserve what the reader was looking for and the terms they used at the time. Adding a name they learned only after finding the result can make the description seem more useful than it is. If the result has moved, test the description that should lead to it now.
-
-Include every applicable purpose from the reports and cover less obvious uses too. Supply at least one purpose per module and three distinct purposes per folder. Put the entries in a single array. Here’s a complete example for the module alone.
+In `descriptions/purposes.json`, give the search question in `purpose` and the expected folder or module in `target`. Put the entries in a single array. Here’s a complete example for the module alone.
 
 ```json
 [{"target":"OddSum.Defs","purpose":"How does OddSum.oddSum handle the empty sum?"}]
 ```
 
-When a name denotes both a folder and a module, specify which one the reader should open. For example, use `OddSum.Bounds (folder)` or `OddSum.Bounds (module)`.
+A reader who chooses a module might still miss its folder one level up. Test the folder separately. To see whether one description draws readers away from a neighboring item, give the neighbor’s description a purpose of its own.
 
 Set `$folder` to the directory containing `descriptions/`. The test uses model calls. Check the [account and output options](results.md#search-by-meaning) before starting. The operator’s `--model`, `--effort` and `--out` options work as they do for search.
 
@@ -298,13 +310,9 @@ Set `$folder` to the directory containing `descriptions/`. The test uses model c
 python "$skill/runtime/search.py" $instance --descent-test $folder
 ```
 
-The test passes for a purpose if the reader chooses to open the target. A reader who chooses a module inside a folder might still miss that folder in the listing one level up. Test the folder separately to check that earlier choice.
+The test can take minutes. If it’s interrupted, repeat the command to retrieve the result. Look for `Receipt:` in this run’s output before relying on `descriptions/tests.json`.
 
-The test can take minutes. If it’s interrupted, repeat the command to retrieve the result. Exit code 1 can mean that a reader missed the target or that the command failed. Check the output for a new receipt before relying on `descriptions/tests.json`. Even on exit 0, look for **untested** levels. Retry them when the reader is available.
-
-Read the choices for each purpose. A vague description can attract readers looking for unrelated results and still pass every test aimed at that item. To see whether it draws readers away from a neighboring item, give the neighbor a purpose of its own and check the choices for that purpose too.
-
-For each miss, compare the description with the ones the reader chose. If the purpose misstated the need or asked for something absent, correct it. Otherwise, revise the description. Test again before publishing. Success applies only to the purposes tested.
+Before publishing, check [how to interpret the results and when to test again](../reference/change-format.md#the-blind-descent-test). Retry untested levels when the reader is available.
 
 ### Submit the descriptions
 
@@ -314,7 +322,7 @@ Set `$revision` to the publication number `index` showed when you read the descr
 python $runner describe $instance --folder $folder --reason "Point readers to the definition of oddSum" --revision $revision
 ```
 
-The command copies the texts and checks `descriptions/tests.json` against the test run saved in the instance. It publishes verified results in `knowledge/descriptions/<id>/tests.json`. Only a passing result on the exact text counts. If you ran the test with `--out`, keep its results separately. You can still publish the descriptions, but the command can’t verify results stored outside the instance.
+The command copies the texts and checks `descriptions/tests.json` against the test saved in the instance. `tests_carried` counts all results in the request, including misses and unavailable results. If the command leaves out an existing test file, `tests_left_out` explains why. Keep results from `--out` separately because the command can’t verify them against the instance.
 
 ## Confirm a direct publication
 
@@ -325,6 +333,8 @@ A request listed in `state.seen_requests` may still be waiting or in progress. W
 After processing, find the event in `knowledge/events/<event-ID>.json` and its `Publish <event-ID>` commit in the instance repository. Check the contents of that commit if another publication has since changed the files.
 
 * For questions, compare the reason and all proposed entries with `knowledge/questions/<event-ID>/questions.json`. Read the frontier and open the question by ID to verify the wording and grounds.
-* For descriptions, `knowledge/descriptions/<event-ID>/descriptions.json` gives the reason, revision, names and any targets `skipped` because they disappeared. The lists contain names only. Compare the actual text under `canon/descriptions/` at that commit with the request copy. Then check the current index and `index --due`. Publishing descriptions requires no Lean build and sends no change notice. Running sessions can see the new text the next time they open a listing.
+* For descriptions, open `knowledge/descriptions/<event-ID>/descriptions.json` for the reason, revision, names and any targets `skipped` because they disappeared. Compare the text in `canon/descriptions/` at that commit with the request copy. Look beside `descriptions.json` for `tests.json` if the request carried results. Check the current index and `index --due` to see which descriptions still lack a passing result on their current text.
+
+  Publishing descriptions requires no Lean build and sends no change notice. Running sessions see the new text when they next open a listing.
 
 If the runner has seen the request and it’s no longer pending but you can’t find a matching publication, check for refusal. A matching question ID alone could belong to a competing request. If you can’t distinguish between two identical requests, report the content you verified and leave the attribution uncertain.

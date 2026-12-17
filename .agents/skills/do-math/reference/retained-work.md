@@ -8,6 +8,8 @@ When you finish, a peer studies the whole investigation and develops the contrib
 
 **As a peer**, keep your own report in `work/report.md` and the candidate in `output/`. To trace a producer’s request, see [Following a submission](#following-a-submission). For your own work, see [how to answer the runner](#continuing-an-attempt-exploration-formalization-or-peer-session) and [how to hand over](#handing-a-task-over-to-a-new-session).
 
+**As an organizer**, see [how to submit work for official review](#submitting-as-an-organizer).
+
 ## The report
 
 If you’re still deciding whether to start an attempt or which question to explore, keep your notes under `work/`. If you leave `output/report.md`, your successor loses the option of [ending before research starts](#ending-before-research-starts).
@@ -51,7 +53,7 @@ If you run the computation, keep the code, inputs, commands, outputs and exit st
 
 As you work, define new objects in Lean and give precise Lean statements for the claims worth keeping. Describe tentative ideas in words while you’re still figuring out what you can state precisely. Keep the working copy under `work/` and build through the broker as described in the [Lean guide](lean.md). Save the exact sources with the compiler output and axiom checks.
 
-For each file, give the last build or job ID, the result and the memory estimate. Include the measured peak and duration where available. Explain significant differences from the estimate. Mark partial files and untested edits, giving the exact error or missing step.
+For each file, give the last build or job ID and the result. Include the measured peak and duration where available. Mark partial files and untested edits, giving the exact error or missing step.
 
 When you pass the sources to your peer, choose the layout that fits the change.
 
@@ -68,13 +70,13 @@ Choose a part that a peer can assess and develop independently. Even an unfinish
 
 If you’ve taken over a task, finish the handover checks and trace any earlier submissions first. A correction in another session’s files can change what’s ready to send.
 
-Only one direct submission can be pending or active at a time across the whole task. Once its pipeline ends, you can send another part even if a peer is still repairing the first part or reconciling a conflict.
+A producer’s task can have only one direct submission pending or active at a time. Once that submission’s pipeline ends, you can send another part even if a peer is still repairing the first or reconciling a conflict.
 
 ### Prepare a copy the peer can use on its own
 
 Create a folder under `work/` with a nonempty `report.md` at the top level. Put the relevant Lean files under `lean/` or `replace/` as described above. Include the evidence and any notebook passages needed to check the argument. The command copies the entire folder, so include only what this part needs. Use ordinary files and folders without filesystem links.
 
-In the copy’s `report.md`, explain how this part fits into the investigation. Include the relevant material from “The report” above. Give the statements in words and in Lean, the proofs and their dependencies, the checks you made and any limitations or unfinished steps. Give paths to the evidence inside the copy.
+In `report.md`, give paths to the evidence inside the copy. As a producer, explain how the part fits into the investigation. Include the relevant material from “The report” above, with the statements in words and in Lean, the proofs and their dependencies, your checks and any limitations or unfinished steps.
 
 For an exploration, explain as much of the question as the peer needs to understand this part. The peer responsible for the whole exploration updates the account of a narrower question. For `q0`, that peer describes the discoveries in the proposed change and the organizer writes the account.
 
@@ -88,36 +90,41 @@ If the command stops before you receive the path, [look for the request](#did-th
 
 If the command refuses the folder, correct the reported problem before trying again. If it names an earlier request or pipeline, [follow that submission](#following-a-submission) first.
 
-When the command returns a `request` path, record the request filename, submitting session, date, scope and declarations in your own report. Keep the evidence for this part with the rest of your work. If the runner refuses the copy, the peer responsible for the whole task will still need that material.
+When `commands.submit` returns a `request` path, record the filename, submitting session, date, scope and declarations in the producer’s report. Keep the evidence with the rest of your work. If the runner refuses the copy, the peer for the whole task will still need it.
 
 You can continue your investigation without waiting for the submission to finish. Your objective, board entry and any question you hold stay with the task.
 
+### Submitting as an organizer
+
+For work that needs official review, such as a revision to an existing argument, [prepare a copy](#prepare-a-copy-the-peer-can-use-on-its-own). In `report.md`, identify the declarations, records or questions involved and explain what you propose and where to check it.
+
+Give `commands.submit` the folder path. The filename in `request` lets you [check whether the runner collected your copy](#did-the-runner-collect-the-request). Your submission has no parent pipeline, so earlier requests don’t hold it up. Your decision and any change proceed independently.
+
+For each accepted copy, the peer commissions an advisory examination and the reviewer obtains two independent sub-reviews. A repair or reconciliation can add another peer and review. While a peer or review job is pending, the runner starts no fresh attempts or explorations.
+
 ### Following a submission
 
-Check whether the runner created a pipeline for the copy. Follow that pipeline through review and any repairs or reconciliation. Even if the original submission led to no publication, a later repair may have supplied the result.
+The producer and the peer responsible for the whole investigation follow each submitted part through review. Even if that submission led to no publication, a later repair may have supplied the result.
 
-As a producer, check `commands.updates` while you continue working and again before finishing or handing over the task. Look for messages, related publications and work on the submitted part. Your searches of unpublished work omit parts that you or a predecessor submitted directly to a peer.
+As a producer, check `commands.updates` as you work and before finishing or handing over. Look for messages, related publications and work on the submitted part. Your searches of unpublished work omit parts you or a predecessor submitted directly to a peer.
 
 #### Did the runner collect the request?
 
-The producer and the peer responsible for the whole task share the `pipeline` ID at the top level of `input.json`.
+After an interruption, look for unreported requests in the instance’s `control/requests/`. Start with JSON files whose `kind` is `submission`.
 
-After an interruption, check for requests missing from the report. In the instance’s `control/requests/`, look for JSON files with `kind` set to `submission` and `task` equal to that pipeline ID. Check `by` for the submitting session. Compare the copy named by `folder` with the part you’re tracing if you can recover it. Use the JSON filename to follow each request below. A copy alone doesn’t show that the command issued a request. If the original command is still running, let it finish before deciding whether to retry.
+* For part of a producer’s investigation, `task` names the pipeline shared by the producer and the peer responsible for the whole task. Both have that ID under `pipeline` in `input.json`.
+* For an organizer’s submission, `role` is `organizer` and `task` is null.
 
-Each submitted part the runner accepts gets its own pipeline and a folder under `sessions/`. In that folder, `output/` holds the copy and `submission.json` identifies the request. Match these three fields in `submission.json` against the producer’s report, assignment and any requests you recovered.
+Check `by` for the submitting session and compare the copy named by `folder` with the work you’re tracing if the copy is still available. A copy alone doesn’t establish that the command issued a request. If the command is still running, let it finish before deciding whether to retry.
 
-| Field | What to match |
-|---|---|
-| `task` | The parent pipeline ID |
-| `by` | The ID of the session that submitted the part |
-| `request` | The request filename |
+Each copy the runner accepts gets its own pipeline and a folder under `sessions/`. The folder holds the copy in `output/`. Match `by` and `request` in `submission.json` to the submitting session’s ID and the request filename.
 
 If the work is still on the board, look for a row with role `submission` in `commands.updates`. Use the row’s `session` value to open `sessions/<session>/submission.json` under the instance folder. Keep the `pipeline` ID of the matching row.
 
 If you missed the row or need the outcome, open the instance’s `runner/state.json` without changing it. Look for the request filename in `seen_requests`.
 
 * **If the filename is absent**, the request appears to be pending. As the producer, check again as you work. As the peer responsible for the whole task, compare the filename with the producer’s retained command output. If you still can’t account for the request, report the discrepancy in the change description and continue with the available work.
-* **If the filename is present**, the runner processed the request. Look under `pipelines` for entries whose `submission.task` names the parent pipeline. Use each entry’s `producer` value as the folder name under `sessions/` and check `submission.json` for the three matching fields.
+* **If the filename is present**, the runner processed the request. Look under `pipelines` for entries whose `submission.task` names the parent pipeline. For an organizer, look for `submission.role` set to `organizer` and `submission.by` set to the submitting session’s ID. Use each entry’s `producer` value to find `sessions/<producer>/submission.json`.
 
 If the runner processed the request but created no matching pipeline, it refused the copy. Look for the filename in `last_error`. A later error may have replaced the message.
 
@@ -128,7 +135,7 @@ If the runner processed the request but created no matching pipeline, it refused
 
 In `runner/state.json`, find the pipeline under `pipelines`. Once its `stage` is `done`, read `record` to find the published change ID. A null value at that stage means this pipeline published nothing.
 
-Whether or not you found a publication, look for other pipelines whose `submission.task` names **this** pipeline. Each repair or reconciliation has a pipeline of its own. Check the outcome of each and follow any further repairs or reconciliations in the same way. If a peer is already working on a repair or reconciliation, leave that work to them.
+For a producer’s submission, trace any repairs and reconciliations even if you found no publication. Each has a pipeline whose `submission.task` names its parent. Check each outcome and follow any further repairs or reconciliations the same way. Leave work already under way to the peer handling it.
 
 For each publication, run `log <change>` in `commands.canon`. Under `knowledge/changes/<change>/`, read `applied.json`, `assessment.json`, the file named by `feedback` in the assessment and `provenance.json`.
 
@@ -136,9 +143,9 @@ Compare the description and any question account with the declarations and recor
 
 Check the verdict too. A reviewer can confirm a proof and still withhold acceptance pending improvement. You can use the proof once it’s published. While the hold stands, settlement requires another accepted proof with settled premises.
 
-Your peer may have changed the names or modules. Use the published declarations in place of duplicates in the Lean files you pass on. If your checkout predates a result you need, [check out a fresh copy](lean.md), transfer your edits and rebuild.
+As a producer, tell the peer for the whole task which results entered the canon. Preserve the evidence and any corrections, including unpublished work and the reviewer’s reasons.
 
-Tell the peer for the whole task which results have been published. Preserve the original evidence and any corrections, including work that didn’t enter the canon and the reasons the reviewer gave.
+The peer handling the submission may have changed names or modules. Use the published declarations in place of duplicates in the Lean files you pass on. If your checkout predates a result you need, [check out a fresh copy](lean.md), transfer your edits and rebuild.
 
 #### Who can act on a correction?
 
@@ -150,13 +157,13 @@ A board row can still say `review` while the reviewer’s session says `publishi
 
 #### If you finish before the submission does
 
-You can end your investigation without waiting. Give the submission’s last known status in your report. The runner waits for all submissions and their follow-ups before launching the peer for the whole task. That wait takes no session slot. The peer receives the recorded outcomes in `task.submitted` and can compare them with your report.
+As a producer, you can finish without waiting. Give the last known status in your report. The runner waits for all submissions and follow-ups before launching the peer for the whole task. The wait takes no session slot. The peer receives the outcomes in `task.submitted` and can compare them with your report.
 
 ## Finishing a producer's work
 
 When you’ve completed the work your role calls for or have grounds to end it unresolved, bring your report and files up to date. Compare the finished report with the latest messages and publications while you can still correct it. Alert any researcher who could use a correction and leave the evidence in the report. You may have no further turn.
 
-The **outcome** tells your peer where the investigation ended. You can write it before the runner asks whether you’ve finished. The **end decision** tells the runner whether to close the task or hand it over. Write it only in response to a request.
+The **outcome** tells your peer where the investigation ended. You can write it before the runner asks whether you’ve finished. The **end decision** tells the runner whether to close the task or hand it over.
 
 Write your own `output/outcome.json` for this session. Omit `disposition` and `availability`. If nothing remains to be done, use an empty array for `remaining`.
 
@@ -168,7 +175,7 @@ Write your own `output/outcome.json` for this session. Omit `disposition` and `a
 }
 ```
 
-Open the files yourself and check that a reader can reconstruct the argument and understand its limits. The producer check can pass even if the report or a normal outcome is missing. Follow [the procedure below](#continuing-an-attempt-exploration-formalization-or-peer-session) to check your output and decide how to end the turn.
+Open the files yourself and check that a reader can reconstruct the argument and understand its limits. The producer check can pass even if the report or a normal outcome is missing. See [Checking and ending](tools.md#checking-and-ending) for the output check.
 
 ### If you resume work after writing an outcome
 
@@ -204,19 +211,13 @@ If you return to the conversation and decide to continue or hand over the task, 
 
 ## Continuing an attempt, exploration, formalization or peer session
 
-After you end a turn, you may return to the same conversation. Check for updates and use your role guide to judge what remains. If an attempt or exploration qualifies for `no_research` and you choose that option, follow “Ending before research starts” instead of writing a decision.
+When you return, check for updates and use your role guide to judge what remains. [What ends the session](tools.md#what-ends-the-session) explains when to answer the runner, even if you’re still choosing work. If you qualify for `no_research` and choose it, follow [Ending before research starts](#ending-before-research-starts).
 
-The runner’s request determines when you need to answer and whether you can hand the task over. This applies even if you’re still deciding what to investigate and want to continue.
-
-* **No request yet.** If you’re ready to finish, complete your output, run `commands.check`, correct any errors and end the turn. A decision written before a request doesn’t count. The runner normally resumes this conversation to ask for your judgment.
-* **Ordinary request to reconsider.** If work remains, continue here without writing an end decision. When you’re ready to finish, follow “Answer the current request” below.
-* **Warning that the conversation is nearly full.** Answer on this turn, even if it’s your first. Finish if the task is complete or you have grounds to end it unresolved. If the work needs another conversation, follow “Handing a task over to a new session” below.
-
-Producers finish with the report and outcome described above. Peers finish with a candidate. Before finishing, a peer must obtain a completed [advisory examination](examinations.md) of the substantially complete candidate and address the findings. A handover can happen earlier.
+Producers finish with the report and outcome described above. Peers finish with a candidate. As a peer, obtain an [advisory examination](examinations.md) of the substantially complete candidate and address the findings before you finish. You can [hand over](#handing-a-task-over-to-a-new-session) earlier.
 
 ### Answer the current request
 
-When you’re ready to finish, check the completed output with `commands.check` and correct any errors. If you’re handing over the task, prepare the files as described below. In either case, write `output/end-decision.json` as your last edit. Use exactly the fields shown here.
+Whether you finish or hand over the task, `output/end-decision.json` has exactly these fields.
 
 ```json
 {
@@ -233,11 +234,11 @@ Choose the `basis` that fits your decision.
 
 * Use `task_completed` when you’ve finished the work your role calls for. In an attempt, proving an intermediate claim may leave the original difficulty unresolved. In an exploration, understanding the subject better can complete the investigation even when the question remains open.
 * Use `no_way_forward` only if you’ve worked at length on the task, searched seriously for alternatives and still see no meaningful way to continue under your role’s criteria. Explain what you pursued and why you’re stopping.
-* Use `handed_over` only when the runner warns that the conversation is nearly full and the task should continue in a new session.
+* Use `handed_over` only when the runner warns about space and the task needs a new session. [Prepare the files](#where-to-leave-the-handover).
 
-End the turn after writing the decision. The host collects the file separately, so it stays out of a peer’s candidate. You don’t need to run `commands.prepare` again just because you wrote the decision.
+The decision stays out of a peer’s candidate, so writing it requires no new preparation.
 
-If the runner rejects your decision and you get another turn, read the reason in the new prompt and answer the current request. Once you reach the limit in `settings.max_end_resumptions`, the session can end without your decision. A producer’s retained work then goes to a peer. A peer’s candidate still has to pass the output checks before it can go to review.
+If the host rejects your decision and you get another turn, read the reason and answer the current request. If the session ends at the limit in `settings.max_end_resumptions` without an accepted decision, a producer’s retained work goes to a peer. A peer’s candidate still has to pass the output check before it can go to review.
 
 ## Handing a task over to a new session
 
@@ -267,4 +268,4 @@ For each completed examination, give the path to the report, the examiner’s mo
 
 Check `commands.updates` for changes since you prepared the handover. Describe any agreements or unresolved conflicts that affect the work. Give the evidence, identify who else is working on them and say what still needs checking. A message you sent may never have been read.
 
-Read the handover from the perspective of someone starting without this conversation. You can hand over before the output passes `commands.check`. Answer the current request in the four-field format above with `basis` set to `handed_over`. Explain what’s done and what remains. Make `output/end-decision.json` your last edit and end the turn.
+Read the handover as your successor would. In the [end decision](#answer-the-current-request), use `handed_over` and explain what’s done and what remains.

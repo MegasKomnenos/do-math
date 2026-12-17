@@ -181,8 +181,8 @@ publications.
 
 Use the briefing below to understand the scope of the work. The peer may have received a whole \
 investigation or just one part of it. An attempt pursues a solution of the root, an explorer studies \
-a question and a formalizer works on a Lean proof of an assigned statement. Peers also develop material \
-from the operator and handle requests to repair or reconcile previous work.
+a question and a formalizer works on a Lean proof of an assigned statement. Peers also develop submissions \
+from organizers and the operator and handle repairs and conflicts.
 
 The candidate is in {output}. Start with `change.json` for the peer's description and proposals, and inspect \
 the files themselves. New declarations have no published views yet. {listing}
@@ -205,6 +205,9 @@ actually rules out and where the investigation simply ended. An exploration can 
 while leaving its question open. Identify what a later researcher could learn or pursue and any \
 qualification they would miss.
 
+Open the sources the candidate cites. Does the cited passage support the claim under the hypotheses \
+the candidate uses? Do the bibliography entries, new and published, identify the right work and version?
+
 When the peer proposes a correction, check both the objection and the proposed remedy against the \
 sources. Compare any replacement with the current Lean declaration and written proof. Use the replacement requirements in \
 `change-format.md` to check all the proposed changes together. Would the same statements remain settled \
@@ -217,7 +220,7 @@ Identify the argument you examined and any step that needs the proposed proof.
 
 Follow any issue that bears on the candidate. Use examples, sources and Lean checks where they help. Focus \
 on the peer's output. The peer and official reviewer are responsible for comparing the entire candidate \
-with the producer’s original work.
+with the original work.
 
 ''' + REPORT_FORM
 
@@ -269,15 +272,26 @@ Check every claim against its sources. Look for missing hypotheses or restrictio
 result. Does each cited element support the conclusion? Distinguish established results from conjectures \
 and judgments about promising directions.
 
-Compare the coverage and emphasis with your independent study. Use `question q0` to read any account \
-already in the canon. If the organizer revised it, identify lost qualifications and check where readers \
-could still find anything omitted. Flag material they could recover only from the history.
+For a revised literature passage in a record or a new bibliography entry, open the source. Does the \
+cited passage support the claim? Does the entry identify the right work and version?
+
+Compare the `q0` account’s coverage and emphasis with your independent study. Read any published version \
+with `question q0`. If the organizer revised it, identify lost qualifications and check where readers \
+can still find omitted material. Flag anything they could recover only from the history.
 
 Check the other proposals against the permissions in `organizer-output.md`. Follow the \
-route from a description to the result and the imports a researcher would need. For a move or promotion, \
-check that the argument, its premises and its evidence survive. For a retirement, identify the proof \
-that would be displaced. Check the argument and verdict that would take its place. Consider all transfers \
-together when checking settlement and formal guarantees.
+route from a description to the result and the imports a researcher would need. For descriptions in the \
+change, `descent_reports` gives the purposes for which a reader missed the target and the items they \
+chose at that level of the index.
+
+For a move or promotion, check that the argument, its premises and its evidence survive. For a retirement, \
+identify the proof that would be displaced. Check the argument and verdict that would take its place. \
+Consider all transfers together when checking settlement and formal guarantees.
+
+Each declaration in `statement_reports` has unchanged text but a new statement hash. Binder names \
+alone can change the hash (`lean.md`). Under `relations`, the report lists `proves` and `refutes` pairs \
+involving this declaration. A pair appears only if the old index marks it as confirmed \
+and both declarations remain. `confirmed` gives Lean’s answer in this build.
 
 The organizer may prove that two formulations agree. Check how the proof establishes the correspondence \
 and where it applies. The organizer can transfer a formal proof directly across that agreement under a \
@@ -855,7 +869,12 @@ def examine(session, brief=None, resume=None, conditions=None):
 
 
 def subreview(session, model, folder, brief=None, effort=None):
-    """The command `subreview`: the official sub-review in `folder` on exactly `model`, started or continued."""
+    """The command `subreview`: the official sub-review in `folder` on exactly `model`, started or continued.
+
+    A new sub-review runs at `effort`, which the command has to be given: the effort that an official report
+    requires differs from model to model, and context/reference/examinations.md is the one place that states
+    it. A sub-review that is continued in its folder runs at the effort its record holds, so the command asks
+    for none there and reads none."""
     session, inp = session_input(session, 'subreview')
     provider_for_model(model)
     folder = Path(folder).resolve()
@@ -876,17 +895,17 @@ def subreview(session, model, folder, brief=None, effort=None):
     text = read_brief(brief)
     if text is None:
         raise Refusal('Supply the full briefing with --brief <file>.')
+    if not effort:
+        raise Refusal('Supply --effort with the effort that this model’s official report requires. '
+                      'context/reference/examinations.md gives it for each model.')
     if folder.exists() and any(p.name != 'lock' for p in folder.iterdir()):
         raise Refusal(f'{folder.as_posix()} is not empty. Use a new folder for this sub-review.')
-    own = own_choice(session)
-    if effort is None and own is None:
-        raise Refusal('The launch effort is unavailable. Check end_check.effort in launch.json before using --effort.')
     folder.mkdir(parents=True, exist_ok=True)
     settings = inp['settings']
     record = {'folder': str(folder), 'purpose': 'subreview', 'role': 'review', 'session': session.name,
               'created_at': time.time(), 'brief_text': text, 'material': None,
               'settings': {key: settings[key] for key in ('cli', 'mcp_servers', 'retry_seconds')},
-              'choices': [{'model': model, 'effort': effort or own['effort'], 'source': 'explicit'}],
+              'choices': [{'model': model, 'effort': effort, 'source': 'explicit'}],
               'attempts': [], 'status': 'running', 'report': None}
     return summary(session, carry_out(session, inp, record))
 
@@ -941,7 +960,8 @@ def main(argv=None):
     p.add_argument('--model', required=True, help='the required model, claude/claude-opus-5-5 or codex/gpt-6.3-astra')
     p.add_argument('--folder', required=True, type=Path, help='a separate folder under work/ for this sub-review. Reuse it to resume.')
     p.add_argument('--brief', type=Path, help='the complete briefing, required for a new sub-review')
-    p.add_argument('--effort', help='the effort required for that model. The default is end_check.effort in launch.json')
+    p.add_argument('--effort', help='the effort required for that model, required for a new sub-review. '
+                                    'A sub-review continued in its folder keeps the effort it began with.')
     args = parser.parse_args(argv)
     try:
         if args.command == 'examine':

@@ -319,7 +319,7 @@ class PeerDescriptionTests(IndexCase):
         code, text = self.command_line('verify', review, '--timeout', self.patience)
         self.assertEqual((code, json.loads(text)['ok'], json.loads(text)['errors']), (0, True, []))
 
-    def test_a_line_needs_a_blind_descent_test_on_its_present_text_that_did_not_fail(self):
+    def test_a_line_needs_a_blind_descent_test_on_its_present_text(self):
         peer = self.session_folder('speer', 'peer')
         output = self.fill(peer / 'output', {**STEP, 'descriptions/modules/Small/Step.md': STEP_LINE}, replace=[])
         code, printed = self.prepare_command(peer)
@@ -329,11 +329,11 @@ class PeerDescriptionTests(IndexCase):
             'The receipt covers 0 for the current text. In descriptions/purposes.json, give each purpose as '
             '{"target": "Small.Step (module)", "purpose": "..."}. Run descent-test.'])
         # A receipt that no test produced: written by hand, it names a test that is not there, or a path in the
-        # place of a test. A receipt that names no test, the receipt of another session and results that are not
-        # those of the test it names are refused on receipts that the command wrote (DescentTests in test_search.py).
+        # place of a test. A receipt that names no test and results that are not those of the test it names are
+        # refused on receipts that the command wrote (DescentTests in test_search.py).
         passed = {'target': 'Small.Step', 'kind': 'module', 'text_sha': canon_index.text_sha(STEP_LINE),
                   'level': 'Small', 'purpose': PURPOSE, 'opened': ['Small.Step'], 'passed': True}
-        refusal = ('Invalid receipt in descriptions/tests.json: {}. Run descent-test in this session to generate '
+        refusal = ('Invalid receipt in descriptions/tests.json: {}. Run descent-test to generate '
                    'a new receipt. Check its results, then run prepare again.')
         write_json(output / 'descriptions/tests.json', {'results': [passed], 'work': 't-none'})
         self.assertEqual(self.prepare_command(peer)[1]['errors'],
@@ -341,14 +341,11 @@ class PeerDescriptionTests(IndexCase):
         write_json(output / 'descriptions/tests.json', {'results': [passed], 'work': '../search/t-none'})
         self.assertEqual(self.prepare_command(peer)[1]['errors'],
                          [refusal.format('the test ID or results are missing or invalid')])
-        # A test that failed: the reader chose something else.
-        self.receipt(output, ('module', 'Small.Step', PURPOSE, False))
-        code, printed = self.prepare_command(peer)
-        self.assertEqual(code, 1)
-        self.assertEqual(printed['errors'], [
-            f'descriptions/modules/Small/Step.md failed the blind descent test for "{PURPOSE}". '
-            'The reader chose Small.Root. If the module lacks what the purpose asks for, correct the purpose. '
-            'Otherwise revise the description. Run descent-test again.'])
+        # The folder of a search under the name of a test.
+        work = self.receipt(output, ('module', 'Small.Step', PURPOSE, True))
+        write_json(self.instance / 'runner/search' / work / 'request.json', {'kind': 'search', 'key': work})
+        self.assertEqual(self.prepare_command(peer)[1]['errors'],
+                         [refusal.format(f'{work} is not a blind descent test')])
         # A test that passed, and the line rewritten after it: the receipt is for another text.
         self.receipt(output, ('module', 'Small.Step', PURPOSE, True))
         (output / 'descriptions/modules/Small/Step.md').write_text('Another line.\n', encoding='utf-8')
@@ -362,6 +359,9 @@ class PeerDescriptionTests(IndexCase):
         self.assertEqual(read_json(output / 'prepared.json')['descriptions'],
                          {'modules': ['Small.Step'], 'folders': [], 'revision': 0})
         self.assertNotIn('open_reports', read_json(output / 'prepared.json'))
+        # The reader named the line on its one purpose, so the receipt holds no report of the test and the
+        # summary has no key for one.
+        self.assertEqual(read_json(output / 'prepared.json')['descent_reports'], [])
         self.assertEqual(sorted(printed), ['added', 'axioms', 'build', 'errors', 'ok', 'records', 'replaced',
                                            'replaced_texts'])
         self.examined(peer)
@@ -388,11 +388,39 @@ class PeerDescriptionTests(IndexCase):
                       (self.instance / 'knowledge/folders.md').read_text(encoding='utf-8'))
         self.assertNotIn('Small.Step', self.command_line('index', self.reader(), '--due')[1])
 
+    def test_a_line_that_the_reader_did_not_name_is_reported_and_published_as_untested(self):
+        """The test was taken and the reader chose another item. `prepare` refuses nothing for that: it says in
+        the summary and in the receipt on which purpose the reader named what, and the session decides whether
+        the line, the purpose or neither has to change."""
+        peer = self.session_folder('speer', 'peer')
+        output = self.fill(peer / 'output', {**STEP, 'descriptions/modules/Small/Step.md': STEP_LINE}, replace=[])
+        # The test of another session, as a session finds it in the candidate it takes over.
+        work = self.receipt(output, ('module', 'Small.Step', PURPOSE, False))
+        write_json(self.instance / 'runner/search' / work / 'request.json',
+                   {'kind': 'descent-test', 'key': work, 'caller': 'searlier'})
+        code, printed = self.prepare_command(peer)
+        reported = [{'target': 'Small.Step', 'kind': 'module', 'level': 'Small', 'purpose': PURPOSE,
+                     'opened': ['Small.Root']}]
+        self.assertEqual((code, printed['ok'], printed['errors'], printed['added']),
+                         (0, True, [], ['Small.sumSucc']), printed)
+        self.assertEqual(printed['descent_reports'], reported)
+        self.assertEqual(read_json(output / 'prepared.json')['descent_reports'], reported)
+        self.examined(peer)
+        self.assertEqual(check_session(peer), [])
+        # No result on the text passed, so the line is published as untested and stands among the due ones.
+        self.publish(output)
+        self.assertEqual(self.summary()['modules']['Small.Step']['tested'], False)
+        self.assertIn('Descriptions marked untested (1)\n\n- module Small.Step · revision 0\n',
+                      self.command_line('index', self.reader(), '--due')[1])
+
     def test_a_line_whose_reader_was_unavailable_is_published_as_untested_and_listed_as_due(self):
         peer = self.session_folder('speer', 'peer')
         output = self.fill(peer / 'output', {**STEP, 'descriptions/modules/Small/Step.md': STEP_LINE}, replace=[])
         self.receipt(output, ('module', 'Small.Step', PURPOSE, 'unavailable'))
-        self.assertEqual(self.prepare_command(peer)[0], 0)
+        code, printed = self.prepare_command(peer)
+        # A reader that could not be had named nothing, and nothing is reported of it.
+        self.assertEqual((code, 'descent_reports' in printed), (0, False))
+        self.assertEqual(read_json(output / 'prepared.json')['descent_reports'], [])
         self.publish(output)
         self.assertEqual(self.summary()['modules']['Small.Step']['tested'], False)
         self.assertIn('Descriptions marked untested (1)\n\n- module Small.Step · revision 0\n',
@@ -573,6 +601,17 @@ class OrganizerDescriptionTests(IndexCase):
         # The research is as it was: the publication changed the sequence and nothing else that a session reads of it.
         self.assertEqual(engine.model['sequence'], 2)
         self.assertEqual(git(self.instance, 'log', '--format=%s').count('Publish ' + oid), 1)
+
+    def test_an_unavailable_reader_preserves_a_pass_only_on_the_current_text(self):
+        self.filed()
+        for sid, text, result, tested in (('sfirst', ZERO_LINE, True, True),
+                                          ('ssecond', ZERO_LINE, 'unavailable', True),
+                                          ('sthird', 'A different line.\n', 'unavailable', False),
+                                          ('sfourth', ZERO_LINE, 'unavailable', False)):
+            session = self.organizer(sid, {'descriptions/modules/Small/Sums/Zero.md': text})
+            self.receipt(session / 'output', ('module', 'Small.Sums.Zero', 'The base case', result))
+            self.publish_organizer(session)
+            self.assertIs(self.summary()['modules']['Small.Sums.Zero']['tested'], tested)
 
     def test_descriptions_without_a_change_and_reports_in_an_organizers_change_are_refused_by_the_check(self):
         self.filed()
@@ -877,15 +916,50 @@ class OperatorDescriptionTests(IndexCase):
         self.receipt(folder, ('module', 'Small.Defs', 'The recursion', True),
                      ('module', 'Small.Sums.Zero', 'The base case', True))
         self.fill(folder, {'descriptions/modules/Small/Sums/Zero.md': 'A later text.\n'})
-        code, _ = self.operator('describe', str(self.instance), '--folder', str(folder),
-                                '--reason', 'Initial descriptions', '--revision', '1')
-        self.assertEqual(code, 0)
+        code, answer = self.operator('describe', str(self.instance), '--folder', str(folder),
+                                     '--reason', 'Initial descriptions', '--revision', '1')
+        self.assertEqual((code, answer['tests_carried'], 'tests_left_out' in answer), (0, 2, False))
         self.collect()
         modules = self.summary()['modules']
         self.assertTrue(modules['Small.Defs']['tested'])
         self.assertFalse(modules['Small.Sums.Zero']['tested'])
         published = self.instance / 'knowledge' / self.events()[-1]['folder']
         self.assertEqual(len(read_json(published / 'tests.json')['results']), 2)
+
+    def test_the_command_says_why_it_left_a_receipt_out_and_publishes_the_descriptions_all_the_same(self):
+        self.filed()
+        folder = self.fill(self.root / 'operator' / 'output', DESCRIBED)
+        # Without a receipt nothing is carried and nothing was left out.
+        code, answer = self.operator('describe', str(self.instance), '--folder', str(folder),
+                                     '--reason', 'Initial descriptions', '--revision', '1')
+        self.assertEqual((code, answer['tests_carried'], 'tests_left_out' in answer), (0, 0, False))
+        # A receipt whose results are not those saved for the test it names, as one is that was edited.
+        work = self.receipt(folder, ('module', 'Small.Defs', 'The recursion', True))
+        receipt = read_json(folder / 'descriptions/tests.json')
+        write_json(folder / 'descriptions/tests.json', {**receipt, 'results': receipt['results'] * 2})
+        code, answer = self.operator('describe', str(self.instance), '--folder', str(folder),
+                                     '--reason', 'Initial descriptions', '--revision', '1')
+        self.assertEqual((code, answer['tests_carried'], answer['tests_left_out']), (
+            0, 0, f'descriptions/tests.json was left out: the results differ from those recorded for test {work}. '
+                  'The request carries the descriptions without test results.'))
+        self.assertFalse((Path(read_json(Path(answer['request']))['folder']) / 'descriptions/tests.json').exists())
+        self.collect()
+        self.assertFalse(self.summary()['modules']['Small.Defs']['tested'])
+
+    def test_the_help_of_the_command_says_what_its_two_counts_mean(self):
+        # tests_carried counts results. tests_left_out gives a reason only for a file that was omitted.
+        from contextlib import redirect_stdout
+        import io
+        from runner import main
+        shown = io.StringIO()
+        with redirect_stdout(shown), self.assertRaises(SystemExit):
+            main(['describe', '--help'])
+        said = ' '.join(shown.getvalue().split())
+        self.assertIn('This command carries results from descriptions/tests.json if they match the test saved in '
+                      'the instance. tests_carried counts all results in the request, whatever their outcome. If the '
+                      'command leaves out an existing test file, tests_left_out explains why. Without a pass, index '
+                      '--due lists the published description as untested unless the canon already marks that text '
+                      'as tested.', said)
 
     def test_the_runner_publishes_the_descriptions_without_a_build_and_without_a_notice_to_sessions(self):
         self.filed()

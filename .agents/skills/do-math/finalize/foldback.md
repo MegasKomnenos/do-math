@@ -2,7 +2,7 @@
 
 This is the last opportunity to change the Lean library before the program freezes it for the paper. Work through the requests for `{{part}}` from the draft, the source reader and the record writers. Make the changes you can justify and report what remains open.
 
-Keep the statements of the root `{{root}}` and the main theorem `{{main}}` intact. If the names differ, the root proof must still use the main theorem. Other editors may be working in parallel. Your changes must work with the versions of their files you received.
+The package proves `{{root}}` with `{{main}}` as its main theorem. Other editors may be working in parallel. Your changes must work with the versions of their files you received.
 
 ## What you are given
 
@@ -79,11 +79,11 @@ Before editing, save a copy of your modules outside `lean/` and `output/` for co
 
 Build after each item that changes the library so you can isolate any failure. If you can’t get an edit to compile, undo it, report the item as open and continue with the remaining requests.
 
-If the main theorem and the root have different names, check that the proof of the root still uses `{{main}}`. A change to an intermediate result can bypass the main theorem. Both statements and the definitions they rely on must survive the merge.
+If the main theorem and the root have different names, check that the proof of the root still uses `{{main}}`. A change to an intermediate result can bypass the main theorem.
 
 Compare your files with the saved copy. Finally, build the whole library. Name every `.lean` file under `lean/` as a target, using several commands if necessary. Submit a version that builds.
 
-The program checks your changes against the rest of the library as you received it, then checks the merged library. If a conflict or failed check prevents your changes from entering the merge, the program discards all your changes together and counts all your items as open.
+Before the merge, the program builds your changes with the other parts unchanged and checks the fixed statements against the library you received. If a conflict or failed check keeps your changes out of the merge, the program discards them together and counts all your items as open.
 
 ## What you write
 

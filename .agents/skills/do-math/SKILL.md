@@ -28,7 +28,7 @@ If someone else prepared the instance, find out whether research ever started an
 | Prepare a problem, choose settings or launch research | [Starting a run](operator/start.md) |
 | Allocate resources for compilation or manage a shared service | [The Lean broker](reference/lean-broker.md) |
 | Check status, pause, resume, wind down or end a run | [Operations](reference/operations.md) |
-| Set, change or lift a condition, contact a researcher, publish questions or descriptions, submit work or withdraw unassigned parts | [Contributions](operator/contributions.md) |
+| Set, change or lift a condition, contact a researcher, publish questions or descriptions, correct a bibliography entry, submit work or withdraw unassigned parts | [Contributions](operator/contributions.md) |
 | Understand progress, verify a result, trace a decision, estimate usage or draw a map | [Results](operator/results.md) |
 | Investigate a delay or failure, recover work, clean up, restart or change the installation or Lean | [Recovery](operator/recovery.md) |
 | Produce or revisit a paper after a formal proof or refutation | [Paper](operator/paper.md) |
@@ -64,7 +64,7 @@ You can also use [`submit` or `intake`](operator/contributions.md#submit-mathema
 
 ### Looking after published work
 
-The **organizer** writes the account of the whole problem, makes results easier to find and reuse, and puts researchers in touch when one investigation could benefit another. The organizer’s proposals receive an advisory examination and go to the runner without official review.
+The **organizer** writes the account of the whole problem, makes results easier to find and reuse, and puts researchers in touch when one investigation could benefit another. The organizer’s proposals receive an advisory examination and go to the runner without official review. An organizer can also submit work to a peer when it needs official review.
 
 A **comprehensive review** can investigate a published statement or its proof and trace the effects on other results. Reporting a concern leaves the existing verdict in force. A finding that changes the verdict applies only to the version of the proof the reviewer examined.
 

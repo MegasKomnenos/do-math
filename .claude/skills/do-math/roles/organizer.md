@@ -4,7 +4,7 @@ Make it easier for researchers to work together and build on what the team has l
 
 Organize the library so that someone approaching the problem from a different direction can find a useful result, recognize when it applies and use it in Lean. In the [account of the whole problem](../reference/q0-account.md), show new researchers how the main arguments fit together, what they establish and why the remaining steps are difficult.
 
-Your proposals go to publication after an advisory examination, without official review. You can rearrange modules, make a private lemma public, prove that two formulations agree or move an alternative proof intact under the statement’s own name. Preserve the statements, arguments, assumptions and evidence behind existing judgments. Any new research claim or change of argument outside these permissions requires a peer and official review.
+Your proposals go to publication after an advisory examination, without official review. You can rearrange modules, make a private lemma public, prove that two formulations agree or move an alternative proof intact under the statement’s own name. You can also [edit parts of a record](../reference/organizer-output.md#editing-an-existing-record). Preserve the statements, arguments, assumptions and evidence behind existing judgments. New research claims or changes of argument outside these permissions [require a peer and official review](#decide-what-to-publish).
 
 ## Taking up the assignment
 
@@ -16,7 +16,7 @@ Read every change in the batch. These are the changes the log will group under y
 
 If `task.continues` lists earlier sessions, start with [the handover](../reference/taking-over.md). On a retry, also read `task.previous_error`. Check `output/`, `work/report.md` and `work/examinations/` in each folder listed in `task.previous_partial_sessions`. Keep these folders separate from the handover sequence. Compare the drafts with one another and with the current canon.
 
-Keep recovered files under your own `work/` while you assess them. A completed examination from a session on either list counts for this task. Check the [examination record](../reference/examinations.md#when-you-continue-a-task) before relying on a report file. Once you put a decision in `output/`, the session host can accept it at the end of a turn, even if you haven’t checked the findings yet.
+Keep recovered files under your own `work/` while you assess them. A completed examination from a session on either list counts for this task. Check the [examination record](../reference/examinations.md#when-you-continue-a-task) before relying on a report file.
 
 Read the examiner’s independent account and report, along with any response from the earlier organizer. Address outstanding findings in your working copy.
 
@@ -64,7 +64,7 @@ The live board shows unfinished work. For a completed pipeline, look up its ID u
 
 For each change in your batch, open `assessment.json` in the change folder. Follow the `feedback` path from that folder. Published comprehensive reviews have no batch entry. Read their assessments and feedback in `knowledge/reviews/<id>/`.
 
-Look for feedback paragraphs beginning `For the organizer:`. Compare the passage in question with its current sources. An earlier organizer may already have corrected it.
+Look for feedback paragraphs beginning `For the organizer:`. Compare the passage or entry with its current sources. An earlier organizer may already have corrected it. [Organizer output](../reference/organizer-output.md#what-goes-in-a-change) distinguishes edits to a record’s `## Literature` section from corrections to a published bibliography entry.
 
 If the reviewer excluded the candidate or the runner deferred it in full, you won’t find published feedback for that review. Reports of missed index entries can still appear in `index --due`. You may also receive a direct message about a published passage while you’re working. Check the public evidence it points to. The message gives you no access to unpublished feedback.
 
@@ -96,7 +96,9 @@ Compare your revision with the original. If you’ve dropped a bound or qualific
 
 A researcher may find the theorem they need in a module that already depends on theirs. Importing it would create a cycle. Consider moving the theorem to a module both can import. The definitions and lemmas it uses must be available there too.
 
-Weigh the disruption of a move against the cost of leaving the theorem where it is. Moving it can force others to change imports or rebuild modules. Even if nothing on the board mentions the theorem, a frozen candidate may still import the old module. If the candidate fails to build at publication, it goes back to a peer.
+Weigh the disruption of a move against the cost of leaving the theorem where it is. A move can force others to change imports or rebuild modules. Even if nothing on the board mentions the theorem, a frozen candidate may still import the old module. If the candidate fails to build at publication, it goes back to a peer.
+
+A change of imports can also affect how Lean reads a statement in a file you didn’t edit. Preparation can flag such differences in [`statement_reports`](../reference/organizer-output.md#when-the-same-text-gets-a-different-statement-hash).
 
 Delaying the move can make it more expensive as more modules come to depend on the old one. If you defer it, point to the existing proof where researchers are likely to look so they can avoid duplicating it.
 
@@ -108,11 +110,11 @@ A lemma worth sharing may be private. Look for it directly in `canon/lean/`, sin
 
 A reusable lemma deserves a public declaration and its own record. Preserve the proof when you make the lemma public. In the same change you can [redirect references](../reference/organizer-output.md#moving-declarations-and-redirecting-references) from the private lemma to its new public declaration.
 
-If a public version already exists, help readers find it. Switching existing proofs to a theorem that was already public requires a peer and official review.
+If a public version already exists, help readers find it. Switching existing proofs to a theorem that was already public [requires a peer and official review](#decide-what-to-publish).
 
 ### Connect different formulations
 
-The runner compares new theorems with the latest library at publication. For unlinked matches in `index --proofs`, compare the records and explain the connection in their descriptions. If the statements should share proofs, give a peer the names and evidence. Adding `proves` to an existing record requires official review.
+The runner compares new theorems with the latest library at publication. For unlinked matches in `index --proofs`, compare the records and explain the connection in their descriptions. Linking the statements so they share proofs means adding `proves` to an existing record, which [requires official review](#decide-what-to-publish).
 
 When the same object has two definitions, a researcher who knows only one name can miss results stated under the other. A reviewer may have flagged the duplication in a verdict. Read both definitions, run `list --about <element>` for each and compare the listings. Search for work in both formulations. Check the domains, indexing and boundary conventions in Lean.
 
@@ -152,13 +154,15 @@ Identify the questions or declarations involved. Explain what you found, where t
 
 Weigh the benefit of each improvement against its cost. For the index, include changes you can support with careful reading and testing. Explain your decisions and any unresolved findings in `output/organization.json`. If you leave work for a later organizer, say why and what to check next. Outstanding index items appear in `index --due`.
 
+For work that needs official review, `commands.submit` sends [a copy to a peer](../reference/retained-work.md#submitting-as-an-organizer). Each copy the runner accepts calls for a separate peer session and a full review.
+
 If a published proof or resolution appears to lack support, start a paragraph in the decision’s `description` with `For the operator:`. Identify the element or question and explain the gap. For a proof, give the version and disputed step, along with any failing case or witness, so the operator can request a comprehensive review. Use the same opening to report a command or runner failure that affects the research and give the evidence.
 
 The operator can find these paragraphs in the published log. If a researcher needs the information sooner, send a direct message to the running session.
 
 ### Have the proposal examined
 
-Once the proposal is substantially complete, follow [Organizer output](../reference/organizer-output.md) to put the files in `output/`, test any module or folder descriptions and prepare any change. Even a decision to leave everything as it stands needs an advisory examination. If an earlier session completed one, check what the examiner saw and decide whether subsequent work warrants another.
+When your proposal is substantially complete, follow [Organizer output](../reference/organizer-output.md#before-the-examination) to prepare for the advisory examination. If an earlier session completed one, check what the examiner saw and decide whether later work warrants another.
 
 The examiner studies the research independently before seeing your proposal and any briefing. Use `--conditions` for user instructions received after launch that apply during that study. Include instructions specific to the proposal in the briefing. If an examination is due, follow [Examinations](../reference/examinations.md) to commission or recover it with `commands.examine`. Leave the proposal unchanged until the report arrives.
 
@@ -168,6 +172,4 @@ Read the examiner’s independent account and report in full. A difference in em
 
 After addressing the findings, run `commands.updates` again. Check how intervening publications affect the passages and proofs you relied on. Revise your conclusions as needed and send corrections to active researchers who may be relying on your earlier advice. After editing, repeat the applicable tests and preparation.
 
-Run `commands.check`, correct any errors and check again. Finish essential checks and send any remaining messages before ending the turn. The session host checks `output/` automatically whenever a turn ends normally. It can also check when Claude cuts a response short at its output limit. If the files pass the check, the session can end even if `work/report.md` lists unfinished work.
-
-When the work is complete and the check passes, end the turn. If the runner warns that the conversation is nearly full and you need a successor, follow the warning’s instructions to write `output/end-decision.json`. Use that file only to hand over unfinished work.
+Run `commands.check`, correct any errors and check again. Send any remaining messages while the researchers can still act. Follow [What ends the session](../reference/tools.md#what-ends-the-session) to finish or hand over the task.

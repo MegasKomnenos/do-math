@@ -21,7 +21,7 @@ The editor who planned the work studied the whole library without trying the cha
 
 ## What other editors rely on
 
-The `interface` list identifies declarations in your part that other parts use. It also protects the root (`{{root}}`), the main theorem (`{{main}}`) and any declarations in your part that determine what those statements mean. These include dependencies reached through the bodies of definitions.
+The `interface` list identifies declarations in your part that other parts use. It also protects the root (`{{root}}`), the main theorem (`{{main}}`) and any declarations in your part that determine what those statements mean.
 
 Keep each listed name and statement. Preserve implicit arguments, argument order and any attribute that affects other files, such as `@[simp]`. Keep the body of every listed definition intact, since other proofs may unfold it.
 
@@ -49,9 +49,7 @@ If an edit fails to compile, investigate the cause and try the repairs you judge
 
 Finally, build the entire library. Name every `.lean` file under `lean/` as a target, using several commands if necessary. End with a library that builds. Compare your files with the saved copy to identify the changes.
 
-The program checks your files with the original versions of the other parts, then checks the combined proof again at the merge. Preserve the original meaning of both fixed statements. If their names differ, the proof of the root must still use the main theorem. A shortcut that bypasses it can invalidate the package’s account.
-
-The program can discard all your changes if they conflict with another part or cause a check to fail after the merge.
+Before the merge, the program builds your changes with the other parts unchanged and checks the fixed statements against the library you received. It can discard all your changes if they conflict with another part or cause a check to fail after the merge.
 
 ## What you write
 

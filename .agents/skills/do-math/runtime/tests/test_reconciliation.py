@@ -14,11 +14,11 @@ import unittest
 from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import runner as runtime
-from check import check_session, tree_hashes
+from check import check_session
 from knowledge import replay
 from coordination import board, question_availability, question_blocked, repair_round
 from runner import intake_chain
-from runtime_support import read_json, write_json
+from runtime_support import read_json
 from support import InstanceCase, RECORDS, SUM_ZERO, module_text, theorem, record_text
 from canon_tool import log
 from test_publication import (APPROACH, FURTHER, INFORMAL, ORIGINAL, PAIRING, ROOT_RECORD, SKETCH, STEP, STEP_RECORD,
@@ -434,59 +434,6 @@ class WholeReconciliationTests(ReconciliationCase):
                 self.assertFalse(self.prepare(candidates[1], expect_ok=False)['ok'])
 
 
-    def test_a_published_bibliography_entry_is_replaced_only_where_the_candidate_names_it_and_review_agrees(self):
-        first, corrected, other = ('@book{Sum,\n  title = {East}\n}', '@book{Sum,\n  title = {East},\n  year = {1801}\n}',
-                                   '@book{Sum,\n  title = {East},\n  year = {1802}\n}')
-
-        def cites(name, entry, *named):
-            folder = self.candidate(approaches={f'Small/root/{name}.md': APPROACH + '\nSee [Sum].\n'}, prepare=False)
-            write(folder / 'bibliography.bib', entry + '\n')
-            write_json(folder / 'change.json', {**read_json(folder / 'change.json'), 'replace_bibliography': list(named)})
-            return folder
-
-        bibliography = self.canon().bibliography
-        base = cites('base', first)
-        self.prepare(base)
-        _, engine = self.publish(base)
-        # Two candidates correct the same entry against the same published text, and a third does it for review to decline.
-        candidates = [cites('year', corrected, 'Sum'), cites('late', other, 'Sum'), cites('declined', other, 'Sum')]
-        for folder in candidates:
-            receipt = self.prepare(folder)
-            self.assertEqual(receipt['bibliography_bases'], {'Sum': first})
-        declined = {**self.verdicts(candidates[2]),
-                    'bibliography': [{'key': 'Sum', 'replaces': False, 'reason': 'The year is not in the source.'}]}
-        kept, engine = self.publish(candidates[2], declined, engine=engine)
-        self.assertEqual(bibliography.read_text(encoding='utf-8'), first + '\n')
-        self.assertEqual(read_json(self.instance / 'knowledge/changes' / kept / 'applied.json')['bibliography'], [])
-        self.assertFalse((self.canon().history / 'bibliography').exists())
-        cid, engine = self.publish(candidates[0], engine=engine)
-        self.assertEqual(bibliography.read_text(encoding='utf-8'), corrected + '\n')
-        self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'applied.json')['bibliography'], ['Sum'])
-        self.assertEqual(engine.model['changes'][cid]['bibliography'], ['Sum'])
-        self.assertIn('Bibliography entries replaced: Sum', log(engine.model, 1, name=cid))
-        [left] = (self.canon().history / 'bibliography/Sum').iterdir()
-        self.assertIn(cid, left.read_text(encoding='utf-8'))
-        # The entry changed under the second candidate after it was prepared, so the whole of it is reconciled.
-        late, engine = self.publish(candidates[1], engine=engine, expect=False)
-        self.assertIsNone(late)
-        _, output, _ = self.one_reconciliation(engine, candidates[1])
-        self.assertIn('under Sum changed after this candidate was prepared', (output / 'report.md').read_text(encoding='utf-8'))
-        self.assertEqual(bibliography.read_text(encoding='utf-8'), corrected + '\n')
-        # An assessment that leaves a named key without a judgment does not pass.
-        again = cites('unjudged', other, 'Sum')
-        self.prepare(again)
-        session = self.root / 'review-without-judgment'
-        (session / 'output').mkdir(parents=True)
-        write_json(session / 'input.json', {'instance': str(self.instance), 'session': 'review-without-judgment',
-                                            'role': 'review', 'pipeline': None,
-                                            'task': {'kind': 'candidate', 'candidate': str(again),
-                                                     'candidate_hashes': tree_hashes(again)}})
-        write_json(session / 'output/assessment.json', {**self.verdicts(again), 'bibliography': []})
-        write(session / 'output/feedback.md', 'Checked.')
-        [fault] = check_session(session)
-        self.assertIn('"bibliography" needs one entry per key under "replace_bibliography"', fault)
-
-
     def assert_whole(self, engine, folder, reason, canon_before, events_before):
         """Nothing of the candidate was published, and the whole of it goes to one peer with the review."""
         self.assertEqual(self.canon_bytes(), canon_before)
@@ -558,7 +505,19 @@ class WholeReconciliationTests(ReconciliationCase):
         with patch('runner.update_index', side_effect=changed_statement):
             record, engine = self.publish(waiting, expect=False)
         self.assertIsNone(record)
-        self.assert_whole(engine, waiting, 'Small.oddSum_succ no longer matches prepared.json', before, [])
+        material, output = self.assert_whole(engine, waiting, 'Small.oddSum_succ no longer matches prepared.json',
+                                             before, [])
+        # The conflict names what differs, with the value of the receipt and the value of the publication's build,
+        # in the reason that the report prints and in conflicts.json.
+        prepared = read_json(waiting / 'prepared.json')['entries']['Small.oddSum_succ']['statement_hash']
+        conflict, = material['conflicts']
+        self.assertEqual(conflict['declaration'], 'Small.oddSum_succ')
+        self.assertEqual(conflict['changed'], {'statement_hash': {'prepared': prepared, 'now': prepared + '-changed'}})
+        self.assertEqual(conflict['reason'], (
+            f'Small.oddSum_succ no longer matches prepared.json. statement_hash — "{prepared}" in prepared.json, '
+            f'"{prepared}-changed" now. Compare the declaration, its statement and proof dependencies under the '
+            'current imports.'))
+        self.assertIn(conflict['reason'], (output / 'report.md').read_text(encoding='utf-8'))
 
     def test_a_runner_that_ends_after_the_reconciliation_was_queued_queues_it_once(self):
         first = self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD})

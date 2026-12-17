@@ -44,6 +44,7 @@ When `by` is `submission`, a peer received work for publication, repair or recon
 
 - With `by: operator`, the operator submitted the work. A researcher may have done it.
 - If `role` is `attempt`, `explore` or `formalizer`, a researcher in that role submitted part of the work while continuing the investigation.
+- With `role: organizer`, an organizer sent work for official review. `by` names the organizer’s session.
 - With `role: review`, a reviewer requested repairs. If you see `submission.reconciliation` too, the peer also had to resolve a conflict with intervening work.
 - With `role: reconciliation`, the conflict itself prompted the submission. In this case, `repair: true` means the deferred work was itself a repair.
 
@@ -126,9 +127,11 @@ If you used `--no-wait` or your shell stopped waiting, follow the build by ID. A
 "{{python}}" "{{skill}}/runtime/lean_broker.py" wait "{{work}}" <build ID>
 ```
 
+When you wait for a build, the client prints Lean’s output for failed dependencies outside the targets, then for the targets themselves.
+
 Read the final `lean-broker:` summary on stderr. The build must have status `finished`. Each entry in `modules` must also have status `finished` and `exit_code` 0. Modules under `cached` have already compiled successfully.
 
-* If Lean rejects a module, read its diagnostics. A dependent module marked `failed` because of that rejection may never have compiled.
+* If a module couldn’t compile because an import failed, follow `reason` to the failed import and read its diagnostics.
 * If the broker refuses the build before compiling anything, read `reason`. Check for missing local imports or a cycle.
 * If compilation was interrupted, canceled or ended abnormally, establish what happened before changing a proof. A negative or unusually large exit code can indicate a process failure. Once you’ve confirmed that compilation was interrupted, retry the build.
 * If the broker goes down while you wait, give the run time to restart it, then resume waiting with the same ID.
@@ -141,7 +144,7 @@ To inspect the build record, use `result` in place of `wait`. A successful looku
 
 In this record, `modules` includes cached modules. Require `status: finished` for the build. For each module that wasn’t cached, require both `status: finished` and `exit_code: 0`.
 
-The broker prints diagnostics only for targets. If an import failed, follow `reason` through the module rows to find the original failure. For a module with a `job` ID, look for `stdout.log` and `stderr.log` under `{{work}}/runner/lean/jobs/<job>/`. A cached module has no new job. To see its messages, name it as a build target.
+For a module with a `job` ID, look for `stdout.log` and `stderr.log` under `{{work}}/runner/lean/jobs/<job>/`. A cached module has no new job. To see its messages, name it as a build target.
 
 ## Requirements for Lean files
 

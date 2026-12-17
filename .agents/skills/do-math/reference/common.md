@@ -32,7 +32,7 @@ Distinguish the user’s instructions from the operator’s explanation. Read ea
 
 Check the evidence for mathematical claims, including those the user suggests. If you’re unsure how a user condition affects acceptance of a result, preserve the result and explain the uncertainty. If you’re reviewing the proof, explain how you applied the condition in reaching your verdict.
 
-Work in your session folder. Keep your files up to date for the next researcher and let the runner update the shared files. Write in English throughout the instance, including in notes, code comments, messages and briefings. Read and cite sources in their original languages and explain them in English.
+Work in your session folder. Keep your files up to date for the next researcher. Write in English throughout the instance, including in notes, code comments, messages and briefings. Read and cite sources in their original languages and explain them in English.
 
 ## Reading the canon
 
@@ -201,7 +201,9 @@ The official reviewer examines a frozen copy, obtains two independent sub-review
 
 The organizer’s proposals receive an advisory examination and go to publication without official review. The organizer can rearrange modules, improve descriptions and make reusable private lemmas public while preserving the existing mathematics.
 
-The organizer can also prove that two formulations agree. If one has a formal proof and the agreement covers the other in full, the organizer can use that proof to derive the other formulation directly. Any theorem the organizer adds requires a formal Lean proof and enters the canon as accepted. New claims or changes to arguments outside these permissions require a peer and official review.
+The organizer can also prove that two formulations agree. If one has a formal proof and the agreement covers the other in full, the organizer can use that proof to derive the other formulation directly. Any theorem the organizer adds requires a formal Lean proof and enters the canon as accepted.
+
+New claims or changes to arguments outside these permissions require official review. The organizer can [submit that work to a peer](retained-work.md#submitting-as-an-organizer).
 
 ### Checking what was published
 

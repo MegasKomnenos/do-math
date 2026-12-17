@@ -11,7 +11,7 @@ The runner reads your decisions from `output/assessment.json`. Use `task.kind` t
 
 For either assignment, you can [request a repair](#requesting-repairs). Give the peer a separate account of what needs correcting and why.
 
-Keep drafts under `work/` until you have both complete independent reports and have finished your own review. Put the feedback and any repair request in your own `output/`. Write `output/assessment.json` **last**. The host can end the session as soon as the files pass their checks.
+Keep drafts under `work/` until you have both complete independent reports and have finished your own review. Put the feedback and any repair request in your own `output/` with `assessment.json`.
 
 ## Feedback for either assignment
 
@@ -19,13 +19,13 @@ Write your feedback in a separate file, normally `output/feedback.md`. In `feedb
 
 Identify both sub-reviewers by model. Explain what you checked yourself, whose findings you adopted, how you verified them and how you resolved any disagreements.
 
-Cite the elements, files and passages that support the important claims, including those made in prose. Describe how far any defects extend and what you couldn’t assess.
+Cite the elements, files and passages that support the important claims, including those made in prose. Describe how far any defects extend and what you couldn’t assess. Bibliography entries have no verdicts of their own. Give your findings on citations and entries here, with the sources you checked.
 
 For a candidate, compare the proposal with the original work. Account for omissions and the peer’s additions. For a comprehensive review, address each part of the assignment and trace the consequences through the arguments that use the results.
 
 ### Corrections for the organizer or operator
 
-If the account of `q0`, a peer’s description of discoveries about `q0` or a folder description needs correction, start a feedback paragraph with `For the organizer:`. Quote the affected sentence. Explain the problem and give the evidence. If a description also failed to lead a reader to an element, include an `index_reports` entry.
+Start a feedback paragraph with `For the organizer:` for corrections to the account of `q0`, a peer’s description of discoveries about `q0`, a folder description, a record’s `## Literature` section or an entry the candidate adds to the bibliography. Quote the passage or give the entry’s key. Explain the problem and give the evidence. For a missed element, include an [`index_reports` entry](review-output.md#reports-about-the-index).
 
 The label helps an organizer find the correction in published feedback under `knowledge/changes/<id>/` or `knowledge/reviews/<id>/`. It sends no message. If you exclude the candidate or the runner defers the entire publication, the organizer won’t find the feedback there.
 
@@ -43,9 +43,9 @@ Include the five fields below in every candidate assessment, even if you exclude
 | `reason` | Explain your decision, including what remains useful despite any adverse verdicts. |
 | `contribution` | Assess the work as a whole for readers of the log. This text stays with the original description even if the runner publishes only part of the candidate. Make clear what depends on a proposed change. |
 | `feedback` | Give the path to your feedback file relative to `output/`. |
-| `elements` | Give one object for each name in `added` and `replaced` in the frozen `prepared.json`. Use `[]` if both lists are empty. Edits confined to a record receive no element verdict. Discuss them in feedback. |
+| `elements` | Give one object for each name in `added` and `replaced` in the frozen `prepared.json`. Use `[]` if both lists are empty. Explain any mismatch between the claim and the Lean statement in the element’s `reason`. For elements outside both lists, use feedback. |
 
-Judge replacements, corrected bibliography entries, questions and resolutions separately from the decision to publish. If you exclude the candidate, check [what to omit or decline](#exclusion). The examples below show individual fields in `assessment.json`. The [complete example](#example-of-a-complete-candidate-assessment) shows how several decisions fit together.
+Judge replacements, questions and resolutions separately from the decision to publish. If you exclude the candidate, check [what to omit or decline](#exclusion). The examples below show individual fields in `assessment.json`. The [complete example](#example-of-a-complete-candidate-assessment) shows how several decisions fit together.
 
 ### One entry for each element
 
@@ -155,20 +155,6 @@ In `reason`, explain what supports the answer or what remains unanswered. For an
   {"proposal": "upper", "resolved": false, "reason": "The argument leaves the endpoint open."}
 ]
 ```
-
-### Corrected bibliography entries
-
-If `change.json` lists keys under `replace_bibliography`, give one judgment per key in `bibliography`. Otherwise, omit the array or use `[]`.
-
-Set `key` to the listed key. Set `replaces` to true if the corrected entry in the candidate’s `bibliography.bib` should take the place of the published one. Use false to keep the published entry. In `reason`, say what you compared and where you confirmed the corrected details.
-
-```json
-"bibliography": [
-  {"key": "Example2003", "replaces": true, "reason": "Both entries describe the same article. The registry record confirms the added DOI and the page range."}
-]
-```
-
-With `replaces: false`, the runner leaves the published entry in place and can still install the rest of the candidate. Citations of that key then lead to the published entry, including citations in the candidate’s own texts. If one of those texts relies on the correction, explain the consequence in your feedback.
 
 ### Example of a complete candidate assessment
 

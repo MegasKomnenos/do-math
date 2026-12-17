@@ -110,7 +110,7 @@ def descent_tested():
     """Take the blind descent test on the descriptions of the output folder, by the command a session has.
 
     The command is `commands.canon` of input.json with `descent-test` as its command. It starts the test in
-    a process of its own and waits for it; with 0 every purpose passed or its reader could not be had, and
+    a process of its own and waits for it; with 0 the test was taken, whatever its reader chose, and
     the receipt descriptions/tests.json is written. The reader is a light session on the CLI that the
     instance's settings name as the Claude CLI, which in test_pipeline is the stand-in tests/light_cli.py."""
     command = ['descent-test' if part == '<command>' else part for part in inp['commands']['canon']]

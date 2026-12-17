@@ -21,7 +21,8 @@ from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, WINDOWS_RESERVED, Ca
                    publication_conflicts, relationship_errors, supporting_files,
                    read_record, record_file, remove_derived, required_pairs,
                    separate, sha256_text, start_build,
-                   statement_differences, sync_tree, update_index, wait_build, with_importers, withhold)
+                   statement_differences, statement_report_words, sync_tree, update_index, wait_build,
+                   with_importers, withhold)
 from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, carried_by, check_session, regular_tree, retirement_check, stays_settled,
                    taken_question_ids, tree_hashes, unaccepted, unsettled_after)
 import accounting
@@ -696,11 +697,12 @@ class Runner:
         """Give a submission to a peer of a pipeline of its own, which then goes the way of every other: the peer
         makes a candidate, a review judges it, and the runner publishes it.
 
-        A submission is work that a producing session gave a peer while its task goes on (coordination.submit),
-        what a review wants repaired (queue_repairs), or work that the operator gave one (main, `submit`, and each
-        part of an intake, advance_intake). The pipeline that a producing task's work reaches a peer by stays with
-        the task until the task ends (finish), so a submission has a pipeline of its own, and the task that it comes
-        from is not touched.
+        A submission is work that a producing session gave a peer while its task goes on, work that an organizer
+        gave one because its own change may not carry it (coordination.submit), what a review wants repaired
+        (queue_repairs), or work that the operator gave one (main, `submit`, and each part of an intake,
+        advance_intake). The pipeline that a producing task's work reaches a peer by stays with the task until the
+        task ends (finish), so a submission has a pipeline of its own, and the task that it comes from is not
+        touched.
 
         The source of the peer is the folder `sid`, which submission_source made. No session ran there, and the
         state has no session of that ID. The pipeline names the folder as its producer and is at the stage `peer`
@@ -714,7 +716,8 @@ class Runner:
 
         `name` is the file name of the request, or the name that queue_repairs gives what a review wants
         repaired, or advance_intake a part. `submission` holds `by`, `role`, `task` and `reason`: who submitted the
-        work, in which role, the pipeline of the task it comes from, and why. `pid` is the ID of the new pipeline
+        work, in which role, the pipeline of the task it comes from, which is None for the work of an organizer, of
+        the operator and of a comprehensive review, and why. `pid` is the ID of the new pipeline
         where the caller has chosen it, so that what it records of the pipeline goes to the disk in the same save."""
         pid = pid or uid('p')
         self.state['pipelines'][pid] = {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid,
@@ -893,9 +896,10 @@ class Runner:
             command = worker_command(self.settings['cli'][provider], selected['model'], selected['effort'], session,
                                      self.settings['mcp_servers'])
             launch = {'runner': self.identity, 'command': {'argv': command.argv, 'cwd': str(command.cwd)}}
-            # Every role is supervised by its host across turns. A producing role and a peer are asked to
-            # reconsider ending; a review and an organizer are resumed while their output does not pass the
-            # transport check (ending.py). The role in the policy tells the host which of the two applies.
+            # Every role is supervised by its host across turns: after a turn has ended the session is asked
+            # whether it has finished, and it ends on its own decision (ending.py). The role in the policy tells
+            # the host which text a resumed turn is given, and whether the output goes to the transport check
+            # before a decision to end counts.
             launch['end_check'] = {'maximum': self.settings['max_end_resumptions'],
                                    'resume_guidance': str(self.skill / 'resume'),
                                    'instance': str(self.instance), 'role': job['role'],
@@ -1149,12 +1153,13 @@ class Runner:
         authorization = s.get('end_check', {}).get('authorization') or {}
         interrupted = authorization.get('basis') == 'interrupted'
         # Any other end authorization by the host ends the session normally, even when its last turn stopped
-        # at the output-token cap with a nonzero exit: a peer's own decision, the host's check of a review's
-        # or an organizer's output, and for all three the resumption limit or an unavailable resumption.
-        # The output then goes to the transport check. A peer's own decision ends its session in this way also
-        # where the provider or the model refused the request after it (ending.supervise): the refusal has
-        # set its block above, or none where a safeguard stopped the turn, and it does not turn the peer into
-        # one that was stopped.
+        # at the output-token cap with a nonzero exit: the own decision of a peer, a review or an organizer,
+        # and for all three the resumption limit or an unavailable resumption. The output then goes to the
+        # transport check. The host made that check before it let a decision to end count (ending.own_ending),
+        # and it is made again here, on the research as it stands now. The session's own decision ends it in
+        # this way also where the provider or the model refused the request after it (ending.supervise): the
+        # refusal has set its block above, or none where a safeguard stopped the turn, and it does not turn
+        # the session into one that was stopped.
         ended = bool(authorization) and not interrupted
         failed = s.get('exit_code') != 0 and not ended
         stopped = bool(failed or s.get('launch_error') or interrupted or (s.get('refusal') and not ended))
@@ -1166,7 +1171,8 @@ class Runner:
         # transport check, as after a resumption that could not be made, and the stage is unfinished only when the
         # check refuses it. A cancellation by the operator stays an interruption. So does the loss of a host that
         # has recorded no such request: the first turn was cut off, or the host was lost before it recorded how
-        # that turn ended.
+        # that turn ended. A review or an organizer that is cut off in a resumed turn is replaced as well: what a
+        # peer leaves is judged by its review, and what a review or an organizer leaves is published as it stands.
         asked = (s.get('end_check', {}).get('request') or {}).get('round', 0) > 0
         kept = stopped and s['role'] == 'peer' and asked and not (session / 'CANCEL').exists()
         # The check reads the research, and takes the model this runner holds (held_research): a second model,
@@ -1273,12 +1279,9 @@ class Runner:
         `sid` is the session of the review and `job` its job, whose task names the candidate. `assessment` is
         the review's assessment where the caller has read it, and it is read here otherwise.
 
-        A frozen candidate that is found changed is a third case (recover_candidate): its review is given to
-        nobody either, whether the candidate is restored for another review or made again by a new peer. The
-        files of the candidate are then not the ones that were frozen, so with `candidate` false the reports
-        of the assessment alone are kept. No origin is given for that case, and the origin is then the one that
-        fits the review's verdict: `publication_failed` where the assessment says to publish, and `excluded`
-        where it does not.
+        When a frozen candidate has changed (recover_candidate), nothing is published on that assessment.
+        With `candidate` false, only the assessment's index reports are kept. The origin is
+        `publication_failed` if the assessment says to publish and `excluded` otherwise.
 
         The lines are written before the state that closes the review is saved. A runner that ends between
         the two writes them again when it comes to the same place again, and the reader gives the same report
@@ -1463,9 +1466,12 @@ class Runner:
     def recover_candidate(self, job, session, reason):
         """Keep the damaged evidence; restore verified bytes or have a fresh peer develop a candidate.
 
-        Either way no session is given the review that judged the candidate, so what its assessment reports of
-        the index is kept for the organizers first (keep_reports). A review that the runner collects with a
-        changed candidate may have ended without an assessment (finish); there is then nothing to keep."""
+        Either way the assessment of the review that judged the candidate has no effect: nothing of the
+        candidate is published on it. What it reports of the index is therefore kept for the organizers first
+        (keep_reports). Where the bytes are restored, the next review of the restored copy is given the folder
+        of this one under `previous_partial_sessions`, as a review that takes over unfinished work is (retry);
+        the new peer of a fresh candidate is not given it. A review that the runner collects with a changed
+        candidate may have ended without an assessment (finish); there is then nothing to keep."""
         if (self.session_dir(session['id']) / 'output/assessment.json').is_file():
             self.keep_reports(None, session['id'], job, candidate=False)
         task = job['task']
@@ -1638,7 +1644,7 @@ class Runner:
                 continue
             if change is None:
                 change = load_change(candidate)
-                paths = {item['declaration']: item['file'] for item in change['replace']}
+                paths = {item['declaration']: item.get('file') for item in change['replace']}
             idea = ['A reviewer can decline a replacement even when the proposed proof is correct. '
                     'Read the reviewer’s reasons under “Where it stops”.\n\n'
                     '### The peer’s account of the whole proposal',
@@ -1653,7 +1659,10 @@ class Runner:
                 name = verdict['element']
                 record = candidate / 'records' / (name_path(name) + '.md')
                 proof = parse_record(record.read_text(encoding='utf-8-sig'))['sections'].get('Proof') if record.is_file() else ''
-                idea.append(f"To read the proposed Lean declaration for `{name}`, open `{paths[name]}` in the frozen copy.")
+                idea.append(f"To read the proposed Lean declaration for `{name}`, open `{paths[name]}` in the frozen copy."
+                            if paths[name] else
+                            f"The proposal named no Lean file for `{name}` and so kept the Lean declaration "
+                            'as the canon had it.')
                 if proof:
                     idea += [f'The peer’s record gives this argument for `{name}`.', proof]
                 reasons.append(f"Reviewer’s comment on the proposed replacement of `{name}`\n\n"
@@ -1717,32 +1726,20 @@ class Runner:
         return change, {relative[:-3]: records[relative[:-3]] for relative in change['records']
                         if relative[:-3] not in skipped}
 
-    def bibliography_selected(self, publication, change):
-        """The keys under "replace_bibliography" of a candidate whose corrected entries review put in place.
-
-        Review says for each such key whether the corrected entry takes the place of the published one
-        (check.assessment_check). A declined correction leaves the published entry as the canon has it
-        (canon.merged_bibliography). A change that names no key has none, and no assessment is read for it:
-        an organizer's change, which has no review, names none (canon_tool.build_candidate refuses a key
-        without the entry, and check.organization_check the file that would hold it)."""
-        if not change['replace_bibliography']:
-            return []
-        assessment = read_json(self.session_dir(publication['session']) / 'output/assessment.json')
-        declined = {row['key'] for row in assessment['bibliography'] if row['replaces'] is False}
-        return [key for key in change['replace_bibliography'] if key not in declined]
-
     def publication_failed(self, publication, reason):
         """A candidate that cannot be applied or does not build on the canon as it now is, or that the check of what
         it changed refuses.
 
         A candidate whose parts conflict with publications made since it was prepared is not one of these: what
         conflicts is held back and reconciled, and the rest is published (separate_candidate, reconcile). What
-        comes here is a compile that Lean rejected, or a change that a machine finds wrong on the canon as it now
-        is. A build that failed would break the canon for every session, and the peer could not know what was
-        published after its session ended. A replacement peer therefore receives the original work, the earlier
-        peer's work, the reason and the folder of the review that accepted the candidate, and its candidate
-        receives a new review. An organizer's change is made again by a replacement organizer. What the candidate
-        and its review reported of the index is kept for the organizers (keep_reports): the review is cancelled."""
+        comes here is a compile that Lean rejected, a change that the check of the candidate refuses on the canon
+        as it now is (canon.check_applied), or a report for which the runner found no matching declaration
+        and new statement hash (advance_build). A build that failed would break the canon for every session, and
+        the peer could not know what was published after its session ended. A replacement peer therefore
+        receives the original work, the earlier peer's work, the reason and the folder of the review that
+        accepted the candidate, and its candidate receives a new review. An organizer's change is made again by a
+        replacement organizer. What the candidate and its review reported of the index is kept for the organizers
+        (keep_reports): the review is cancelled."""
         job = self.state['jobs'][publication['job']]
         session = self.state['sessions'][publication['session']]
         if publication['event']['kind'] == 'change':
@@ -1884,6 +1881,9 @@ class Runner:
                                                       lambda qid: canonical_question(self.model, qid))
                     if conflicts:
                         raise CanonError(conflicts[0]['reason'] + '\nPrepare the change again using the current canon.')
+                    # The change can bring bibliography entries, and a publication made since it was prepared
+                    # can have given one of their keys to another work.
+                    supporting_files(canon, candidate, change)
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
                 removed = []
@@ -1917,9 +1917,12 @@ class Runner:
             publication.update(changed=changed, extracted=extracted, removed=removed, extraction=EXTRACTION)
             if changed or removed:
                 try:
+                    # No estimate of its own: the build is reserved by what the broker has measured of compiles
+                    # with these imports, as a session's `prepare` of the same candidate was, and by the
+                    # accepted setting for imports the broker has not measured (lean_broker.default_estimate).
                     build = start_build(self.instance, stage / 'lean', self.model['library'], 'runner',
-                                        self.settings['lean']['calibration_expect_mb'], extracted,
-                                        required_pairs(records), index=index)
+                                        None, extracted, required_pairs(records), index=index,
+                                        unmeasured=self.settings['lean']['calibration_expect_mb'])
                 except NoBroker as exc:  # the publication waits for one, above
                     self.no_broker = event['id']
                     self.state['last_error'] = {'at': time.time(), 'error': str(exc)}
@@ -1979,32 +1982,68 @@ class Runner:
             checked = check_applied(index, new, change, records,
                                     lambda name: read_record(canon, name),
                                     self.settings['lean']['allowed_axioms'], organizer=organizer, model=self.model,
-                                    sources=(canon.lean, stage / 'lean') if (stage / 'index.json').exists() else None)
+                                    sources=(canon.lean, stage / 'lean') if (stage / 'index.json').exists() else None,
+                                    root=self.model['root_declaration'])
             errors = checked['errors']
+            prepared = receipt if applying else read_json(candidate / PREPARED)
+            # Match reports by declaration and new statement hash. An unmatched report goes back
+            # with the candidate (publication_failed).
+            held = [prepared]
+            verified = self.session_dir(publication['session']) / 'work/verify/outcome.json'
+            if not organizer and verified.is_file():
+                # Only a readable result for the same tree as the receipt contributes reports.
+                try:
+                    verification = read_json(verified)
+                except (OSError, ValueError):
+                    verification = {}
+                if isinstance(verification, dict) and verification.get('tree') == prepared.get('tree'):
+                    held.append(verification)
+            read = {(report['declaration'], report['statement_hash_after'])
+                    for source in held for report in source.get('statement_reports', [])}
+            where = 'prepared.json' if organizer else (
+                'prepared.json or the last completed verify result for this candidate')
+            errors += ['The check at the publication reports a changed statement hash. '
+                       f'The runner found no match for this declaration and new hash in {where}. '
+                       + statement_report_words(report)
+                       for report in checked['statement_reports']
+                       if (report['declaration'], report['statement_hash_after']) not in read]
             conflict = False
+            differing = []
             if not organizer and errors:
                 # Another publication may have introduced the same name in a different module.
                 conflict = any(new['entries'][name]['module'] != entry['module']
                                for name, entry in index['entries'].items() if name in new['entries'])
             elif not organizer and (checked['added'] or checked['replaced']):
-                # Imports can change what Lean makes of the same candidate files.
-                prepared = (receipt if applying else read_json(candidate / PREPARED))['entries']
+                # Imports can change what Lean makes of the same candidate files. Each declaration that differs
+                # is named with what the receipt holds of it and what the index of this build holds, so that the
+                # peer who reconciles the candidate starts from the difference and need not find it again.
                 for name in checked['added'] + checked['replaced']:
-                    before = prepared.get(name)
+                    before = prepared['entries'].get(name)
                     after = new['entries'][name]
-                    if (before is None or any(before[key] != after[key]
-                                              for key in ('kind', 'statement_hash', 'lean_proof', 'uses'))
-                            or before['premises'] != proof_premises(after, new['entries'])):
+                    now = {**{key: after[key] for key in ('kind', 'statement_hash', 'lean_proof', 'uses')},
+                           'premises': proof_premises(after, new['entries'])}
+                    changed = {key: {'prepared': before[key] if before else None, 'now': value}
+                               for key, value in now.items() if before is None or before[key] != value}
+                    if changed:
                         conflict = True
-                        errors.append(f'{name} no longer matches prepared.json. Compare the declaration, '
-                                      'its statement and proof dependencies under the current imports.')
+                        differing.append({
+                            'declaration': name, 'changed': changed,
+                            'reason': f'{name} no longer matches prepared.json. ' + (
+                                '; '.join(f"{key} — {json.dumps(pair['prepared'], ensure_ascii=False)} in "
+                                          f"prepared.json, {json.dumps(pair['now'], ensure_ascii=False)} now"
+                                          for key, pair in changed.items())
+                                if before else 'prepared.json has no entry for it')
+                            + '. Compare the declaration, its statement and proof dependencies under the '
+                              'current imports.'})
+                errors += [item['reason'] for item in differing]
             if conflict:
                 # The candidate's modules were built together. Reconcile them together.
                 earlier = publication.get('withheld') or {}
                 return self.reconcile(publication, {
                     'replace': [], 'texts': [], 'resolutions': [], 'whole': True,
                     'pipeline': earlier.get('pipeline') or uid('p'),
-                    'conflicts': [*earlier.get('conflicts', []), *({'reason': error} for error in errors)]})
+                    'conflicts': [*earlier.get('conflicts', []),
+                                  *(differing or ({'reason': error} for error in errors))]})
             if errors:
                 return self.publication_failed(publication, '; '.join(errors))
             # A concurrent publication can bring in the same proposition under another name.
@@ -2016,8 +2055,8 @@ class Runner:
                     from lean_broker import NoBroker
                     try:
                         publication['comparison'] = start_build(
-                            self.instance, stage / 'lean', self.model['library'], 'runner',
-                            self.settings['lean']['calibration_expect_mb'], [], pairs, targets=[], index=new)
+                            self.instance, stage / 'lean', self.model['library'], 'runner', None, [], pairs,
+                            targets=[], index=new, unmeasured=self.settings['lean']['calibration_expect_mb'])
                     except NoBroker:
                         return False
                     self.save()
@@ -2029,11 +2068,6 @@ class Runner:
             # The index records the axioms Lean reported. Compilation alone cannot establish that
             # kernel checking was enabled for every declaration. See operator/results.md.
             applied = {key: checked[key] for key in ('added', 'replaced', 'records', 'retired')}
-            if change['replace_bibliography']:
-                # The bibliography entries this publication replaces, for a candidate that names any: a replay
-                # shows them in the log (knowledge.change_event), and the written part puts no other corrected
-                # entry in place (canon.apply_written).
-                applied['bibliography'] = self.bibliography_selected(publication, change)
             withheld = publication.get('withheld')
             if withheld:
                 # Read by a replay with the rest of the change (knowledge.change_event): what the change leaves out,
@@ -2092,10 +2126,7 @@ class Runner:
                     'propose it under your own peer session ID with a new label.')}
                     for qid in occupied)
         try:
-            selected = self.bibliography_selected(publication, change)
-            supporting_files(canon, self.publication_candidate(publication), change,
-                             receipt['bibliography_bases'] if selected else None,
-                             [key for key in change['replace_bibliography'] if key not in selected])
+            supporting_files(canon, self.publication_candidate(publication), change)
         except CanonError as exc:
             # Citations and evidence references can occur anywhere in the proposal.
             taken.append({'reason': str(exc)})
@@ -2263,7 +2294,8 @@ class Runner:
         written against. Both use the candidate path so that proposals for questions later merged
         retain separate bases. `current/` holds the present text at its path in the canon.
         For each proof held back, `proposed/` holds the candidate's declaration at its path in the
-        candidate, and `base/lean/` and `current/lean/` hold the declaration as the canon
+        candidate, or nothing where the replacement named no file and so proposed to keep the declaration,
+        and `base/lean/` and `current/lean/` hold the declaration as the canon
         held it when the candidate was prepared and as it holds it now, under the path of its name. The base is
         found in the instance's Git history (text_in_history, declaration_in_history), and conflicts.json names the
         commit of each. A base that the history does not give back is named as not found. conflicts.json holds all
@@ -2315,7 +2347,8 @@ class Runner:
             name = item['declaration']
             if name not in withheld['replace']:
                 continue
-            row = {'declaration': name, 'proposed': kept('proposed', item['file'], (candidate / item['file']).read_bytes()),
+            row = {'declaration': name,
+                   'proposed': kept('proposed', item['file'], (candidate / item['file']).read_bytes()) if 'file' in item else None,
                    'imports': item['imports'], 'base': None, 'base_commit': None, 'current': None}
             relative = f'lean/{name_path(name)}.lean'
             found = declaration_in_history(self.instance, name, receipt['bases'].get(name), receipt['revision'])
@@ -2399,7 +2432,9 @@ class Runner:
                       f'- When the runner prepared this report — {version(row, "current")}', '']
         for row in proofs:
             lines += [f'### Proposed replacement of `{row["declaration"]}`', '',
-                      f'- Proposed declaration — `{row["proposed"]}`',
+                      f'- Proposed declaration — `{row["proposed"]}`' if row['proposed'] else
+                      '- Proposed declaration — none. The candidate named no Lean file and so kept the Lean '
+                      'declaration it was prepared against',
                       f'- When the peer prepared the candidate — {version(row, "base")}',
                       f'- When the runner prepared this report — {version(row, "current")}']
             if row['imports']:
@@ -2840,10 +2875,11 @@ class Runner:
     def check_root(self):
         """Once the root is formally settled, compare its statement with the root the first commit fixed.
 
-        Publication checks protect existing statements, definitions and the original definition
-        modules. Compare both indexes again here (canon.statement_differences). Compare the files
-        as well, since the index can omit private helpers. Even a comment can account for a file
-        difference. These comparisons compile nothing and cannot establish semantic equivalence.
+        Publication checks hold the statement hash of the root and of what its statement rests on,
+        the text of definitions and the original definition modules (canon.check_applied,
+        canon.check_definition_modules). Compare both indexes again here (canon.statement_differences).
+        Compare the files as well, since the index can omit private helpers. Even a comment can account
+        for a file difference. These comparisons compile nothing and cannot establish semantic equivalence.
 
         Keep the last comparison even if settlement lapses. Reuse it for the same settling proof
         and structural revision. On a new comparison, request comprehensive review only if the
@@ -3757,8 +3793,13 @@ def main(argv=None):
                     'by canon_tool.py index INSTANCE. Pass that number to --revision. A later number can '
                     'clear reports of misleading descriptions from index --due before you see them. '
                     'Test the descriptions first as explained in operator/contributions.md. This command '
-                    'does not check descriptions/tests.json. After publication, inspect knowledge/descriptions/ '
-                    'for skipped names and check the current index.',
+                    'carries results from descriptions/tests.json if they match the test saved in the instance. '
+                    'tests_carried counts all results in the request, whatever their outcome. If the command '
+                    'leaves out an existing test file, tests_left_out explains why. Without a pass, index --due '
+                    'lists the published description as untested unless the canon already marks that text as tested. '
+                    'No test result stops the request. '
+                    'After publication, inspect knowledge/descriptions/ for skipped names and check the '
+                    'current index.',
         'submit': 'The command copies the folder for the peer. Later edits to the original do not reach the peer. '
                   'After collection, find all copies of sessions/<id>/submission.json whose request field '
                   'matches the request filename. An interruption can leave a copy without a pipeline. '
@@ -4020,13 +4061,22 @@ def main(argv=None):
                         target = canon_index.description_file(copy, kind, name)
                         target.parent.mkdir(parents=True, exist_ok=True)
                         write_text(target, text)
-                results, _ = canon_index.taken_results(args.folder, instance, 'operator')
+                # The results go with the texts where the receipt is that of a test saved in this instance
+                # (canon_index.taken_results). A receipt that is not is left out, and the output says why: the
+                # publication then has no result for any description and records as untested each one whose text
+                # the canon does not already hold as tested (canon_index.gather), which the operator would
+                # otherwise learn from the index afterwards. Without the file there is nothing to leave out and
+                # nothing to say.
+                results, left_out = canon_index.taken_results(args.folder, instance)
                 if results:
                     write_json(copy / 'descriptions/tests.json', {'results': results})
                 write_json(path, {'kind': 'descriptions', 'reason': args.reason, 'folder': str(copy),
                                   'revision': revision})
             result.update(request=str(path), modules=len(described['modules']), folders=len(described['folders']),
-                          revision=revision)
+                          revision=revision, tests_carried=len(results))
+            if left_out:
+                result['tests_left_out'] = (f'descriptions/tests.json was left out: {left_out}. The request '
+                                            'carries the descriptions without test results.')
         elif args.command == 'submit':
             # The operator's material, such as things that sessions left in their reports, reaches the canon
             # only through a peer and a review, as a producing session's work does (Runner.take_submission).

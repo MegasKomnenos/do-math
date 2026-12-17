@@ -100,6 +100,29 @@ class BothCompilers:
         self.assertEqual(receipt['entries']['Small.t']['statement_hash'],
                          receipt['entries']['Small.again']['statement_hash'])
 
+    def test_a_moved_theorem_with_an_unnamed_binder_is_reported_with_the_same_term(self):
+        # Lean names a binder that the author left without a name after the module of the declaration, and the
+        # statement hash is taken with the names of binders. An organizer moves such a theorem to another module
+        # and leaves its text as it is. The move is reported and not refused, the hash that leaves binder names
+        # out is the same, and the statement prints as before.
+        half = theorem('halfStep', '(n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + (2 * n + 1)')
+        self.publish(self.candidate(modules={'Small/Half.lean': module_text(half)},
+                                    records={'Small/halfStep.md': record_text('The step of the sum.')}))
+        held = Canon(self.instance).load_index()['entries']['Small.halfStep']
+        folder = self.candidate(prepare=False)
+        write_json(folder / 'organization.json', {**PASS, 'batch': [], 'merge_questions': [], 'delete': ['Small.Half']})
+        (folder / 'rewrite/lean/Small/Moved').mkdir(parents=True)
+        (folder / 'rewrite/lean/Small/Moved/Half.lean').write_text(module_text(half), encoding='utf-8', newline='\n')
+        receipt = self.prepare(folder, role='organizer')
+        report, = receipt['statement_reports']
+        self.assertEqual(report, {
+            'declaration': 'Small.halfStep', 'kind': 'theorem', 'module_before': 'Small.Half',
+            'module_after': 'Small.Moved.Half', 'source_text': 'unchanged',
+            'statement_before': held['statement'], 'statement_after': held['statement'],
+            'statement_hash_before': held['statement_hash'], 'statement_hash_after': report['statement_hash_after'],
+            'match_hash': 'same', 'relations': []})
+        self.assertNotEqual(report['statement_hash_after'], held['statement_hash'])
+
     def test_quoted_names_survive_statement_comparison_and_approach_search(self):
         from search import approach_units
         name = 'Small.«ℓ²».bound'
@@ -272,14 +295,23 @@ class AnotherExtractionTests(ScenarioCase):
         work = self.root / 'prepare'
         first = canon_tool.build_candidate(self.instance, 'test', folder, work, 64, 120, 'peer')
         state = read_json(work / 'state.json')
-        self.assertEqual(state['extraction'], canon_tool.EXTRACTION)
+        self.assertEqual(state['extraction'], canon_tool.CANDIDATE_EXTRACTION)
+        # Only candidate builds changed their questions. Publications still use the original extraction.
+        from canon import extraction_source, sha256_text
+        previous = sha256_text('private dependencies v2\n' + extraction_source('', [], []))[:16]
+        self.assertEqual(runtime.EXTRACTION, previous)
+        self.assertNotEqual(state['extraction'], previous)
         # The same candidate on the same canon keeps its build.
         self.assertEqual(canon_tool.build_candidate(self.instance, 'test', folder, work, 64, 120, 'peer')['build'], first['build'])
         self.assertEqual(read_json(work / 'state.json')['build'], state['build'])
-        # A build kept from a version whose extraction printed other rows is not read.
-        write_json(work / 'state.json', {key: value for key, value in state.items() if key != 'extraction'})
-        self.assertTrue(canon_tool.build_candidate(self.instance, 'test', folder, work, 64, 120, 'peer')['ok'])
-        self.assertNotEqual(read_json(work / 'state.json')['build'], state['build'])
+        # A mark from before the extra questions, or no mark at all, calls for a new build.
+        for mark in ({'extraction': previous}, {}):
+            with self.subTest(mark=mark):
+                state = read_json(work / 'state.json')
+                del state['extraction']
+                write_json(work / 'state.json', {**state, **mark})
+                self.assertTrue(canon_tool.build_candidate(self.instance, 'test', folder, work, 64, 120, 'peer')['ok'])
+                self.assertNotEqual(read_json(work / 'state.json')['build'], state['build'])
 
 
 class RootCheckTests(ScenarioCase):
@@ -358,7 +390,7 @@ class RootCheckTests(ScenarioCase):
         record = engine.state['root_check']
         # The stand-in compiler takes the whole text of this definition for its statement, since the text
         # has no `:=`. Lean keeps the type and the body apart; LeanItselfTests shows what it reports.
-        difference = 'the statement of Small.oddSum differs from the one in the first commit'
+        difference = 'the statement hash of Small.oddSum differs from the one in the first commit'
         # The edit also left the file of the definition's module other than the first commit has it.
         self.assertEqual((record['status'], record['differences']), ('changed', [difference, FILE_CHANGED]))
         requests = self.requests()
@@ -587,6 +619,20 @@ class LeanItselfTests(BothCompilers, ScenarioCase):
             self.publish(folder)
         self.scenario('kinds', build)
 
+    def test_lean_answers_a_standing_pair_under_the_names_it_printed_without_quotes(self):
+        stage = self.root / 'quoted'
+        (stage / 'Small').mkdir(parents=True)
+        for module, name in (('Other', '«alt/-✝-/»'), ('Target', '«T✝»')):
+            (stage / 'Small' / (module + '.lean')).write_text(
+                module_text(theorem(name, ': True', proof='trivial'), imports=()), encoding='utf-8')
+        pair = ('same', 'Small.alt/-✝-/', 'Small.T✝')
+        index = {'entries': {pair[1]: {'module': 'Small.Other'}, pair[2]: {'module': 'Small.Target'}}}
+        build = start_build(self.instance, stage, 'Small', 'operator', self.expect_mb, ['Small.Target'], [],
+                            index=index, standing=[pair])
+        outcome = wait_build(self.instance, build, self.patience)
+        self.assertTrue(outcome and outcome['ok'], outcome)
+        self.assertEqual(outcome['pairs'], {'|'.join(pair): True})
+
     def test_authored_challenge_preserves_the_local_scale_and_supports_a_separate_lemma(self):
         source = self.root / 'input'
         text = """module
@@ -797,7 +843,7 @@ public theorem Small.root : Small.Scale.size = 2 := by sorry
         rewrite(self.instance / 'canon/lean/Small/Root.lean', 'oddSum n = n * n', 'oddSum n = n * n + 0')
         index = reindex(self)
         self.assertEqual(statement_differences(posed, index, 'Small.root'),
-                         ['the statement of Small.root differs from the one in the first commit'])
+                         ['the statement hash of Small.root differs from the one in the first commit'])
         # A runner does not start on such a canon at all.
         with self.assertRaisesRegex(ValueError, 'root statement changed'):
             runtime.Runner(self.instance, self.skill)

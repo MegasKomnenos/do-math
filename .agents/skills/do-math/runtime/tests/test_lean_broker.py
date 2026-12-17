@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -1331,7 +1332,7 @@ class BrokerTests(BrokerFixture):
         for job in configured:
             self.assertEqual(runtime_support.read_json(self.paths.job(job["id"]) / "launch.json")["cwd"], str(project))
 
-    def test_submission_requires_estimate_session_and_existing_file(self):
+    def test_submission_requires_a_session_an_existing_file_and_a_positive_estimate(self):
         with patch.object(lean_broker, "ensure_broker", return_value={}):
             path = self.session_file("s1")
             with self.assertRaisesRegex(ValueError, "expect-mb"):
@@ -1345,10 +1346,162 @@ class BrokerTests(BrokerFixture):
             receipt = lean_broker.submit(self.paths, source(self.root / "outside.lean"), 10, "s9")
             self.assertEqual(receipt["session"], "s9")
             self.assertEqual(len(list(self.paths.queue.glob("*.json"))), 1)
-        for argv in (["run", str(self.instance), str(path), "--session", "s1"],
-                     ["run", str(self.instance), str(path), "--expect-mb", "10"]):
-            with self.assertRaisesRegex(SystemExit, "2"), contextlib.redirect_stderr(io.StringIO()):
-                lean_broker.main(argv)
+            # An estimate that was given and is no positive integer is refused through the command line as well.
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(lean_broker.main(["run", str(self.instance), str(path), "--session", "s1",
+                                                   "--expect-mb", "0"]), 1)
+            self.assertIn("positive integer", err.getvalue())
+            self.assertEqual(len(list(self.paths.queue.glob("*.json"))), 1)
+        with self.assertRaisesRegex(SystemExit, "2"), contextlib.redirect_stderr(io.StringIO()):
+            lean_broker.main(["run", str(self.instance), str(path), "--expect-mb", "10"])
+
+    def submitted(self, *command):
+        """The receipt of a `submit`, or of a `build --no-wait`, made through the command line without an estimate."""
+        out = io.StringIO()
+        with patch.object(lean_broker, "ensure_broker", return_value={}), contextlib.redirect_stdout(out):
+            self.assertEqual(lean_broker.main([command[0], str(self.instance), *map(str, command[1:]),
+                                               "--session", "s1"]), 0)
+        return json.loads(out.getvalue())
+
+    def test_a_request_without_an_estimate_carries_what_the_broker_measured_of_such_compiles(self):
+        # A session used to look in `status` and in the calibration table for what compiles with its file's imports
+        # had taken, and to give that as `--expect-mb`. The lookup has one answer, so the client makes it where the
+        # option is absent, and the receipt shows the figure. The option stays for a caller that knows more.
+        first = self.session_file("s1", alloc_mb=40, sleep=1)
+        # No broker has served the instance, so nothing is measured: the figure is lean.calibration_expect_mb of
+        # the instance's settings, and a key that settings.json leaves out has its default, as it has for the broker.
+        del self.settings["lean"]["calibration_expect_mb"]
+        self.write_settings()
+        receipt = self.submitted("submit", first)
+        self.assertEqual(receipt["expect_mb"], runtime_support.LEAN_DEFAULTS["calibration_expect_mb"])
+        (self.paths.queue / (receipt["job"] + ".json")).unlink()
+        self.write_settings(calibration_expect_mb=48)
+        self.assertEqual(self.submitted("submit", first)["expect_mb"], 48)
+        for request in self.paths.queue.glob("*.json"):
+            request.unlink()
+        # One compile with these imports has been measured: the figure is their baseline and that compile's excess.
+        self.start_broker()
+        closure = self.compiled(first)["closure"]
+        table = lean_broker.Calibration(self.paths.calibration)
+        baseline, excess = table.baseline(closure), table.entry(closure)["excess_mb"]
+        self.assertEqual(len(excess), 1)
+        self.assertGreater(excess[0], 30)
+        figure = math.ceil(baseline + excess[0])
+        receipt = self.submitted("submit", self.session_file("s1", "B.lean"))
+        self.assertEqual(receipt["expect_mb"], figure)
+        # The broker takes the request as it takes one whose estimate the session gave.
+        self.until(lambda: self.finished(receipt["job"]))
+        job = self.broker.state["jobs"][receipt["job"]]
+        self.assertEqual((job["status"], job["exit_code"], job["expect_mb"], job["reserve"]["expected_mb"]),
+                         ("finished", 0, figure, figure))
+        # Nothing has been measured of a compile with other imports: its figure is the setting's.
+        other = self.session_file("s1", "C.lean", imports=("Mathlib.Order.Basic",))
+        self.assertEqual(self.submitted("submit", other)["expect_mb"], 48)
+        for request in self.paths.queue.glob("*.json"):
+            request.unlink()
+
+    def test_the_figure_from_the_table_is_the_90th_percentile_of_the_excesses_under_the_key_of_the_compile(self):
+        # The table and the state as a broker leaves them, written here so that the excesses are known.
+        plain = self.session_file("s1")
+        state = {"version": "Lean 4.0.0-test", "environment_key": "0123456789abcdef", "launcher": {"direct": False}}
+        runtime_support.write_json(self.paths.state, state)
+        library = lean_broker.closure_key(lean_broker.environment_of(state), ["Mathlib.Data.Nat.Basic"])
+        table = lean_broker.Calibration(self.paths.calibration)
+        table.record_baseline(library, {"imports": ["Mathlib.Data.Nat.Basic"]}, 100.0, 1.0)
+        table.save()
+        figure = lambda path, root=None: lean_broker.default_estimate(self.paths, [path], root)
+        self.assertEqual(figure(plain), 64)  # a baseline with no compile measured above it: the setting
+        for excess in [10.0] * 9 + [20.0]:
+            table.record_job(library, excess, 1.0)
+        table.save()
+        self.assertEqual(figure(plain), 110)  # ninth of ten
+        table.record_job(library, 900.0, 1.0)
+        table.save()
+        self.assertEqual(figure(plain), 120)  # tenth of eleven
+        for excess in [30.0] + [10.0] * 8:
+            table.record_job(library, excess, 1.0)
+        table.save()
+        self.assertEqual(figure(plain), 120)  # eighteenth of twenty
+        # The entry is that of the launch mode in force and of the way the file reads its imports. A compile
+        # launched directly, and a `module` file, have keys of their own, under which nothing is measured.
+        self.assertEqual(figure(self.session_file("s1", "Public.lean", module=True)), 64)
+        runtime_support.write_json(self.paths.state, {**state, "launcher": {"direct": True}})
+        self.assertEqual(figure(plain), 64)
+        runtime_support.write_json(self.paths.state, state)
+        # In a build an import whose file stands under the module root is no part of the key, and the request
+        # carries the largest of the targets' figures.
+        root = self.instance / "sessions" / "s1" / "work" / "lean"
+        basis = source(root / "Basis.lean")
+        uses = source(root / "Uses.lean", imports=("Basis", "Mathlib.Data.Nat.Basic"))
+        alone = source(root / "Alone.lean", imports=("Basis",))
+        self.assertEqual([figure(path, root) for path in (basis, uses, alone)], [120, 120, 64])
+        self.assertEqual(figure(uses), 64)  # as a single file, whose imports are all external
+        local = lean_broker.closure_key(lean_broker.environment_of(state), [])
+        table.record_baseline(local, {"imports": []}, 50.0, 1.0)
+        table.record_job(local, 200.0, 1.0)
+        table.save()
+        self.assertEqual(figure(alone, root), 250)
+        self.assertEqual(self.submitted("build", root, "Basis.lean", "Alone.lean", "--no-wait")["expect_mb"], 250)
+        self.assertEqual(self.submitted("build", root, "Basis.lean", "--no-wait")["expect_mb"], 120)
+
+    def test_a_table_or_a_state_that_is_not_what_the_broker_writes_gives_the_figure_from_the_settings(self):
+        # The client reads the table and the state as the broker last wrote them. A file that is no JSON, or JSON
+        # that does not hold what the broker writes there, gives no entry: the request carries the setting's
+        # figure, and the command does not end on the file.
+        plain = self.session_file("s1")
+        state = {"version": "Lean 4.0.0-test", "environment_key": "0123456789abcdef", "launcher": {"direct": False}}
+        library = lean_broker.closure_key(lean_broker.environment_of(state), ["Mathlib.Data.Nat.Basic"])
+        entry = {"imports": ["Mathlib.Data.Nat.Basic"], "baseline_mb": 100.0, "excess_mb": [10.0, 20.0],
+                 "seconds": [1.0, 1.0]}
+        measured = {"entries": {library: entry}}
+        figure = lambda: lean_broker.default_estimate(self.paths, [plain])
+        runtime_support.write_json(self.paths.state, state)
+        runtime_support.write_json(self.paths.calibration, measured)
+        self.assertEqual(figure(), 120)
+        for table in ({}, [], {"entries": []}, {"entries": {library: []}},
+                      {"entries": {library: {"baseline_mb": 100.0}}},
+                      {"entries": {library: {**entry, "excess_mb": ["much"]}}},
+                      {"entries": {library: {**entry, "baseline_mb": "high"}}}):
+            with self.subTest(table=table):
+                runtime_support.write_json(self.paths.calibration, table)
+                self.assertEqual(figure(), 64)
+        self.paths.calibration.write_text("{", encoding="utf-8")
+        self.assertEqual(figure(), 64)
+        runtime_support.write_json(self.paths.calibration, measured)
+        for saved in ([], {"version": "Lean 4.0.0-test"}, {**state, "launcher": "direct"}):
+            with self.subTest(state=saved):
+                runtime_support.write_json(self.paths.state, saved)
+                self.assertEqual(figure(), 64)
+        # The command that carries no estimate gives its receipt all the same.
+        runtime_support.write_json(self.paths.state, state)
+        runtime_support.write_json(self.paths.calibration, {})
+        self.assertEqual(self.submitted("submit", plain)["expect_mb"], 64)
+
+    def test_a_build_without_an_estimate_gives_its_figure_to_every_module_it_compiles(self):
+        # D imports B and C, which are local, so its figure is that of a file without external imports; A imports
+        # the library. One estimate goes with every module a build compiles: the largest of the targets' figures.
+        self.start_broker()
+        root = self.tree(A={"alloc_mb": 80, "sleep": 1}, D={"alloc_mb": 10, "sleep": 1})
+        self.assertEqual(self.built(root, [root / "D.lean"])["status"], "finished")
+
+        def figure(imports):
+            table = lean_broker.Calibration(self.paths.calibration)
+            key = lean_broker.closure_key(self.broker.environment_identity(), imports)
+            excess = sorted(table.entry(key)["excess_mb"])
+            return math.ceil(table.baseline(key) + excess[math.ceil(0.9 * len(excess)) - 1])
+        local, library = figure([]), figure(["Mathlib.Data.Nat.Basic"])
+        self.assertGreater(library, local)
+        receipt = self.submitted("build", root, "D.lean", "--fresh-targets", "--no-wait")
+        self.assertEqual(receipt["expect_mb"], local)
+        self.until(lambda: self.build_record(receipt["build"])["status"] in lean_broker.FINISHED)
+        self.assertEqual(self.module_job(receipt["build"], "D")["expect_mb"], local)
+        local, library = figure([]), figure(["Mathlib.Data.Nat.Basic"])
+        self.assertGreater(library, local)
+        receipt = self.submitted("build", root, "D.lean", "A.lean", "--fresh-targets", "--no-wait")
+        self.assertEqual(receipt["expect_mb"], library)
+        self.until(lambda: self.build_record(receipt["build"])["status"] in lean_broker.FINISHED)
+        self.assertEqual([self.module_job(receipt["build"], name)["expect_mb"] for name in "AD"], [library] * 2)
 
     def test_exit_rule_waits_for_sessions_and_jobs(self):
         self.start_broker()
@@ -2006,6 +2159,29 @@ class BuildTests(BrokerFixture):
         self.assertFalse(list(self.paths.cache.glob("*.olean")))
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(lean_broker.report_build(self.paths, record), 3)
+
+    def test_build_wait_relays_the_output_of_a_failed_import_before_the_targets_and_of_no_other_import(self):
+        # D is a target and is never compiled, because C, which it imports, fails. What Lean said of C is in C's
+        # output alone, so `wait` relays it although C is no target. B is no target and compiled: its output
+        # stays in its job folder. A is the second target, and its output follows that of the failed import.
+        self.start_broker()
+        root = self.tree(A={"marker": "A-COMPILED"}, B={"marker": "B-COMPILED"},
+                         C={"exit": 1, "marker": "C-REJECTED", "stderr": "C-DIAGNOSTIC"})
+        build_id = self.build(root, [root / "D.lean", root / "A.lean"])
+        self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = lean_broker.wait(self.paths, build_id)
+        self.assertEqual(code, 3)
+        relayed = out.getvalue()
+        self.assertIn("C-DIAGNOSTIC", err.getvalue())
+        self.assertLess(relayed.index("C-REJECTED"), relayed.index("A-COMPILED"))
+        self.assertNotIn("B-COMPILED", relayed)
+        self.assertNotIn("TARGET-D", relayed)
+        summary = json.loads(err.getvalue().strip().splitlines()[-1].split("lean-broker: ", 1)[1])
+        self.assertEqual(summary["reason"], "module D failed: dependency C ended with exit code 1")
+        self.assertEqual({m["module"]: (m["status"], m["exit_code"]) for m in summary["modules"]},
+                         {"A": ("finished", 0), "B": ("finished", 0), "C": ("finished", 1), "D": ("failed", None)})
 
     def test_target_compile_failure_reaches_build_wait_with_its_output_and_exit(self):
         self.start_broker()

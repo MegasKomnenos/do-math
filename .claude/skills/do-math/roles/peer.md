@@ -19,6 +19,7 @@ Follow the link for your assignment and read the source work before deciding wha
 | `attempt`, `explore` or `formalizer` | No `task.submission` field | [The whole investigation](#the-whole-investigation), including any work that remains after earlier submissions |
 | `submission` | `task.submission.role` is `attempt`, `explore` or `formalizer` | [The submitted part](#a-part-submitted-by-a-producer) |
 | `submission` | `by` is `operator` and `role` is `null` in `task.submission` | [The operator’s material](#material-from-the-operator), which may be one part of an ordered intake |
+| `submission` | `task.submission.role` is `organizer` | [The work an organizer passed on](#work-passed-on-by-an-organizer) for official review |
 | `submission` | `task.submission.role` is `review` | [The repair request](#a-repair) and any accompanying [publication conflict](#a-conflict-at-publication) |
 | `submission` | `task.submission.role` is `reconciliation` | [Work deferred at publication](#a-conflict-at-publication) because the canon changed |
 
@@ -107,7 +108,9 @@ If a computation establishes a result, describe the range and the arithmetic and
 
 Explain what a large computation establishes and what it leaves unexplained. Judge that independently of how the producer chose the method or weighed its cost. Keep useful findings about the cost or a better way to do the calculation.
 
-When you cite a theorem, identify the source and passage. Check that the work establishes the theorem and show how it applies. If the published proof uses extensive computation, both the theorem and a faithful formalization of that computation are eligible for acceptance. The scale of the published computation alone gives no reason to withhold acceptance.
+Check the [citations and bibliography entries](../reference/literature.md#citing-a-work-in-the-canon) in your candidate against the works and versions you used. For a cited theorem, identify the passage, check what it establishes and show how it applies.
+
+If the published proof uses extensive computation, both the theorem and a faithful formalization of that computation are eligible for acceptance. The scale of the published computation alone gives no reason to withhold acceptance.
 
 If a new proof would displace an existing one, check the [replacement requirements](../reference/change-format.md#replacing-a-proof) before basing other claims on the change. Giving the new proof its own name can preserve an argument that researchers still use. If correcting a written proof would expose an unsettled premise, tell the reviewer about the defect even if the correction can’t qualify as a replacement.
 
@@ -175,7 +178,7 @@ Use the same opening to report a problem with a command or the runner. Give the 
 
 Read the candidate from the perspective of a researcher trying to find this work in the index. Compare each new module description with the descriptions of neighboring modules. Compare each element’s description with its full record. If a description misled you or the producer, report it and explain what the search was meant to find.
 
-If you’ve added modules, run the blind descent test to see whether an independent reader would choose the right module from the index. Even if you’ve changed only text, run `commands.prepare` on the whole candidate. [The candidate change](../reference/change-format.md) explains both commands and how to interpret their results.
+For each new module, check the [blind descent test](../reference/change-format.md#the-blind-descent-test) results. Even if you’ve changed only text, run `commands.prepare` on the whole candidate.
 
 Once the candidate is substantially complete and preparation succeeds, commission an advisory examination with `commands.examine` if one is still due. Follow [Examinations](../reference/examinations.md) to brief the examiner or judge whether an earlier examination of this task covers the current candidate. Pay particular attention to arguments you’ve added or changed since the earlier reading.
 
@@ -195,11 +198,7 @@ After making corrections, repeat the applicable tests and preparation. Run `comm
 
 Keep the candidate itself accurate throughout your work. If you’re interrupted while reconsidering whether to finish, a candidate that passes the output check can go straight to review. Once the runner freezes the copy, neither edits to your files nor a message can change that copy. You may have no further turn to see what was published.
 
-The candidate is your output. Only producers write `output/outcome.json`. Follow the [instructions for retaining your work](../reference/retained-work.md#continuing-an-attempt-exploration-formalization-or-peer-session) to decide how to end the turn.
-
-* If the candidate is ready and there’s no end request, end the turn. The runner ordinarily resumes the conversation to ask for your decision.
-* If you receive an ordinary request and still have work to do, keep working here. When you decide to finish, answer with the current request ID.
-* If the runner warns that the conversation is nearly full, answer on this turn even if it’s your first. Finish or [hand the task over](../reference/retained-work.md#handing-a-task-over-to-a-new-session) using the ID in the warning.
+The candidate is your output. Only producers write `output/outcome.json`. Follow [Retained work](../reference/retained-work.md#continuing-an-attempt-exploration-formalization-or-peer-session) to finish or hand over the task.
 
 Keep `work/report.md` up to date so the next peer knows where to resume after a handover. List the source files you’ve read in full and those you still need to read, along with their folders. Explain the state of the candidate and the reasons for your decisions. Say which builds and other work remain.
 
@@ -285,6 +284,10 @@ To trace an earlier part, read `request` in `submission.json`. The request filen
 2. Look up that ID in `pipelines`. The `record` field gives the change ID, if any. Follow any pipelines whose `submission.task` names that pipeline, including further repairs and reconciliations.
 3. Read each published change and use the actual names and modules.
 
+### Work passed on by an organizer
+
+The field `submission.by` identifies the organizer’s session. There’s no parent investigation, so `submission.task` is null and the submitted copy is your whole assignment. Its `report.md` identifies the proposal, the declarations or questions involved and the evidence behind it.
+
 ### A repair
 
 Open `output/report.md` in the assigned source folder. The field `submission.by` identifies the reviewer who requested the repair. Read the assessment and feedback in `sessions/<by>/output/`.
@@ -315,7 +318,7 @@ Compare the proposed edits with the versions the runner could recover. Resolve r
 
 If `base_state` is `empty`, the preparation receipt recorded no earlier text at that location. If it’s `not found`, the runner couldn’t recover the earlier version. Consult the history and the original work before drawing a conclusion. If module or declaration names collide, you may need to start from the original candidate itself.
 
-For a proof, compare the records as well as the Lean declarations. A written argument can change even if the Lean text stays the same. The paths under `proofs` in `conflicts.json` lead to copies of the declarations. Look in `texts` for a deferred record. If you don’t find one there, check the original candidate, the published record and the history before deciding what the proof used.
+For a proof, compare the records as well as the Lean declarations. Under `proofs`, `proposed` is the path to the submitted Lean file or `null` if the entry omitted `file` and kept the canon’s declaration. Look in `texts` for a deferred record. If you don’t find one there, check the original candidate, the published record and the history before deciding what the proof used.
 
 Preserve what’s still useful from both contributions. Correct defects in the deferred material and explain your choices. If the canon already contains everything a proposed edit would add, omit the edit and say so.
 

@@ -495,13 +495,32 @@ def proof_problems(index, allowed, modules=None):
                        for name in sorted(opened)]
 
 
-def index_problems(index, root, statement_hash, allowed, records=None):
+TERM_HASH = ('For `match_hash`, Lean numbers universe parameters in declaration order and pairs their count '
+             'with the statement’s 32-bit term hash. The hash ignores binder names and whether arguments are implicit.')
+
+
+def posed_hash_problem(root, entry, statement_hash, posed_match=None):
+    """What a check says of a root whose statement hash is not the one the instance recorded when the root was posed.
+
+    A generated binder name alone can change the statement hash. When both indexes have
+    `match_hash`, compare it with the research value (`posed_match`) for context."""
+    match = ''
+    if posed_match and entry.get('match_hash'):
+        match = (f' {TERM_HASH} The root’s `match_hash` '
+                 + ('agrees with' if entry['match_hash'] == posed_match else 'differs from')
+                 + ' the one in the research index.')
+    return (f"the statement hash of the root {root} is {entry['statement_hash']}. The package must prove the "
+            f'root as posed, with the recorded `statement_hash` {statement_hash}. This hash covers Lean’s '
+            f'internal type string, including binder names, and the universe parameter count.{match}')
+
+
+def index_problems(index, root, statement_hash, allowed, records=None, posed_match=None):
     """The checks of a library that read its index.
 
-    The root is a theorem with the statement the instance fixed; every theorem has a complete proof
-    from the allowed axioms, and no declaration that is no element has an open proof (proof_problems); and
-    `canon.check_applied` reports nothing, which includes that no two names differ only in case.
-    With `records` (by name path) the records are due: every element has one, every record
+    The root is a theorem with the statement hash the instance fixed (posed_hash_problem); every theorem
+    has a complete proof from the allowed axioms, and no declaration that is no element has an open proof
+    (proof_problems); and `canon.check_applied` reports nothing, which includes that no two names differ
+    only in case. With `records` (by name path) the records are due: every element has one, every record
     has an element, and what a record claims to prove or refute Lean confirmed. Without, the same
     check runs with an empty record for every element, so that it reports what does not concern records."""
     entries = index['entries']
@@ -510,7 +529,7 @@ def index_problems(index, root, statement_hash, allowed, records=None):
     if entry is None or entry['kind'] != 'theorem':
         problems.append(f'the root {root} is not a theorem of the library')
     elif entry['statement_hash'] != statement_hash:
-        problems.append(f'the statement of the root {root} is not the statement that was posed')
+        problems.append(posed_hash_problem(root, entry, statement_hash, posed_match))
     problems += proof_problems(index, allowed)
     if records is None:
         given = {name_path(name): {'meta': {}, 'sections': {}} for name in entries}
@@ -615,6 +634,26 @@ def batches(items, size, key=lambda item: ''):
 def with_new_names(text, renames):
     """A text in which every renamed declaration that stands between backticks has its new name."""
     return BACKTICKED.sub(lambda match: '`' + renames.get(match[1], match[1]) + '`', text)
+
+
+def renamed_records(records, renames, removed):
+    """The records of `read_records` under a table of renamed declarations and a list of removed ones.
+
+    Each record stands under the new name of its declaration, a renamed declaration that its header names
+    after `proves` or `refutes` has its new name there, and the record of a removed declaration is left
+    out, as `follow_renames` leaves the files. A library in which declarations were renamed is asked
+    with these whether Lean confirms what the records claim (canon.required_pairs): asked under the old
+    names, it has no such declarations, and no claim about a renamed one would be confirmed."""
+    found = {}
+    for path, record in records.items():
+        name = path_name(path)
+        if name in removed:
+            continue
+        if not isinstance(record, CanonError):
+            record = {**record, 'meta': {key: renames.get(value, value) if key in ('proves', 'refutes') else value
+                                         for key, value in record['meta'].items()}}
+        found[name_path(renames.get(name, name))] = record
+    return found
 
 
 def follow_renames(records_root, renames, removed):
@@ -767,25 +806,35 @@ def bibliography_field(text, key, field):
 
 # ----------------------------------------------------------------------------- parts
 
+def term_hash_words(before, after, names):
+    """Compare `match_hash` for theorems with different statement hashes, where both values exist."""
+    same, other, none = [], [], []
+    for name in sorted(names):
+        old, new = before['entries'].get(name), after['entries'].get(name)
+        if old is None or new is None or old['kind'] != 'theorem' or new['kind'] != 'theorem' \
+                or old['statement_hash'] == new['statement_hash']:
+            continue
+        if not old.get('match_hash') or not new.get('match_hash'):
+            none.append(name)
+        else:
+            (same if old['match_hash'] == new['match_hash'] else other).append(name)
+    if not (same or other or none):
+        return ''
+    return (f' {TERM_HASH}'
+            + (' `match_hash` is the same in both libraries for ' + ', '.join(same) + '.' if same else '')
+            + (' `match_hash` differs for ' + ', '.join(other) + '.' if other else '')
+            + (' No `match_hash` comparison is available for ' + ', '.join(none) + '.' if none else ''))
+
+
 def interface(index, modules, fixed=()):
     """The declarations of a set of modules that keep their names and statements, with their statements.
 
     They are the declarations that elements of other modules use, and those of `fixed` that lie in these
     modules: the root and the main theorem, which every later step of a run finds by name. With each
-    of `fixed` comes what its statement rests on: the elements the statement names and, from a
-    definition among them, what the body of the definition names, as canon.statement_differences
-    goes from a statement. A part that changed one of these would change what the theorem says while
-    the text of its statement stays."""
+    of `fixed` comes what its statement rests on (canon.statement_scope). A part that changed one of these
+    would change what the theorem says while the text of its statement stays."""
     modules, entries = set(modules), index['entries']
-    used, pending = set(), list(fixed)
-    while pending:
-        name = pending.pop()
-        if name in used:
-            continue
-        used.add(name)
-        entry = entries.get(name)
-        if entry is not None:
-            pending += entry['statement_uses'] + ([] if entry['kind'] in canon.STATEMENT_KINDS else entry['uses'])
+    used = canon.statement_scope([entries], fixed)
     for entry in entries.values():
         if entry['module'] not in modules:
             used.update(entry['uses'] + entry['statement_uses'])
@@ -2194,8 +2243,9 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               + (' The draft proposed specializations for '
                  + ', '.join(f"`{entry['element']}`" for entry in instances) + '.' if instances else '')
               + (' The library proves the corresponding statements in Lean.' if cited_rows or instances else ''), '',
-              'For a numbered result the writer was asked to prove by specialization, look under `instance_of` '
-              'for the source and passage. The separate `instances` list can also include unnumbered results. '
+              'For a numbered result the draft proposed to prove by specialization, look under `instance_of` '
+              'for the source and passage. Its `key_cited` field says whether the section containing the proof '
+              'cites that source. The separate `instances` list can also include unnumbered results. '
               'Check which results the paper actually cites and how it verifies the hypotheses of any general '
               'theorem it applies. Consult the records for the passages the source readers could verify.', '',
               '## The licence', '',

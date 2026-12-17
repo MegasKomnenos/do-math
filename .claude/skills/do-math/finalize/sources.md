@@ -97,9 +97,7 @@ For each row in `requests.json`, start with `declaration`. Read the Lean stateme
 
 For an initial request, read `result` and `reason` together. Use the library’s mathematical terms and formulation in your queries wherever possible. Follow up on names and equivalent formulations you find in the request or the literature too. A textbook or survey can supply the result even if the original publication is unavailable.
 
-For a verified exact match, report `found: true` and supply the bibliography entry with its identifier. Reuse the existing key if the work is already listed. Otherwise, give it a new key. Follow this rule whenever you add a citation.
-
-Name that key in the record’s `source` header and give the evidence in `## Literature` as described above. Include the key and attributions in `sources.json` even if `cited.json` didn’t list it.
+For a verified exact match, report `found: true` and supply the bibliography entry with its identifier. Put the entry’s key in the record’s `source` header and the evidence in `## Literature`. Include the key and attributions in `sources.json` even if `cited.json` didn’t list the work.
 
 If you can’t verify an exact match, use `found: false`. Describe your search and any limits on it. Explain how the closest results differ from the requested claim. If the closest result is weaker, describe it only in `note`. A weaker result can’t justify either alternative below.
 
@@ -123,7 +121,7 @@ Report the general theorem under `instance`.
 * In `states`, give the full theorem in the library’s notation and conventions.
 * In `specialisation`, give the substitutions, show why each hypothesis holds and derive the exact conclusion the library needs.
 
-The writer assigned this application receives your statement and derivation. The writer must cite the theorem, check each hypothesis and carry out the deduction in the paper. The final paper may omit the application. Even if the writer uses it, the proof may receive no independent check.
+If the proposal reaches a section brief, the writer receives your statement and derivation. The argument may receive no independent check.
 
 In the record’s `## Literature` section, cite the general theorem in brackets and state exactly what the source supplies. Then give your derivation separately. Distinguish the steps you checked yourself from any you attribute to the source.
 
@@ -167,7 +165,9 @@ Proposing a stronger form under `stronger` doesn’t by itself require an attrib
 
 ### Revised files
 
-Return the complete bibliography in `output/bibliography.bib`. Start each entry at the beginning of a line, as in `@article{Example2003,`. Keep the original key of each entry you retain. For a new key, start with an ASCII letter or digit and use only ASCII letters, digits and `_.+:-` throughout. Otherwise the program can read the bibliography entry but miss a bracketed citation to it in a record.
+Return the complete bibliography in `output/bibliography.bib`. Start each entry at the beginning of a line, as in `@article{Example2003,`. Keep the original key of each entry you retain. For each citation you add, reuse the key for the same work and version or supply a new key if none exists.
+
+Start a new key with an ASCII letter or digit and use only ASCII letters, digits and `_.+:-` throughout. Otherwise the program can read the bibliography entry but miss a bracketed citation to it in a record.
 
 For each record you change, return the complete file at `output/records/<path>.md`, using its path under `records/`. Keep the header between two `---` lines with one `key: value` pair per line. Follow it with sections under level-two headings.
 

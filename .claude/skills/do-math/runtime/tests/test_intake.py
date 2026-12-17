@@ -114,8 +114,8 @@ class IntakeCase(ScenarioCase):
         if repairs:
             (folder / 'output/repairs').mkdir()
             (folder / 'output/repairs/report.md').write_text(repairs, encoding='utf-8')
-        authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
-                  'The output passed the transport check.')
+        authorize(folder, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', 'task_completed',
+                  'The assessment is complete.')
         session = engine.state['sessions'][job['session']]
         session.update(exit_code=0, retained=True, retention={'cli_activity': True, 'native_activity': False})
         engine.finish(job['session'], session)

@@ -1489,7 +1489,7 @@ class Broker:
                 if job["exit_code"] is not None and not job.get("cancel_requested"):
                     self.calibration.record_job(job["closure"], measured["excess_mb"], measured["seconds"])
         if job["kind"] == "compile" and job["exit_code"] is not None and measured["peak_mb"] > 0:
-            # Reported so that the session sees how its estimate did; the broker does not act on it.
+            # Reported so that the session sees how the estimate its request carried did; the broker does not act on it.
             measured["estimate_ratio"] = round(measured["peak_mb"] / job["expect_mb"], 2)
         if job.get("cancel_requested"):
             job["status"] = "cancelled"
@@ -2545,12 +2545,82 @@ def ensure_broker(paths):
                    "check 'status' for your session's work first.")
 
 
+def default_estimate(paths, sources, root=None, unmeasured=None):
+    """The estimate of a request whose caller gave none, in MiB: what the broker has measured of such compiles.
+
+    A session can look this up by hand, in `status` and in the calibration table, and the lookup has one
+    answer, so the client makes it. For each file the table is asked for the entry of the file's direct
+    external imports. The entry's key is made as the broker makes the key of the compile (closure_key): from
+    the environment and the launch mode that the broker's state reports and from how the file reads its
+    imports. With `root`, the module root of a build, an import whose file stands under it is local and no
+    part of the key. Without it every import is external, as in a single-file compile.
+
+    The entry keeps the latest HISTORY measured excesses above the baseline. For n excesses in ascending
+    order, the client adds the one at rank ceil(0.9 n) to the baseline and rounds the sum up to a whole
+    MiB. This selects the largest excess for up to nine samples, the ninth for ten and the eighteenth
+    for twenty.
+
+    A file whose imports have no such entry has lean.calibration_expect_mb from the instance's settings,
+    and a key that settings.json leaves out has its default. A session's command reads the file as it
+    stands. The runner gives the figure as `unmeasured`, from the settings it has accepted, so that an edit
+    of settings.json that it rejected does not reach its builds. The request carries the largest of the
+    files' figures. For a build the files are its targets; the modules they import are not looked up.
+
+    The table and the state are read as the broker last wrote them. Where one cannot be read or does not hold
+    what the broker writes there, or the state names no environment yet, no entry is found and every file
+    has the figure from the settings. An entry of the table that does not hold what the broker writes gives
+    no figure either, and the files with its imports have the figure from the settings."""
+    setting = unmeasured
+    if setting is None:
+        setting = {**LEAN_DEFAULTS, **read_json(paths.instance / "settings.json").get("lean", {})}["calibration_expect_mb"]
+    # What is raised by a file that cannot be read or is no JSON, and by JSON that is not what the broker writes:
+    # a key that is missing, a value of another type, a number that is not finite.
+    unread = (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError)
+    try:
+        state = saved_state(paths)
+        environment = environment_of(state)
+        direct = bool((state.get("launcher") or {}).get("direct"))
+        table = Calibration(paths.calibration)
+    except unread:
+        table = None
+
+    @functools.cache  # the targets of a build share most of their imports
+    def external(name):
+        return root is None or not module_path(root, name).is_file()
+
+    def measured(key):
+        """The figure that the table's entry under `key` gives, or None where it gives none."""
+        try:
+            baseline, entry = table.baseline(key), table.entry(key)
+            if baseline is not None and entry["excess_mb"]:
+                excess = sorted(entry["excess_mb"])
+                return math.ceil(baseline + excess[math.ceil(0.9 * len(excess)) - 1])
+        except unread:
+            pass
+        return None
+
+    figures = []
+    for source in sources:
+        figure = None
+        if table is not None:
+            header = read_header(Path(source).read_bytes())
+            figure = measured(closure_key(environment, [name for name in header["imports"] if external(name)],
+                                          direct, reads_of(header)))
+        figures.append(setting if figure is None else figure)
+    return max(figures)
+
+
 def submit(paths, source, expect_mb, session):
+    """Queue a compile of one file. Without an estimate (None) the request carries default_estimate's."""
     source = Path(source).resolve()
     if not source.is_file():
         raise ValueError(f"source file does not exist: {source}")
+    if expect_mb is None:
+        expect_mb = default_estimate(paths, [source])
     if type(expect_mb) is not int or expect_mb < 1:
-        raise ValueError("For --expect-mb, give the estimated peak private memory in MiB as a positive integer.")
+        raise ValueError("The memory estimate must be a positive integer in MiB. It comes from --expect-mb. Without "
+                         "that option it comes from the broker's measurements of such compiles or, where there are "
+                         "none, from lean.calibration_expect_mb in the instance's settings.")
     if not isinstance(session, str) or not session.strip():
         raise ValueError("Supply the session ID with --session.")
     source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -2562,8 +2632,11 @@ def submit(paths, source, expect_mb, session):
     return {"job": job_id, "dir": str(paths.job(job_id)), "session": session, "expect_mb": expect_mb}
 
 
-def build(paths, root, targets, expect_mb, session, fresh_targets=False):
-    """Queue a build of the targets and the local modules they import; the broker reads the headers."""
+def build(paths, root, targets, expect_mb, session, fresh_targets=False, unmeasured=None):
+    """Queue a build of the targets and the local modules they import; the broker reads the headers.
+
+    One estimate goes with every module the build compiles. Without one (None) the request carries
+    default_estimate's for the targets, to which `unmeasured` goes."""
     root = Path(root).resolve()
     if not root.is_dir():
         raise ValueError(f"module root is not a folder: {root}")
@@ -2576,8 +2649,12 @@ def build(paths, root, targets, expect_mb, session, fresh_targets=False):
         names.append(module_name(root, target))  # also rejects a target outside the root
     if not names:
         raise ValueError("at least one target file is required")
+    if expect_mb is None:
+        expect_mb = default_estimate(paths, [module_path(root, name) for name in names], root, unmeasured)
     if type(expect_mb) is not int or expect_mb < 1:
-        raise ValueError("Estimate peak private memory for each compile. Give --expect-mb the largest estimate in MiB as a positive integer.")
+        raise ValueError("The memory estimate must be a positive integer in MiB. It comes from --expect-mb. Without "
+                         "that option it comes from the broker's measurements of such compiles or, where there are "
+                         "none, from lean.calibration_expect_mb in the instance's settings.")
     if not isinstance(session, str) or not session.strip():
         raise ValueError("Supply the session ID with --session.")
     ensure_broker(paths)
@@ -2734,13 +2811,24 @@ def relay(stdout_log, stderr_log):
 
 
 def report_build(paths, build):
-    """Relay each target's Lean output, cached or fresh, then one summary line for the whole build.
+    """Relay the Lean output of each failed import and of each target, then one summary line for the whole build.
+
+    A module that reads one whose compile failed is closed without a compile of its own
+    (Broker.advance_build). It has no output then, and its reason names the failed module
+    and how that one ended. What Lean said is in the failed module's own output. So the
+    output of every failed module outside the targets is relayed first, in the order of
+    the build's rows, where a module stands after the ones it imports. The targets follow
+    in the order they were given, cached or fresh. Each output is relayed whole, as Lean
+    wrote it.
 
     Give each uncached module a row in modules. Cached modules have no new
     measurements or exit codes to report, so list their names under cached.
     """
     modules = build.get("modules", {})
-    for name in build.get("targets", []):
+    targets = build.get("targets", [])
+    failed = [name for name, m in modules.items() if name not in targets
+              and (m.get("status") == "failed" or (m.get("status") == "finished" and m.get("exit_code") != 0))]
+    for name in failed + targets:
         entry = modules.get(name) or {}
         if entry.get("job"):
             relay(paths.job(entry["job"]) / "stdout.log", paths.job(entry["job"]) / "stderr.log")
@@ -2752,7 +2840,7 @@ def report_build(paths, build):
     # Successful modules must not mask negative subprocess return codes.
     exit_codes = [m["exit_code"] for m in modules.values() if m.get("exit_code") not in (None, 0)]
     summary = {"build": build["id"], "status": build["status"], "exit_code": max(exit_codes, default=0),
-               "reason": build.get("reason"), "targets": build.get("targets", []), "modules": rows,
+               "reason": build.get("reason"), "targets": targets, "modules": rows,
                "cached": [name for name, m in modules.items() if m.get("status") == "cached"],
                "dir": str(paths.build(build["id"]))}
     print("lean-broker: " + json.dumps(summary, ensure_ascii=True), file=sys.stderr, flush=True)
@@ -2865,8 +2953,9 @@ def main(argv=None):
             detail += (" Check the final lean-broker summary on stderr. Success requires both 'status' set to "
                        "'finished' and 'exit_code' set to 0. If the wait times out, use 'wait' with the same instance and ID.")
         if name in ("build", "wait"):
-            detail += (" For a build, the client prints compiler output only for the targets. If an import fails, "
-                       "use 'result' with the build ID and follow the module rows to the failed dependency.")
+            detail += (" For a build, the client prints the compiler output of the targets and of any module they "
+                       "import whose compile failed. A module that waited for a failed import was not compiled "
+                       "and has no output. Its row in the summary names the import.")
         if name == "result":
             detail += (" The record can describe a failure or work still in progress. A pending record can be "
                        "out of date if the broker did not answer. Check state_request_answered in 'status'. "
@@ -2918,10 +3007,17 @@ def main(argv=None):
             sub.add_argument("--no-wait", action="store_true", help="print the build ID on stdout and return immediately. "
                              "Collect the result with 'wait <instance> <build ID>'.")
         if name in ("submit", "run", "build"):
-            estimate = "Estimate peak private memory for one compile. Use a positive integer in MiB."
+            estimate = ("the peak private memory you expect one compile to reach, as a positive integer in MiB. "
+                        "Without it the request carries a figure from the broker's measurements of compiles with "
+                        "the file's direct external imports: the memory Lean took to load those imports and how "
+                        "far the compiles rose above it. Where the broker has measured no such compile, the figure "
+                        "is lean.calibration_expect_mb from the instance's settings. The receipt shows the figure "
+                        "as 'expect_mb'. 'reserve' in 'status' and in a job's 'result' shows what the broker "
+                        "reserved.")
             if name == "build":
-                estimate += " Give the largest individual estimate."
-            sub.add_argument("--expect-mb", type=int, required=True, help=estimate)
+                estimate += (" One figure applies to every module the build compiles. Without the option it is "
+                             "the largest among the targets' figures.")
+            sub.add_argument("--expect-mb", type=int, help=estimate)
             sub.add_argument("--session", required=True, help="Use the research session ID from input.json. "
                              "Delegates use the commissioning session's ID. For a package, use the last "
                              "component of the session folder's path. Operators use 'operator'.")

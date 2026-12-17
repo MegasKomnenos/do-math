@@ -2,7 +2,7 @@
 
 Write for a researcher who knows the problem statement but is new to the investigation. By the end of the account, they should understand what the research has established about the root, how the main arguments fit together and what a solution still requires.
 
-Once the runner publishes the first account of `q0`, every new session receives the latest published version just after the frontier. The frontier can show that several proposed proofs need the same lemma. Use the account to explain why those arguments all depend on it, what makes it hard to prove and how far the researchers have progressed toward a proof.
+Once published, the latest account of `q0` follows the frontier in the launch pack. The frontier can show that several proposed proofs need the same lemma. Use the account to explain why they all depend on it, what makes it hard to prove and how far the researchers have progressed toward a proof.
 
 ## Decide what deserves space
 
@@ -14,9 +14,9 @@ Show how much work remains. If an argument reduces the root to a family of cases
 
 Consider what the results on a side question tell you together. An answer may supply a missing step in a proof of the root. Even without an answer, the investigation may have revealed a connection worth exploring in its own right. Explain why it looks promising, what evidence supports it and what’s still conjectural.
 
-Every new session reads the account in full. Keep it within **40,000 characters**. A reference may suffice for a routine lemma. If a construction explains why an approach fails, readers may need to see the construction itself.
+Every session reads the account in full. To limit the space it takes in each pack, keep it within **40,000 characters**. When space is tight, point readers to [details they can recover elsewhere](#revise-without-losing-the-mathematics). A reference may suffice for a routine lemma.
 
-When space is tight, point to details in individual records, approach entries or accounts of narrower questions. Keep the reasoning that explains where the difficulty lies. If an estimate is too weak, show how far it falls short and why.
+Keep the reasoning that explains the difficulty. Readers may need the construction that shows why an approach fails. If an estimate is too weak, show how far it falls short and why.
 
 ## Bring the evidence up to date
 

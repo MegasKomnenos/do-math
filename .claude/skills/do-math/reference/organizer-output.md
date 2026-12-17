@@ -4,20 +4,16 @@ Every organizer submits a **decision** explaining what the investigation reveale
 
 ## What to submit
 
-Write the decision in `output/organization.json`. You can merge equivalent questions in the decision alone. Revising even one paragraph of the account of `q0` requires a change.
+You can merge equivalent questions in the decision alone. Revising even one paragraph of the account of `q0` requires a change.
 
-Work in your session folder. Keep notes, drafts and earlier receipts under `work/`. Once your proposal is substantially complete, put the files in `output/`.
+Keep notes, drafts and earlier preparation receipts under `work/` in your session folder.
 
-| Proposal | Files to put in `output/`, in order | Before the advisory examination |
-|---|---|---|
-| Decision alone, with or without question merges | `organization.json` | Skip preparation. |
-| Decision with a change | `change.json` and its accompanying files, **then** `organization.json` | Test any module lines and folder descriptions you supply, then run `commands.prepare` in this session. |
+| Proposal | Files to put in `output/` |
+|---|---|
+| Decision alone | `organization.json` |
+| Decision with a change | `organization.json`, `change.json` and the files that accompany the change |
 
-The order matters because a decision can stand on its own. If an earlier session completed the examination, the host can accept `organization.json` at the end of a turn and end your session before you add the change.
-
-Both `commands.prepare` and `commands.examine` need the decision in place. Every organizer task needs an advisory examination. If an earlier session completed one, [check what it covered](examinations.md#when-you-continue-a-task) and decide whether the proposal needs another reading.
-
-Run `commands.check` on the final files. See [how to prepare and check the proposal](#prepare-and-check-against-the-current-canon) for what to repeat after an edit.
+See [how to prepare and check the proposal](#prepare-and-check-against-the-current-canon) before the advisory examination and after any revisions.
 
 ## The decision in `organization.json`
 
@@ -60,7 +56,7 @@ Put the title and description in `organization.json`. In `change.json`, use `ret
 
 The files you supply and the `delete` list in `organization.json` identify the other edits.
 
-If you’re revising only the account of `q0`, put the entire text in `output/questions/q0.md` and write `{}` in `output/change.json`. Then write `output/organization.json`. Prepare the change even though the manifest is empty.
+If you’re revising only the account of `q0`, put the entire text in `output/questions/q0.md` and write `{}` in `output/change.json`. Prepare the change even though the manifest is empty.
 
 | Path under `output/` | Contents |
 |---|---|
@@ -71,16 +67,19 @@ If you’re revising only the account of `q0`, put the entire text in `output/qu
 | `lean/<Library>/…` | New modules for new elements |
 | `rewrite/lean/<Library>/…` | Complete modules in their final locations after you rearrange them or make a private theorem public in place |
 | `replace/<file>.lean` | A complete theorem declaration with a redirected reference. List it in `replace`. |
+| `bibliography.bib` | [New entries](literature.md#the-bibliography) for the versions you cite. [Corrections to published entries](literature.md#correcting-a-published-entry) go through a separate command. |
 
 Let `descent-test` write `descriptions/tests.json` and `commands.prepare` write `prepared.json`. Address index problems yourself. Peers use `descriptions/reports.json` to bring problems to your attention.
 
-Leave approach entries, accounts of narrower questions, question proposals and resolutions to peers. Peers also supply new evidence files and bibliography entries and correct published entries.
+Approach entries, accounts of narrower questions, question proposals, resolutions and evidence files enter the canon through a peer’s candidate.
 
 ### Editing an existing record
 
-You may correct the description, the statement in words and the explanation. You may also adjust the short name or weight to reflect the element’s role in the mathematics. Preserve the sources and evidence.
+You can correct the description, the statement in words, the explanation and the `## Literature` section. You can also adjust the short name or weight to reflect the element’s role. Leave `source`, `proves` and `refutes` unchanged in the header.
 
-Keep the `proves` and `refutes` fields intact. Redirecting a reference in Lean leaves the written proof unchanged. If the proof names a retired declaration, identify the surviving name in `## Explanation`.
+Preserve the evidence and the citations the argument relies on. What does each passage establish in the version cited? Do its hypotheses cover the way the proof uses it? Your role guide explains how to report an unsupported step.
+
+Redirecting a reference in Lean leaves the written proof unchanged. If the proof names a retired declaration, identify the surviving name in `## Explanation`.
 
 Change the written proof only when you [retire a separate proof](#retiring-a-separate-proof). The statement’s own record must then describe the proof it gains. Copy the alternative’s written argument intact in place of the old one. If the alternative has only a complete Lean proof, remove the old written argument.
 
@@ -109,6 +108,8 @@ If you use the agreement to derive one proposition directly from a formal proof 
 
 When moving declarations, put the complete resulting modules under `rewrite/lean/` and update all affected imports. List obsolete modules in the `delete` array of `organization.json`. Supply a module line for each new path. Update the descriptions of affected folders and modules that remain.
 
+A file at the old path containing just `module` and a `public import` of the new module keeps the old import path available to frozen candidates and working copies. That file still needs its own line in the index.
+
 Preserve the full name, namespace, kind and statement of every public declaration you keep. Preserve the text of definitions exactly. Keep the text of existing theorems too, including how names are qualified, except for layout and the changes described here.
 
 You can redirect a reference in a Lean proof in two cases.
@@ -130,7 +131,11 @@ If you need to change only a reference, you can use `replace` without rewriting 
 
 To add imports with a replacement, include an `imports` array of module names alongside `declaration` and `file`. If the imports need reorganizing, you can rewrite the entire module instead. Choose one method per module. The runner applies rewrites after replacements, so rewriting a file would undo any replacement in that file.
 
-Lean can elaborate the same text differently after an import or a move. For example, an unnamed binder such as `[Field K]` can get a different internal name when its file or position changes. If preparation can’t confirm that the statement stayed the same, leave the declaration in its original location with the preceding text and imports intact. Reconsider the move.
+#### When the same text gets a different statement hash
+
+You judge whether each declaration in [`statement_reports`](lean.md#when-the-same-text-gets-a-different-statement-hash) still says what it said in the canon. The advisory examiner sees the receipt for the proposal you send. No official review follows. Your decision in the log can tell readers what you compared even if they never see your working report.
+
+At publication the runner compares its reports with `prepared.json` alone. A report with no match sends the whole task to a replacement organizer with the reason in `task.previous_error`.
 
 ### Retiring a separate proof
 
@@ -256,27 +261,15 @@ When material belongs elsewhere, first describe what the folder actually contain
 
 ### Test the reader’s choice
 
-The blind descent test shows a reader the names and descriptions at one level of the proposed index. For each purpose you supply, the reader chooses which items to open without knowing the intended target.
+Include every applicable purpose from reports of missed elements in [`descriptions/purposes.json`](change-format.md#the-blind-descent-test). If a result moved or never entered the canon, check whether another item supplies what the reader needs. If so, test its description.
 
-Write `descriptions/purposes.json` using the `target` and `purpose` format in [the candidate guide](change-format.md). Each target must exist after your change and have a description. If a folder and a module share a name, distinguish them as in `Small.Bounds (folder)` and `Small.Bounds (module)`.
-
-When writing a new purpose, use the canon’s terms and names for the mathematics the researcher already knows. Explain what they need to find without giving away the destination.
-
-Supply at least one purpose for each module line you submit and at least three distinct purposes for each folder description. Draw on different parts of the contents, including results you no longer mention by name.
-
-Include every applicable purpose from reports of missed elements. Keep the terms the reader actually used. A name they learned only after finding the result could give away the answer. If a result moved or never entered the canon, check whether another item supplies what the reader needs. Test that destination if it exists.
-
-A description can help readers find one result yet lead them away from a neighboring item when they need something else. To check for that effect, make the neighbor a `target` in its own right and give it a purpose drawn from its contents. The test uses the neighbor’s published description unless you supply one. To confirm the published text, include it in the change.
+A description can lead readers away from a neighboring item. To check for that effect, make the neighbor a `target` with a purpose drawn from its contents. The test uses its published description unless you supply one. To confirm the published text, include it in the change.
 
 ### Read the results
 
-Run `descent-test` with `commands.canon` in your own session, even after a handover. Read the result for each purpose. The command can exit with code 0 even when some purposes went untested.
+Compare the [results](change-format.md#the-blind-descent-test) for neighboring items. Did the reader choose the same item for several unrelated purposes? Even if the reader chose the right folder, could they find the module they needed inside it?
 
-* If the reader chose the target, check what else they would open for that purpose. A description so broad that it attracts every reader can pass. The test covers only the choices at this level. A reader who opens the right folder may still miss the module they need.
-* If the reader missed the target, compare its description with the other choices and revise any descriptions that misled the reader. Correct the purpose only if it misstates the need or asks for something absent. Test again.
-* If the result says the reader was unavailable, retry when service is likely to have resumed. Preparation accepts a recorded unavailable result. If every result for a description was unavailable, `index --due` lists it as untested after publication.
-
-Repeat the test after changing a description, a purpose or the choices readers see alongside the target. Preparation checks the receipt against your session and the text under test. Check for yourself whether another publication changed any neighboring choices.
+Misses on a neighbor you tested without submitting its description appear in `descriptions/tests.json` but stay out of `descent_reports`. Check whether a later publication changed any of the choices the reader saw.
 
 ## Prepare and check against the current canon
 
@@ -286,12 +279,12 @@ Check `commands.updates` before putting the proposal in `output/`. Read new mess
 
 For a merge, reread both questions. Another publication may have supplied an account or resolution since you chose which question to keep.
 
-**For a decision alone**, put `organization.json` in `output/` and proceed to the examination.
+**For a decision alone**, put `organization.json` in `output/` and proceed to the examination without running `commands.prepare`.
 
 **For a change**, compare the files you intend to replace with the current canon. If you supply index descriptions, reread `index --due` and compare the current descriptions with your drafts. The operator can publish descriptions without a notice. If an item has disappeared by publication time, the runner skips its description. If the item remains, your draft can overwrite a newer description.
 
-1. Put `change.json` and the files it needs in `output/`, then add `organization.json`.
-2. Test any module lines and folder descriptions.
+1. Put the [decision and change](#what-to-submit) together in `output/`.
+2. Check the [test results](#read-the-results) for the module lines and folder descriptions you supply.
 3. Run `commands.prepare`. Changes confined to text, such as records or the account of `q0`, need no Lean build. If the command reports a pending build, repeat it to get the outcome.
 4. Check any `open_reports` as described below, even if preparation failed. Read any errors, correct the proposal and prepare again.
 5. On success, compare the summary and `output/prepared.json` with what you intended to submit. For each retirement, compare both declarations and both records again.
@@ -322,7 +315,7 @@ Run `commands.updates` again to see which questions, proofs or verdicts changed 
 
 If the proposal includes `change.json`, repeat the applicable tests and prepare again after **any** edit to the proposal, even if you edited only `organization.json`. If the canon advanced while you worked on Lean, compare the current sources and prepare again. Review the new results as described above.
 
-If you drop the entire change, move `change.json`, its accompanying folders and the receipts back under `work/`. Remove any `delete` instructions from the decision. Check that the decision describes what you still intend to publish.
+If you drop the entire change, move `change.json`, its accompanying files and `prepared.json` back under `work/`. Remove any `delete` instructions from the decision. Check that the decision describes what you still intend to publish.
 
 If you’re submitting only `organization.json`, skip preparation even after corrections. In either case, run `commands.check` on the final output. Correct any errors and check again before finishing.
 

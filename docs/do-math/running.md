@@ -278,7 +278,7 @@ An **organizer** helps researchers work together and makes earlier results easie
 | `max_sessions` | Four slots by default. Sessions count while `starting`, `running` or `publishing`. Lowering the limit leaves current sessions in place and can delay new launches. |
 | `launch_interval`, `explore_every` | By default, at least 180 seconds separate fresh launches of attempts and explorations, in any combination. With `explore_every` set to 1, each fresh attempt requests an exploration. Further requests while one is pending count as a single request. An explorer still needs a slot and [a free question](#understand-a-wait). |
 | `organizer_every_records` | By default, the runner schedules an organizer when three published changes await organization. Each publication from a candidate counts once, even if it includes many records or only part of the proposal. Comprehensive reviews and organizer decisions don’t count. |
-| `max_end_resumptions` | By default, a session can resume the same conversation up to 1,000 times after the first turn. If this limit ends a producer’s session, the runner sends any retained work to a peer, even if the investigation is unfinished. If the producer hands over the task or the conversation fills up, a new session in the same role continues the investigation. |
+| `max_end_resumptions` | By default, a session can resume the same conversation up to 1,000 times after the first turn. If that limit ends the session, [what happens next depends on the role](../../.claude/skills/do-math/operator/recovery.md#check-how-the-conversation-ended). |
 | `lean.allowed_axioms` | Defaults to `propext`, `Classical.choice` and `Quot.sound`. Adding axioms changes what qualifies as formal. The runtime rejects `sorryAx`. |
 | `acceptance` | By default, reviewers withhold acceptance of a correct proof if they can explain where and how to simplify it. They also withhold acceptance if a step in the researchers’ own argument relies solely on extensive computation that leaves the result unexplained. See [how these criteria apply to theorems from the literature](../../README.md#reading-the-verdicts). |
 | `search.parallel` | By default, searches and tests of index descriptions share eight reader slots outside the research slots. The same setting separately limits how many searches can load the research into memory at once. A separate `--out` folder has its own limits. |
@@ -535,7 +535,7 @@ The flags in `status` show which controls you set. They persist across restarts.
 
 | Run one command | What happens | How to check |
 |---|---|---|
-| `python $runner stop $instance` | Current turns can finish. The runner can still collect requests and publish queued changes. All new sessions wait, including peers and reviewers. | Look for `stopped: true`. A session waiting for its next turn can still appear to be running, with `end_check.status` set to `waiting_dispatch`. |
+| `python $runner stop $instance` | Current turns can finish. The runner can still collect requests and publish queued changes. All new sessions wait, including peers and reviewers. | Look for `stopped: true`. A session waiting for its next turn can still appear to be running, with `end_check.status` set to `waiting_dispatch`. Its output still awaits collection. |
 | `python $runner drain $instance` | The command lifts any stop and holds back fresh attempts, explorations and formalizations. New sessions can take over ongoing tasks. Submissions, reviews, repairs, reconciliation and any organization already due can proceed. | Check for `draining: true` and `stopped: false`. Wait for `finished: true` and check that the runner exits. Read `root_state` separately. |
 | `python $runner resume $instance` | The command clears **both** stop and drain, allowing normal dispatch. | Check that both flags are false. If the runner has exited, also use `start` to restart it. |
 
@@ -860,7 +860,7 @@ If the current result differs, [check what the paper used](../../.claude/skills/
 
 Check the exit code and stderr against the **last** event in `log.json`, if present. An older `end` event can describe a previous pass. On exit 0 from ordinary production, read the manuscript and PDF alongside the reports below. Some checks may still have been skipped.
 
-For any interruption or nonzero exit, preserve the output and [choose the next command from the outcome](../../.claude/skills/do-math/operator/paper.md#choose-the-next-command-from-the-outcome). Only an unfinished pass can resume. On exit 2, distinguish a command-line error from open findings. If machine checks or typesetting failed during the original writing run and remained open at its end, start in a new folder. A later pass can have a different remedy. On exit 3, the manuscript awaits a TeX engine. Even typesetting alone can launch sessions to make repairs.
+For any interruption or nonzero exit, preserve the output and [choose the next command from the outcome](../../.claude/skills/do-math/operator/paper.md#choose-the-next-command-from-the-outcome). Even typesetting alone can launch sessions to make repairs.
 
 #### Read the manuscript and check reports
 
@@ -868,9 +868,9 @@ Read `paper.tex` alongside `correspondence.json`. Start with `main_result`. If `
 
 For each numbered statement, check the linked declaration, the comparison verdict and any disagreement with the written record. Look for differences and statements marked `not compared`. A change to a definition can affect a theorem whose wording stayed the same. Check that the argument proves the full claim. Follow each citation into the text to see how the paper uses the source.
 
-For a completed pass (`complete`, `open_findings` or `no_tex`), read the `end` event. The `open` list identifies outstanding findings. The `kept` list explains why disputed text remains, including any edits the program had to undo.
+For a completed pass (`complete`, `open_findings` or `no_tex`), read the `end` event. The `open` list identifies outstanding findings. The `kept` list gives reasons for retaining disputed text.
 
-To trace edits, read the `changed` lists in `repair` and `resolve` events. If the command reversed an attempt to fix wide lines, `repair undone` lists the restored parts. A `resolve undone` event records a return to the earlier plan and manuscript.
+To trace edits, compare the `changed` lists in `repair` and `resolve` events with any [reversals recorded in `repair undone` or `resolve undone`](../../.claude/skills/do-math/operator/paper.md#follow-the-writing-and-checks).
 
 For a repair limited to specific passages, look for a `changes` event. It identifies edits by part and line. Read the judgments on whether each edit was sound and whether the edits together addressed the finding.
 

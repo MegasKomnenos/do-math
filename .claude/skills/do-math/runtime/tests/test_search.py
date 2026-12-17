@@ -4272,7 +4272,8 @@ END LEVEL
         session, output = self.peer()
         self.script([{'system': 'BEGIN LEVEL', 'answer': self.opens(['Small.Sums.High', 'Small.Sums.Low'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 1, text)
+        # The test was taken, so the command ends with 0. What the reader chose is in the text and the receipt.
+        self.assertEqual(code, 0, text)
         self.assertIn('Failed (1)\n- Small.Sums.Four at the level Small.Sums — purpose: what the first four odd numbers add up to '
                       '— the reader chose instead: Small.Sums.High and Small.Sums.Low\n\n'
                       '1 purpose: 0 passed, 1 failed, 0 not tested.\n', text)
@@ -4294,7 +4295,7 @@ END LEVEL
         self.describe(output, 'module', 'Small.Sums.Four', 'Sixteen.\n')
         self.script([{'answer': self.opens([])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 1, text)
+        self.assertEqual(code, 0, text)
         self.assertIn('the reader chose instead: nothing\n', text)
 
     def test_an_item_named_without_the_name_of_its_level_before_it_is_that_item(self):
@@ -4343,7 +4344,7 @@ END LEVEL
             ['Small.Sums'], ['Small.Steps', 'Small.Defs'], ['Small.Sums', 'Small.Steps', 'Small.Defs', 'Small.Root', 'Small.Sums'])},
                      {'system': 'directly inside the folder Small.Sums', 'answer': self.opens(['Small.Sums.Low'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 1, text)
+        self.assertEqual(code, 0, text)
         self.assertIn('4 purposes: 3 passed, 1 failed, 0 not tested.', text)
         results = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual([(result['target'], result['kind'], result['level'], result['passed']) for result in results],
@@ -4385,8 +4386,9 @@ END LEVEL
                                r'what the first four odd numbers add up to — the provider refused this reader \(usage_limit\)')
         self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Repeat the command to retry '
                       'untested levels once the reader is available.\n'
-                      'Untested levels: Small.Sums. `prepare` accepts a recorded unavailable result. If the description '
-                      'is published without a passing result, `index --due` lists it as untested.\n', text)
+                      'Untested levels: Small.Sums. `prepare` accepts a recorded unavailable result. Without a pass, '
+                      '`index --due` lists the published description as untested unless the canon already marks '
+                      'that text as tested.\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual(result, {'target': 'Small.Sums.Four', 'kind': 'module', 'level': 'Small.Sums',
                                   'text_sha': canon_index.text_sha('The value of the sum for four terms.\n'),
@@ -4446,8 +4448,9 @@ END LEVEL
                       f'the first four odd numbers add up to — {said}\n\n'
                       '1 purpose: 0 passed, 0 failed, 1 not tested. Repeat the command to retry '
                       'untested levels once the reader is available.\n'
-                      'Untested levels: Small.Sums. `prepare` accepts a recorded unavailable result. If the description '
-                      'is published without a passing result, `index --due` lists it as untested.\n', text)
+                      'Untested levels: Small.Sums. `prepare` accepts a recorded unavailable result. Without a pass, '
+                      '`index --due` lists the published description as untested unless the canon already marks '
+                      'that text as tested.\n', text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'], [{**row, 'unavailable': said}])
         # The reading that was not had gave its slot back.
         self.assertFalse(locked(self.home / 'slot-0.lock'))
@@ -4483,10 +4486,10 @@ END LEVEL
         code, text = self.command('prepare', session, '--timeout', self.patience, main=canon_tool_main)
         return code, json.loads(text)
 
-    def test_prepare_takes_the_receipt_of_a_test_that_ran_for_the_session_and_no_other(self):
+    def test_prepare_takes_the_receipt_of_a_test_that_ran_and_reports_what_its_reader_did_not_name(self):
         session, output = self.candidate_peer()
         receipt = output / 'descriptions' / 'tests.json'
-        refusal = ('Invalid receipt in descriptions/tests.json: {}. Run descent-test in this session to generate '
+        refusal = ('Invalid receipt in descriptions/tests.json: {}. Run descent-test to generate '
                    'a new receipt. Check its results, then run prepare again.')
         code, printed = self.prepared(session)
         self.assertEqual((code, printed['build']), (1, None))
@@ -4511,19 +4514,27 @@ END LEVEL
         write_json(receipt, {**taken, 'results': [{**row, 'purpose': 'another purpose'}]})
         self.assertEqual(self.prepared(session)[1]['errors'],
                          [refusal.format(f"the results differ from those recorded for test {taken['work']}")])
-        # The receipt of the same test, taken for another session, is another test and is not this session's.
+        # The same test taken for another session is another test, with a folder of its own. Its receipt is that
+        # of a test that ran, and this session's `prepare` takes it as a session does that takes over the candidate
+        # of another: no reader is asked again.
         other, other_output = self.candidate_peer('sother')
+        self.script([{'answer': self.opens(['Small.Sums.Low'])}])
         self.assertEqual(self.command('descent-test', other, main=canon_tool_main)[0], 0)
         theirs = read_json(other_output / 'descriptions' / 'tests.json')
-        self.assertEqual((theirs['results'], theirs['work'] != taken['work'], len(self.calls())), ([row], True, 2))
+        missed = {**row, 'opened': ['Small.Sums.Low'], 'passed': False}
+        self.assertEqual((theirs['results'], theirs['work'] != taken['work'], len(self.calls())), ([missed], True, 2))
         write_json(receipt, theirs)
-        self.assertEqual(self.prepared(session)[1]['errors'],
-                         [refusal.format(f"test {theirs['work']} was not a descent test for this session")])
+        code, printed = self.prepared(session)
+        # In their test the reader named another module. That refuses nothing and is reported with what it named.
+        self.assertEqual((code, printed['ok'], printed['errors'], len(self.calls())), (0, True, [], 2), printed)
+        self.assertEqual(printed['descent_reports'], [
+            {'target': 'Small.Sums.Four', 'kind': 'module', 'level': 'Small.Sums',
+             'purpose': 'what the first four odd numbers add up to', 'opened': ['Small.Sums.Low']}])
         # The command, given again, writes the session's own receipt from the test that was taken; nothing is read.
         self.assertEqual(self.command('descent-test', session, main=canon_tool_main)[0], 0)
         self.assertEqual((read_json(receipt), len(self.calls())), (taken, 2))
         code, printed = self.prepared(session)
-        self.assertEqual((code, printed['ok']), (0, True), printed)
+        self.assertEqual((code, printed['ok'], 'descent_reports' in printed), (0, True, False), printed)
         # Published, the line stands as tested, with the revision of the canon it was prepared against, and the
         # map of when the modules came has the new module at this publication.
         self.publish(output)
@@ -4570,7 +4581,7 @@ END LEVEL
         self.script([{'answer': self.opens(['Small.Sums', 'Small.Sums (folder)'], ['Small.Sums (folder)'],
                                            ['Small.Sums (module)', 'Small.Sums (folder)'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 1, text)
+        self.assertEqual(code, 0, text)
         results = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual([(result['target'], result['kind'], result['opened'], result['passed']) for result in results], [
             ('Small.Sums', 'module', ['Small.Sums (folder)'], False),
@@ -4627,7 +4638,7 @@ END LEVEL
         # The reader names the module alone: the line of the module passes and the description of the folder fails.
         self.script([{'answer': self.opens(['Small.Sums (module)'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 1, text)
+        self.assertEqual(code, 0, text)
         results = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual([(result['target'], result['kind'], result['passed']) for result in results],
                          [('Small.Sums', 'module', True), ('Small.Sums', 'folder', False)])

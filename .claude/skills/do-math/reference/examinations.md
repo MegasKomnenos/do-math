@@ -14,10 +14,10 @@ Both commands wait for a report. If the wait ends early, see [Waiting, interrupt
 
 ## Before submitting a peer or organizer proposal
 
-Commission the examination once the proposal is substantially complete. Every peer assignment needs one, including intake, repair and reconciliation. An organizer needs one even when proposing no edits.
+Every peer assignment needs an advisory examination, including intake, repair and reconciliation. An organizer needs one even when proposing no edits.
 
-* **As a peer**, develop the mathematics, assemble the texts and prepare the candidate. Make sure preparation succeeds before requesting the examination.
-* **As an organizer**, follow [Organizer output](organizer-output.md) to put the proposal in `output/`. Prepare any change to the canon with `organization.json` in place. If you’re submitting only a decision, no preparation is needed.
+* **As a peer**, develop the mathematics, assemble the texts and make sure preparation succeeds before requesting the examination.
+* **As an organizer**, follow [Organizer output](organizer-output.md#before-the-examination) for the proposal you intend to submit.
 
 Before running `commands.examine`, check what the examiner will see. The command looks for a peer’s `change.json` or an organizer’s `organization.json`. It doesn’t check whether preparation succeeded or the proposal is complete. Your output needs a completed examination to pass the final check. You can still hand over unfinished work if the runner warns that the conversation is nearly full.
 
@@ -69,7 +69,7 @@ Even a completed report can describe an unfinished check. Identify what the exam
 
 If you revise the account of `q0`, check each revised claim against its sources. Compare the new account with the previous version to see whether you’ve lost any qualifications or information.
 
-Repeat the blind descent test for changed descriptions and prepare any revised change again. Decide whether substantial new work or a difficult remaining issue warrants another examination.
+Decide whether substantial new work or a difficult remaining issue warrants another examination.
 
 The examiner has no veto. A separate reviewer will judge a peer’s candidate. An organizer’s proposal goes to publication without that further review.
 
@@ -110,15 +110,16 @@ Pass on the guidance in [Tools and working files](tools.md) on weighing computat
 
 If your CLI’s native tool can start a fresh conversation with the required model and effort, give the reader the briefing and the path to their working folder. The reader’s final message serves as the report. Save it under your `work/` so a successor can read it even if the transcript is incomplete.
 
-Otherwise, use `commands.subreview` from `input.json` for that report. Replace the three placeholders as shown below.
+Otherwise, use `commands.subreview` from `input.json` for that report. Replace the four placeholders as shown below.
 
 | Argument | Value |
 |---|---|
 | `--model <model>` | The full identifier above |
+| `--effort <effort>` | The effort required above for that model |
 | `--folder <folder>` | A new or empty folder under `work/`, such as `work/opus` when running from your session folder |
 | `--brief <file>` | The file containing the briefing, outside both sub-reviewers’ folders |
 
-Add `--effort <effort>` with the effort required for that model. Without it, the command uses the effort recorded in `end_check.effort` in your `launch.json`. The command runs only the model you name.
+The command runs only the model you name, at the effort you give.
 
 The reader works in a numbered subfolder. Look for the results directly in the folder you passed to `--folder`. The command records its status and the details of each attempt in `examination.json`. It saves the reader’s final message in `report.md`.
 
@@ -150,7 +151,7 @@ For a completed examination, `--resume` returns the existing result. After an in
 
 ### Recover an official sub-review
 
-**In the same session**, wait until the original command has ended. Repeat `commands.subreview` with the same folder, model and briefing to continue an interrupted call or retry a failed one. A completed call returns the saved report. Use a new folder if you need to change the briefing or the completed report leaves part of the assignment unexamined.
+**In the same session**, wait until the original command has ended. Repeat `commands.subreview` with the same folder, model and briefing to continue an interrupted call or retry a failed one. A completed call returns the saved report. A sub-review continued in its folder keeps the effort it began with, whatever the repeated command says. Use a new folder if you need to change the briefing or the effort, or if the completed report leaves part of the assignment unexamined.
 
 **If you’ve taken over from another reviewer**, check the earlier reports against your assignment. For native delegation, look for the saved final message or recover it from the earlier conversation. For `commands.subreview`, open `examination.json` in the folder the earlier reviewer passed to `--folder`. If the status is `completed`, read `report.md` there. Commission any missing review in a fresh folder under your own `work/`.
 

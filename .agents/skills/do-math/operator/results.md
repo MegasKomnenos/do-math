@@ -123,11 +123,13 @@ Read `root_state` in `status`. The label `contested` has a narrower meaning here
 
 Start with what the peer proposed and what the reviewer selected. Then check what the runner installed. A change description can credit a proof that never entered the canon.
 
-In `knowledge/changes/<id>/`, read `change.json` and `assessment.json`. The description and contribution can cover the whole proposal even when only part was published. Check `added`, `replaced` and `records` in `applied.json` against the files at the corresponding `Publish <id>` commit. If the peer corrected published bibliography entries, `bibliography` lists the keys the runner replaced. If `withheld` lists work deferred for reconciliation, follow its `pipeline` to see what happened later.
+In `knowledge/changes/<id>/`, read `change.json` and `assessment.json`. The description and contribution can cover the whole proposal even when only part was published. Check `added`, `replaced` and `records` in `applied.json` against the files at the corresponding `Publish <id>` commit. If `withheld` lists work deferred for reconciliation, follow its `pipeline` to see what happened later.
 
 Use `provenance.json` to identify the producer, peer, review and pipeline, including the source of any submission. Follow [Contributions](contributions.md) to trace the session folders and any later repair or reconciliation. If `verify.json` is present, inspect it for the review build. A successful build alone can’t tell you whether a record describes the proof faithfully.
 
 For an approach or question, read the commentary and the earlier texts it discusses. Look under `canon/approaches/`, `canon/questions/` and `canon/history/` for those texts. Look in `canon/evidence/` and `canon/bibliography.bib` for the supporting evidence.
+
+A [direct correction to a bibliography entry](contributions.md#correct-a-published-bibliography-entry) has no change ID of its own. The next `Publish <id>` commit includes the bibliography as it stands then. The publication record doesn’t identify who corrected the entry.
 
 Distinguish evidence that a method can’t work from an account of where someone stopped. The board and retained reports describe work in progress. See [Recovery](recovery.md) for archived originals.
 

@@ -11,7 +11,6 @@ import uuid
 
 from availability import no_research_outcome
 from check import CANDIDATE_CHANGED, check_session
-from examine import mandate_fault
 from launch import (CODEX_CONTEXT_MESSAGE_TOKENS, CONTEXT_MESSAGE_TOKENS, CONTEXT_WINDOW, MAX_OUTPUT_TOKENS,
                     codex_window, receives_messages, send_message, worker_command, worker_environment)
 from retention import (codex_transcripts, context_limit, conversation_identity, events, model_blocked, output_limit,
@@ -20,12 +19,6 @@ from runtime_support import (alive, file_stamp, popen_options, process_identity,
                              terminate_process, write_json, write_text)
 from settings import PRODUCERS
 
-# A review and an organizer end with their output, an assessment or an organization, and write an end
-# decision only to hand their task over (CONTEXT_MESSAGE). When a turn of theirs ends without such a
-# decision and that output does not pass the transport check, the host
-# resumes the same conversation with what the check found, instead of leaving the whole assignment to a
-# new session: the turn of a reviewer can end while the sub-reviewers it delegated to are still at work.
-OUTPUT_ROLES = ('review', 'organizer')
 OUTPUT_LIMIT_NOTICE = (
     'Your previous turn ended because one response exceeded the output-token limit '
     '(CLI message: "{message}"). The CLI discarded that response. Your files, earlier messages '
@@ -39,6 +32,12 @@ HANDED_OVER = 'handed_over'
 # The basis of the host's own authorization when a turn ended at the limit of the context window and the session
 # had written no valid decision in it (retention.context_limit). The runner continues the task all the same.
 CONTEXT_LIMIT = 'context_limit'
+# What the next turn is told when the session decided to end and the transport check found a fault in its output
+# (own_ending): that the decision was read and did not end the session, and the fault, which is the first one the
+# check met (check.check_session).
+CHECK_FAULT = ('The host read your decision to end and ran the output check before accepting it. The decision did '
+               'not end the session, because the check found a fault. It stops at the first fault it finds, '
+               'which was this one: {fault}')
 # The hook can deliver this mid-turn. Include the ID and all instructions for answering it
 # even on the first turn. Repeat the same warning with an unanswered request on resumption.
 # The sender line and the entire message together must fit in message_hook.WHOLE.
@@ -47,7 +46,7 @@ CONTEXT_MESSAGE = (
     'hand it over to a new session in the same role. Judge the work by your role guide, the conditions in '
     'your pack and any later user instructions you received here.\n\n'
     'This warning applies even on your first turn. Its request ID is {request}. '
-    '{id_use}\n\n'
+    'It’s the `id` in `end-request.json` and stays the same if the warning repeats.\n\n'
     '## What can you finish in the space left?\n\n'
     'Save any results and unfinished arguments that exist only in this conversation. Leave enough room '
     'to hand over if you need to. The runner sets no time limit on this turn. Respect any user limits.\n\n'
@@ -129,16 +128,30 @@ CONTEXT_PARTS = {
 # A warning can be the first and only request. Give the recipient the complete
 # procedure here, even if no ordinary resumption message preceded it.
 FINISH_WITH_DECISION = (
-    'Run `commands.check` on your finished output, correct any errors and check again. '
-    'To finish, write `output/end-decision.json` with exactly these four fields and '
-    'your own explanation.\n\n'
+    'Run `commands.check` on your finished output. Fix any errors and check again. '
+    'Write `output/end-decision.json` with exactly these four fields and your own explanation.\n\n'
     '{{"request_id": "{request}", "decision": "end", "basis": "task_completed", "explanation": "<what '
     'completes the task>"}}\n\n'
-    'Use `task_completed` when you’ve finished the work your role calls for. To end with the work unresolved, '
-    'use `no_way_forward` only if your role guide allows it. In that case, explain why '
-    'sustained work and a serious search for alternatives leave no meaningful way forward within your '
-    'assignment. In either case, make the decision your last edit and end the turn.'
+    'Use `task_completed` when you’ve finished the work your role calls for. Use `no_way_forward` only if '
+    'your role allows you to end with unresolved work. In that case, explain what sustained work on the difficulty '
+    'and a serious search for alternatives taught you and why you see no meaningful way forward within '
+    'your assignment. Make the decision your last edit and end the turn.'
 )
+# What finishing in the space left calls for before that decision, for each role whose decision to end counts once
+# its output passes the transport check (own_ending), and what the host then does with the decision.
+FINISH_BY_ROLE = {
+    'peer': ('To end the task here, you need a completed advisory examination. Leave the candidate '
+             'unchanged while the examiner reads it. Check the findings '
+             'and repeat the applicable description tests and preparation after edits.'),
+    'review': ('Wait for both independent sub-reviews and check their findings against the evidence. '
+               'Complete your own examination. If you request no repair, leave out `output/repairs/`.'),
+    'organizer': ('For a change, check test results for its module lines and folder descriptions, then run '
+                  '`commands.prepare`. A decision alone needs no preparation. Keep the proposal intact until '
+                  'the advisory examination ends. Address its findings. Repeat applicable tests and '
+                  'preparation after edits to the proposal.'),
+}
+CHECKED_DECISION = ('The host repeats the output check when you decide to finish. If the host resumes the '
+                    'conversation over a fault, the next message gives the fault.')
 
 HANDOVER_BY_ROLE = {
     'attempt': ('Any board description carries over. Explain how your work could help solve the root '
@@ -153,7 +166,8 @@ HANDOVER_BY_ROLE = {
              'and the checks still due.'),
     'review': ('Identify the arguments you examined, including the proof versions for any proposed withdrawals '
                'or confirmations. Explain the scope of your own checks, identify the briefing and give the '
-               'status of each independent sub-review. Keep the unfinished assessment under `work/`.'),
+               'status of each independent sub-review. Your successor starts from `work/report.md` and the work in '
+               '`output/`, and finds a draft under `work/` where that report names it.'),
     'organizer': ('Give your understanding of the research as a whole and the grounds for your proposals. '
                   'Identify the current drafts, the versions tested and any unfinished examination or corrections. '
                   'When available, give paths to the examiner’s independent account and report.'),
@@ -164,35 +178,16 @@ def context_message(request, provider='claude', *, role):
     """Render the same request at the hook and on resumption using its original measurements."""
     parts = {key: text.format(response=MAX_OUTPUT_TOKENS, window=request.get('window', CONTEXT_WINDOW))
              for key, text in CONTEXT_PARTS[provider].items()}
-    if role in OUTPUT_ROLES:
-        id_use = ('Use this ID only to hand over unfinished work. The ID stays the same if this warning '
-                  'repeats. To finish the task, submit your checked output without `output/end-decision.json`.')
-        required = ('Wait for both independent sub-reviews and check their findings against the evidence. '
-                    'Complete your own examination. If you request no repair, leave out `output/repairs/`. Put feedback '
-                    'and any repair request in `output/` before writing `assessment.json` there.'
-                    if role == 'review' else
-                    'Leave the proposal unchanged while an examiner is reading it. '
-                    'If you propose a change, put `change.json` and its files in `output/` before writing '
-                    '`organization.json` there. Test any module or folder descriptions and prepare the change. '
-                    'For a decision alone, put only `organization.json` in `output/` and skip preparation. In either case, '
-                    'wait for the advisory examination and address its findings. Repeat the applicable tests and '
-                    'preparation after edits.')
-        finish = (f'{required} Run `commands.check`, correct any errors and check again. '
-                  'End the turn without `output/end-decision.json`. The host ends this session when the output passes.')
+    finish = FINISH_WITH_DECISION.format(request=request['id'])
+    if role in PRODUCERS:
+        finish = ('Update `output/report.md` and write this session’s `output/outcome.json` as described '
+                  'in `context/reference/retained-work.md`. ' + finish)
     else:
-        id_use = 'If you write a decision file, use this ID. It stays the same if the warning repeats.'
-        finish = FINISH_WITH_DECISION.format(request=request['id'])
-        if role in PRODUCERS:
-            finish = ('Update `output/report.md` and write this session’s `output/outcome.json` as described '
-                      'in `context/reference/retained-work.md`. ' + finish)
-        if role == 'peer':
-            finish = ('To end the task here, you need a completed advisory examination. Leave the candidate '
-                      'unchanged while the examiner reads it. Check the findings '
-                      'and repeat the applicable description tests and preparation after edits. ' + finish)
-        elif role in ('attempt', 'explore'):
-            finish = ('If you qualify for `no_research` under `context/reference/retained-work.md` and choose to end that way, '
-                      'follow the procedure there and end without a decision file.\n\n'
-                      '**If you’re finishing the investigation**\n\n' + finish)
+        finish = FINISH_BY_ROLE[role] + ' ' + finish + ' ' + CHECKED_DECISION
+    if role in ('attempt', 'explore'):
+        finish = ('If you qualify for `no_research` under `context/reference/retained-work.md` and choose to end that way, '
+                  'follow the procedure there and end without a decision file.\n\n'
+                  '**If you’re finishing the investigation**\n\n' + finish)
 
     continuity = HANDOVER_BY_ROLE[role]
     if role in PRODUCERS:
@@ -216,7 +211,7 @@ def context_message(request, provider='claude', *, role):
         report = ('Write the handover in `work/report.md`. Give the paths of the source files you read and say '
                   'what remains unread. Include the earlier passages needed to continue. For each completed '
                   'report, give its location and author or model. Explain the findings and your response.')
-    return CONTEXT_MESSAGE.format(size=request['context'], request=request['id'], id_use=id_use, finish=finish,
+    return CONTEXT_MESSAGE.format(size=request['context'], request=request['id'], finish=finish,
                                   continuity=continuity, report=report, **parts)
 
 
@@ -270,20 +265,20 @@ def end_decision(path, request):
 def request_prompt(request, role, guidance_dir, *, snapshot=None, provider='claude'):
     """Read current guidance for each turn; retain the actual source bytes delivered.
 
-    A role that ends with its output is told what the transport check found, in output.md; it is asked
-    for no end decision, so that text carries no request ID."""
+    Every role is asked in the same frame, common.md, which carries the ID of the request and what the
+    turn before left to report; the text of the role stands inside it. A producing role and a peer take
+    the mathematics up again when they go on, so the text of their role is followed there by research.md,
+    which a review and an organizer are not given."""
     directory = Path(guidance_dir)
-    frame = 'output.md' if role in OUTPUT_ROLES else 'common.md'
-    markers = ('{{role_guidance}}', '{{previous_error}}') + (() if role in OUTPUT_ROLES else ('{{request_id}}',))
-    sources = {name: (directory / name).read_bytes() for name in (frame, role + '.md')}
-    common, specific = (sources[name].decode('utf-8-sig').strip()
-                        for name in (frame, role + '.md'))
-    if not common or not specific:
+    names = ['common.md', role + '.md'] + (['research.md'] if role in (*PRODUCERS, 'peer') else [])
+    sources = {name: (directory / name).read_bytes() for name in names}
+    common, *specific = (sources[name].decode('utf-8-sig').strip() for name in names)
+    if not common or not all(specific):
         raise ValueError('continuation guidance must not be empty')
-    for marker in markers:
+    for marker in ('{{role_guidance}}', '{{request_id}}', '{{previous_error}}'):
         if common.count(marker) != 1:
-            raise ValueError(f'continuation {frame} needs exactly one ' + marker)
-    prompt = common.replace('{{role_guidance}}', specific)
+            raise ValueError('continuation common.md needs exactly one ' + marker)
+    prompt = common.replace('{{role_guidance}}', '\n\n'.join(specific))
     prompt = prompt.replace('{{request_id}}', request['id'])
     prompt = prompt.replace('{{previous_error}}', request['previous_error'] or 'None') + '\n'
     if 'context' in request:
@@ -526,27 +521,31 @@ def own_ending(session, submitted, state, role):
     """The decision by which the session itself ends, read from the decision that the turn left in
     `submitted`, and what its check found wrong with it: (decision, problem), each None where there is none.
 
-    A producer or peer can finish by decision or leave the request unanswered to keep working. A review and an organizer end
-    with their output; a decision of theirs is read only where it answers the request of
-    CONTEXT_MESSAGE, and counts only where it hands the task over. A turn that no request started and
-    that was sent no such message was asked for no decision, and none is read. A peer's decision to end,
-    other than a hand-over, counts only once its task has an adversarial examination that ended with a report
-    (examine.mandate_fault); until then the problem says so. What the check found is
-    kept beside `submitted` as the turn's decision-check.json."""
+    A session of any role can finish by decision or leave the request unanswered to keep working. A turn that no
+    request started and that was sent no CONTEXT_MESSAGE was asked for no decision, and none is read.
+
+    The output of a peer, a review or an organizer goes to the transport check when the runner collects the
+    session (Runner.finish), and output that the check refuses there is left to a new session of the role. So a
+    decision of theirs to end, other than a hand-over, counts only once the output passes that check here, while
+    the session that can still correct it is in its conversation; until then the problem carries what the check
+    found (CHECK_FAULT). The check asks, last, for the report of the adversarial examination that the task of a
+    peer or an organizer needs (examine.mandate_fault). One finding does not hold the decision back: that the
+    candidate changed after the review was assigned (check.CANDIDATE_CHANGED). A review that could not restore the
+    candidate would be asked again after every turn, up to the limit of resumptions. Its session ends on its
+    decision instead, and the runner, which finds the same when it collects the session, restores the candidate
+    or has a new one made (Runner.recover_candidate). Nothing of a producing session's output is checked: what it
+    retained goes to a peer as it stands.
+
+    What the check of the decision found is kept beside `submitted` as the turn's decision-check.json."""
     request = state['request']
-    output_role = role in OUTPUT_ROLES
-    if request is None or (output_role and 'context' not in request):
+    if request is None:
         return None, None
     decision, problem = end_decision(submitted, request)
-    if decision is not None and role == 'peer' and decision['basis'] != HANDED_OVER:
-        # A peer ends with its candidate, and its candidate goes to review only after an adversarial examination
-        # (examine.py); the transport check of the runner would refuse it, and a new peer would take the task up.
-        fault = mandate_fault(session, read_json(Path(session) / 'input.json'))
-        if fault is not None:
-            decision, problem = None, 'The session cannot end yet: ' + fault + '.'
+    if decision is not None and role not in PRODUCERS and decision['basis'] != HANDED_OVER:
+        faults = check_session(session)
+        if faults and faults != [CANDIDATE_CHANGED]:
+            decision, problem = None, CHECK_FAULT.format(fault='; '.join(faults))
     write_json(submitted.with_name('decision-check.json'), {'decision': decision, 'error': problem})
-    if decision is not None and output_role and decision['basis'] != HANDED_OVER:
-        decision = None
     return decision, problem
 
 
@@ -589,11 +588,11 @@ def supervise(session, launch):
             # shortens nothing for a session that receives messages. The session may have answered the request of
             # the turn before that. What was refused or failed then took nothing from its files, so the decision
             # is its answer all the same, read as at the end of a turn below, unless the operator cancelled the
-            # session. A review and an organizer end on a decision only where it hands the task over. Without a
-            # decision the end is an interruption (Runner.finish) or, at the limit of the window, CONTEXT_LIMIT,
-            # on which the runner starts a new session of the role from the files. The pack of a session that
-            # continues the task tells a hand-over from a cut-off by the basis written here (context.assemble),
-            # and has the work/ and the conversation of a session that was cut off checked.
+            # session. Without a decision that counts (own_ending) the end is an interruption (Runner.finish) or,
+            # at the limit of the window, CONTEXT_LIMIT, on which the runner starts a new session of the role from
+            # the files. The pack of a session that continues the task tells a hand-over from a cut-off by the
+            # basis written here (context.assemble), and has the work/ and the conversation of a session that was
+            # cut off checked.
             decision = None if cancelled else own_ending(session, submitted, state, policy['role'])[0]
             if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
@@ -604,10 +603,11 @@ def supervise(session, launch):
                 authorize(session, state, 'runner', 'interrupted',
                           'The turn was interrupted by a cancellation, a failure or a refusal from the provider or model.')
             return result
-        output_role = policy['role'] in OUTPUT_ROLES
         rejected = None
         try:
-            empty = no_research_outcome(session, policy['role']) if limit is None and not output_role else None
+            # A review and an organizer write no outcome, and none is read for them.
+            empty = (no_research_outcome(session, policy['role'])
+                     if limit is None and policy['role'] in (*PRODUCERS, 'peer') else None)
         except (OSError, ValueError) as exc:
             # The session goes on, so the next turn is told why, as the transport check would tell it.
             empty, rejected = None, 'output/outcome.json: ' + str(exc)
@@ -619,25 +619,14 @@ def supervise(session, launch):
         if decision is not None:
             authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             return result
-        if output_role:
-            # The session is done when its output passes the check the runner makes of it. What the check
-            # finds is what the next turn is told; a candidate that changed is the runner's to restore.
-            problems = check_session(session)
-            if not problems or problems == [CANDIDATE_CHANGED]:
-                authorize(session, state, 'runner', 'output_checked',
-                          'The output passed the host’s checks.' if not problems else problems[0])
-                return result
-            error = '**Output check failed**\n\n' + '; '.join(problems)
         if problem is not None:
-            # A rejected outcome or output error can precede the decision error.
+            # A rejected outcome can precede the decision error.
             error = problem if error is None else error.rstrip('.') + '. End decision check: ' + problem
         if limit is not None:
             notice = OUTPUT_LIMIT_NOTICE.format(message=limit)
-            error = notice if error is None else notice + ('\n\n' if output_role else ' End decision check: ') + error
+            error = notice if error is None else notice + ' End decision check: ' + error
         if number >= state['maximum']:
-            explanation = ('The session reached its resumption limit with errors still in the output.'
-                           if output_role else
-                           'The session reached its resumption limit without a valid end decision.')
+            explanation = 'The session reached its resumption limit without an end decision that the host accepted.'
             if limit is not None:
                 explanation += ' The last turn ended at the output-token limit: ' + limit
             authorize(session, state, 'runner', 'resumption_limit', explanation)

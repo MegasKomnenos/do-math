@@ -1,6 +1,7 @@
 """The derived views of the research, the text views a session reads the canon through, and the dependency map of a
 published instance."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -17,7 +18,7 @@ import knowledge
 from canon import Canon
 from coordination import board
 from runner import Runner, main
-from runtime_support import InstanceLock, file_stamp, read_json, write_json
+from runtime_support import InstanceLock, file_stamp, git, read_json, write_json
 from support import (ENTRY_REVIEW, GAP_REASON, HELD_REASON, SUM_ZERO, ScenarioCase, comprehensive, describe, finding, module_text,
                      record_text, theorem)
 
@@ -513,9 +514,62 @@ class CanonToolTests(ScenarioCase):
             with self.subTest(argv=argv):
                 code, text = self.command_line(argv[0], self.instance, *argv[1:])
                 self.assertEqual((code, json.loads(text)), (1, {
-                    'error': argv[0] + ' works in a session folder; the instance folder serves the reading commands only'}))
+                    'error': argv[0] + ' works in a session folder; the instance folder serves the reading '
+                                       'commands and bibliography'}))
         self.assertFalse(target.exists())
         self.assertEqual(sorted(p.relative_to(self.instance).as_posix() for p in self.instance.rglob('*')), before)
+
+    def test_bibliography_prints_an_entry_with_its_hash_and_replaces_it_under_that_hash(self):
+        canon = Canon(self.instance)
+        erdos = '@article{Erdos1935,\n  author = {Erd\u0151s, P. and Szekeres, G.},\n  year = {1935}\n}'
+        other = '@misc{oeis, note = {A000290}}'
+        canon.bibliography.write_text(erdos + '\n\n' + other + '\n', encoding='utf-8', newline='\n')
+        sha = hashlib.sha256(erdos.encode('utf-8')).hexdigest()
+        # Read by a session of any role and by the operator, who gives the instance folder: the key and the hash
+        # on one line, an empty line, and the entry as the bibliography holds it.
+        review = self.reader('sreview', role='review')
+        for folder in (review, self.reader('sorganizer', role='organizer'), self.instance):
+            with self.subTest(folder=folder.name):
+                self.assertEqual(self.command_line('bibliography', folder, 'Erdos1935'),
+                                 (0, f'Erdos1935 · sha256 {sha}\n\n{erdos}\n'))
+        code, text = self.command_line('bibliography', review, 'Szekeres1935')
+        self.assertEqual((code, json.loads(text)),
+                         (1, {'error': 'The bibliography has no entry under the key Szekeres1935.'}))
+        # A replacement needs the hash and the file together.
+        corrected = self.root / 'corrected.bib'
+        corrected.write_text(erdos.replace('year = {1935}', 'year = {1935},\n  doi = {10.1000/example}') + '\n',
+                             encoding='utf-8', newline='\n')
+        for arguments in (('--sha256', sha), ('--replacement', corrected)):
+            code, text = self.command_line('bibliography', review, 'Erdos1935', *arguments)
+            self.assertEqual(code, 1, text)
+            self.assertIn('To replace an entry, give --sha256', json.loads(text)['error'])
+        self.assertEqual(canon.bibliography.read_text(encoding='utf-8'), erdos + '\n\n' + other + '\n')
+        # With a hash that is not the entry's, the command reports the failure with the entry's hash and exit
+        # code 1, and the file is as it was.
+        code, text = self.command_line('bibliography', review, 'Erdos1935', '--sha256', '0' * 64,
+                                       '--replacement', corrected)
+        self.assertEqual((code, json.loads(text)), (1, {
+            'replaced': False, 'key': 'Erdos1935', 'failed': 'sha256', 'sha256': sha,
+            'reason': f'The entry that the bibliography holds under Erdos1935 has the hash {sha}, and the hash '
+                      f'given is {"0" * 64}.'}))
+        self.assertEqual(canon.bibliography.read_text(encoding='utf-8'), erdos + '\n\n' + other + '\n')
+        # With the hash it printed, the entry is replaced and the rest of the file stays. The hash is taken as
+        # it is typed, whatever its case and the white space around it.
+        code, text = self.command_line('bibliography', review, 'Erdos1935', '--sha256', f' {sha.upper()} ',
+                                       '--replacement', corrected)
+        replaced = corrected.read_text(encoding='utf-8').strip()
+        new_sha = hashlib.sha256(replaced.encode('utf-8')).hexdigest()
+        self.assertEqual((code, json.loads(text)), (0, {'replaced': True, 'key': 'Erdos1935', 'sha256': new_sha}))
+        self.assertEqual(canon.bibliography.read_text(encoding='utf-8'), replaced + '\n\n' + other + '\n')
+        self.assertEqual(self.command_line('bibliography', self.instance, 'Erdos1935'),
+                         (0, f'Erdos1935 · sha256 {new_sha}\n\n{replaced}\n'))
+        # The operator replaces an entry in the same way. The hash read before the first replacement no longer fits.
+        code, text = self.command_line('bibliography', self.instance, 'Erdos1935', '--sha256', sha,
+                                       '--replacement', corrected)
+        self.assertEqual((code, json.loads(text)['failed'], json.loads(text)['sha256']), (1, 'sha256', new_sha))
+        # Git is left to the runner: the file is in no commit yet, and the command staged nothing.
+        self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'canon/bibliography.bib').split(),
+                         ['??', 'canon/bibliography.bib'])
 
     def test_view_of_a_definition_carries_its_lean_text(self):
         self.ways()

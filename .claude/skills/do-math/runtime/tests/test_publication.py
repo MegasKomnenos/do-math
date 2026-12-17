@@ -28,8 +28,8 @@ from coordination import board
 from knowledge import replay
 from runtime_support import git, read_json, write_json
 from search import history_units
-from support import (ENTRY_REVIEW, InstanceCase, PASS, ROOT, SUM_ZERO, comprehensive, finding, module_text, record_text,
-                     session_record, theorem)
+from support import (ENTRY_REVIEW, InstanceCase, PASS, ROOT, ROOT_UNNAMED, SUM_ZERO, comprehensive, finding, module_text,
+                     record_text, session_record, template, theorem)
 
 DOC = '/-- The sum of the first `n` odd numbers is the square of `n`. -/\n'
 STATEMENT = 'theorem root (n : Nat) : oddSum n = n * n := by\n'
@@ -509,15 +509,88 @@ class PublicationTests(PublicationCase):
         folder = self.candidate(replace={'Small.root': changed}, prepare=False)
         receipt = self.prepare(folder, expect_ok=False)
         self.assertFalse(receipt['ok'])
-        self.assertEqual(receipt['errors'], ['the statement of Small.root changed in place; '
-                                             'a different statement enters under a new name'])
+        # The refusal carries what the index holds of the declaration before and after the change.
+        error, = receipt['errors']
+        self.assertRegex(error, r'^Small\.root \(theorem\): the text of the declaration is changed, and its statement '
+                                r'hash is \S+ in the canon and \S+ with this change\. It stands in Small\.Root\. The '
+                                r'hash that leaves binder names out \(match_hash\) differs as well\. Statement as '
+                                r'printed in the canon: `Small\.root \(n : Nat\) : oddSum n = n \* n`\. Statement as '
+                                r'printed with this change: `Small\.root \(n : Nat\) : oddSum n = n \* n \+ 0`\. '
+                                r'A declaration keeps its statement under its name, binder names included')
+        self.assertEqual(receipt['statement_reports'], [])
         # The runner makes the same check itself and does not rely on the receipt a session left.
         write_json(folder / 'prepared.json', {**receipt, 'ok': True, 'errors': []})
         before = self.canon_bytes()
         record, engine = self.publish(folder, expect=False)
         self.assertIsNone(record)
-        self.assert_sent_to_a_replacement_peer(engine, folder, 'the statement of Small.root changed in place', before, [])
+        self.assert_sent_to_a_replacement_peer(
+            engine, folder, 'Small.root (theorem): the text of the declaration is changed, and its statement hash is',
+            before, [])
         self.assertEqual(self.root_declaration(), ORIGINAL)
+
+    def test_a_statement_report_goes_through_the_publication_only_where_the_receipt_or_the_review_holds_it(self):
+        # The stand-in compiler gives a peer's candidate no such report, so the check is made to give one: a
+        # publication made after the candidate was prepared changed how Lean reads a declaration the candidate
+        # leaves as it is. With no matching report, the candidate goes back with what the report says.
+        report = {'declaration': 'Small.oddSum', 'kind': 'def', 'module_before': 'Small.Defs',
+                  'module_after': 'Small.Defs', 'source_text': 'unchanged',
+                  'statement_before': 'Small.oddSum : Nat → Nat', 'statement_after': 'Small.oddSum : Nat → Nat',
+                  'statement_hash_before': 'hash-in-the-canon', 'statement_hash_after': 'hash-with-the-change',
+                  'match_hash': 'not recorded: the index keeps this hash for theorems only'}
+        check = runtime.check_applied
+
+        def reporting(*args, **kwargs):
+            checked = check(*args, **kwargs)
+            checked['statement_reports'].append(report)
+            return checked
+
+        folder = self.note_candidate('The sum is defined by recursion.')
+        self.assertEqual(read_json(folder / 'prepared.json')['statement_reports'], [])
+        before = self.canon_bytes()
+        with patch('runner.check_applied', side_effect=reporting):
+            record, engine = self.publish(folder, expect=False)
+        self.assertIsNone(record)
+        self.assert_sent_to_a_replacement_peer(
+            engine, folder, 'The check at the publication reports a changed statement hash. The runner found no '
+            'match for this declaration and new hash in prepared.json or the last completed verify result for this candidate. '
+            'Small.oddSum (def): the text of the declaration is '
+            'unchanged, and its statement hash is hash-in-the-canon in the canon and hash-with-the-change with this '
+            'change. It stands in Small.Defs. The hash that leaves binder names out (match_hash) is not recorded: '
+            'the index keeps this hash for theorems only. Lean prints the statement the same way in both: '
+            '`Small.oddSum : Nat → Nat`.', before, [])
+        earlier = {**report, 'statement_hash_after': 'an earlier hash'}
+        drain = self.drain
+
+        def published(receipt=None, verified=None):
+            """Whether a candidate is published whose receipt holds the reports `receipt` and whose review left,
+            as the result of its `verify`, the content `verified` (the receipt with those keys in place of its own);
+            None for a review that ran no `verify`."""
+            candidate = self.note_candidate('The sum is defined by recursion on n.')
+            prepared = {**read_json(candidate / 'prepared.json'), 'statement_reports': receipt or []}
+            write_json(candidate / 'prepared.json', prepared)
+
+            def reviewed(engine):
+                # The review's session exists once its work is queued (InstanceCase.publish).
+                if verified is not None:
+                    folder = engine.session_dir(engine.state['publish_queue'][-1]['session']) / 'work/verify'
+                    folder.mkdir(parents=True)
+                    write_json(folder / 'outcome.json', {**prepared, **verified})
+                return drain(engine)
+
+            with patch('runner.check_applied', side_effect=reporting), patch.object(self, 'drain', side_effect=reviewed):
+                record, _ = self.publish(candidate, expect=False)
+            return record is not None
+
+        # The same report with another hash after the change is another report.
+        self.assertFalse(published(receipt=[earlier]))
+        self.assertFalse(published(verified={'statement_reports': [earlier]}))
+        # A result of `verify` that is of other files than the receipt counts for nothing, and neither does one
+        # that holds no such report.
+        self.assertFalse(published(verified={'statement_reports': [report], 'tree': 'the hash of other files'}))
+        self.assertFalse(published(verified={'statement_reports': []}))
+        # The declaration and new hash match in either result.
+        self.assertTrue(published(verified={'statement_reports': [report]}))
+        self.assertTrue(published(receipt=[report]))
 
     def test_a_refused_candidate_is_not_installed_when_the_runner_ended_while_its_stage_was_being_removed(self):
         # The check refused a candidate that changes the statement of the root, and the runner ended while it
@@ -553,7 +626,7 @@ class PublicationTests(PublicationCase):
         recovered.collect()
         self.drain(recovered)
         replacement = self.replacement_peer(recovered, folder)
-        self.assertIn('the statement of Small.root changed in place', replacement['previous_error'])
+        self.assertIn('Small.root (theorem): the text of the declaration is changed', replacement['previous_error'])
         self.assertEqual(replacement['previous_review'], str(review))
         self.assertEqual(recovered.state['sessions'][sid]['status'], 'failed')
         self.assertEqual(self.canon_bytes(), before)
@@ -651,6 +724,28 @@ class PublicationTests(PublicationCase):
                          {'added': [], 'replaced': [], 'records': [], 'retired': []})
         self.assertIn('· 1 approach tried', (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))
 
+    def test_a_declined_written_proof_whose_replacement_named_no_file_is_kept_with_what_it_proposed(self):
+        # The replacement named no file: it kept the Lean declaration, and here it offered a written proof. The
+        # entry made from the declined proof says that it kept the declaration where it would otherwise name the
+        # file of the proposed declaration, and gives the proof from the record.
+        self.held_sketch()
+        engine = runtime.Runner(self.instance, self.skill)
+        offered = 'Pair the k-th odd number with the gnomon of the k-th square, and add the gnomons.'
+        folder = self.candidate(
+            replace={'Small.root': None}, title='Pairing odd numbers with gnomons',
+            records={'Small/root.md': ROOT_RECORD.replace(
+                'By induction on $n$: adding the next odd number $2k + 1$ to $k^2$ gives $(k + 1)^2$.', offered)})
+        declined = {'Small.root': {'correct': 'not_confirmed', 'accepted': False, 'replaces': False,
+                                   'reason': 'The pairing is described and not carried out.'}}
+        cid, _ = self.publish(folder, self.verdicts(folder, **declined), engine=engine)
+        self.assertEqual(self.root_declaration(), SKETCH)
+        entry = parse_approach((self.canon().approaches / f'Small/root/declined-{cid}.md').read_text(encoding='utf-8'))
+        idea = entry['sections']['Idea']
+        self.assertIn('The proposal named no Lean file for `Small.root` and so kept the Lean declaration as the '
+                      'canon had it.', idea)
+        self.assertIn(offered, idea)
+        self.assertNotIn('To read the proposed Lean declaration', idea)
+
     def test_approaches_brought_to_a_settled_statement_stay_with_it(self):
         # The canon keeps the approaches tried on a statement whether or not it is settled: what an approach found
         # can bear on other work. A publication can bring one to a statement that is already settled without
@@ -730,8 +825,13 @@ class PublicationTests(PublicationCase):
         self.publish(self.candidate(replace={'Small.root': ORIGINAL}, records={'Small/root.md': ROOT_RECORD}))
         explained = ROOT_RECORD + '\n## Explanation\n\nThe induction starts with the empty sum.\n'
         corrected = ROOT_RECORD.replace('By induction', 'Starting with the empty sum, proceed by induction')
+        # A new written proof is a replacement, with the Lean declaration copied out of the canon or, where the
+        # replacement names no file, left as the canon has it. The two candidates have the same receipt but for
+        # the identity of their files and the build.
+        receipts = []
         for record, replace, ok, builds in ((explained, {}, True, 0), (corrected, {}, False, 0),
-                                             (corrected, {'Small.root': ORIGINAL}, True, 1)):
+                                             (corrected, {'Small.root': ORIGINAL}, True, 1),
+                                             (corrected, {'Small.root': None}, True, 1)):
             with self.subTest(record=record, replace=replace):
                 folder = self.candidate(records={'Small/root.md': record}, replace=replace, prepare=False)
                 with patch('canon_tool.start_build', wraps=canon_tool.start_build) as started:
@@ -739,12 +839,21 @@ class PublicationTests(PublicationCase):
                 self.assertEqual(started.call_count, builds)
                 self.assertIs(receipt['ok'], ok)
                 if not ok:
-                    self.assertIn('Small.root', receipt['errors'][0])
-                    self.assertIn('replace', receipt['errors'][0])
+                    self.assertIn('Small.root: the record changes the written proof, "proves" or "refutes" of an '
+                                  'element whose proof the candidate does not replace. List the declaration in '
+                                  '"replace". Where the Lean declaration stays as the canon has it, leave "file" '
+                                  'out of that entry.', receipt['errors'][0])
                 elif builds:
                     self.assertEqual(receipt['replaced'], ['Small.root'])
+                    receipts.append({key: value for key, value in receipt.items() if key not in ('tree', 'build')})
                 else:
                     self.assertIsNone(receipt['build'])
+        self.assertEqual(receipts[0], receipts[1])
+        # Published, the candidate without a file leaves the declaration as it was and brings the new written proof.
+        self.publish(folder)
+        self.assertEqual(self.root_declaration(), ORIGINAL)
+        self.assertIn('Starting with the empty sum, proceed by induction',
+                      (self.canon().records / 'Small/root.md').read_text(encoding='utf-8'))
 
     def test_a_replacement_of_a_written_proof_that_another_publication_replaced_goes_to_reconciliation(self):
         # The first candidate gives the root a written proof and leaves the Lean text of its declaration as it
@@ -762,6 +871,35 @@ class PublicationTests(PublicationCase):
         self.assert_sent_to_reconciliation(engine, second, 'the proof of Small.root was replaced by another publication',
                                            before, [cid])
         self.assertEqual(self.root_declaration(), ORIGINAL)
+
+    def test_a_written_proof_alone_goes_to_reconciliation_once_another_publication_replaced_the_proof_it_kept(self):
+        # The candidate replaces the written proof of the root and names no file: it keeps the Lean declaration it
+        # was prepared against. Another publication then gives the root another Lean proof. The publication
+        # treats the candidate as it treats one that brought the declaration as a file: the proof was replaced
+        # in between, nothing of the candidate is published, and one peer is given the whole of it.
+        corrected = ROOT_RECORD.replace('By induction', 'Starting with the empty sum, proceed by induction')
+        kept = self.candidate(replace={'Small.root': None}, records={'Small/root.md': corrected})
+        other = self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD})
+        self.assertEqual(read_json(kept / 'prepared.json')['bases'], read_json(other / 'prepared.json')['bases'])
+        cid, engine = self.publish(other)
+        before = self.canon_bytes()
+        with patch('runner.start_build', wraps=runtime.start_build) as started:
+            record, _ = self.publish(kept, engine=engine, expect=False)
+        started.assert_not_called()
+        self.assertIsNone(record)
+        material = self.assert_sent_to_reconciliation(
+            engine, kept, 'the proof of Small.root was replaced by another publication', before, [cid])
+        self.assertEqual(self.root_declaration(), SKETCH)
+        # The material names no proposed declaration, and gives the one the candidate kept and the present one.
+        row, = material['proofs']
+        self.assertEqual((row['declaration'], row['proposed'], row['base_state'], bool(row['current'])),
+                         ('Small.root', None, 'found', True))
+        job = self.review_job(engine, kept)
+        [pipeline] = [p for p in engine.state['pipelines'].values()
+                      if (p.get('submission') or {}).get('task') == job['pipeline']]
+        report = (engine.session_dir(pipeline['producer']) / 'output/report.md').read_text(encoding='utf-8')
+        self.assertIn('- Proposed declaration — none. The candidate named no Lean file and so kept the Lean '
+                      'declaration it was prepared against\n', report)
 
     def test_a_written_text_that_another_publication_replaced_goes_to_reconciliation(self):
         # A record, an approach entry and an understanding text of a candidate each take the place of the text the
@@ -1118,6 +1256,38 @@ class PublicationTests(PublicationCase):
                 code, text = self.command_line('prepare', session, '--timeout', self.patience)
                 self.assertEqual((code, json.loads(text).get('ok')), (0, True), text)
         self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'knowledge', 'canon'), '')
+
+    def test_the_build_of_a_publication_is_reserved_from_the_broker_s_measurements_and_the_accepted_settings(self):
+        # The runner gives its build no estimate of its own. The broker's client takes one from what the broker has
+        # measured of compiles with these imports, as it does for the `prepare` of a session, and for imports the
+        # broker has not measured the runner gives the figure of the settings it has accepted
+        # (lean_broker.default_estimate). The client then reads no settings.json, so an edit that the runner
+        # rejected, here a figure that is no positive integer, does not reach the build.
+        folder = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD})
+        engine = runtime.Runner(self.instance, self.skill)
+        accepted = engine.settings['lean']['calibration_expect_mb']
+        figures, default_estimate = [], lean_broker.default_estimate
+        builds, start_build, publish = [], runtime.start_build, engine.publish
+
+        def estimated(*arguments):
+            figures.append((arguments[3], default_estimate(*arguments)))
+            return figures[-1][1]
+
+        def started(*arguments, **options):
+            builds.append((arguments[4], start_build(*arguments, **options)))
+            return builds[-1][1]
+
+        def edited():
+            # The operator's edit, made while the reviewed candidate waits for its publication.
+            self.configure(lean={'calibration_expect_mb': 0})
+            return publish()
+
+        with patch('lean_broker.default_estimate', side_effect=estimated), \
+                patch('runner.start_build', side_effect=started), patch.object(engine, 'publish', side_effect=edited):
+            self.publish(folder, engine=engine)
+        (given, build), = builds
+        self.assertEqual((given, figures), (None, [(accepted, figures[0][1])]))
+        self.assertEqual(lean_broker.job_record(lean_broker.Paths(self.instance), build)['expect_mb'], figures[0][1])
 
 
 class InterruptedPublicationTests(PublicationCase):
@@ -1757,6 +1927,7 @@ class ReviewedCandidateTests(PublicationCase):
         # and the damaged folder is kept as it was found.
         restored = Path(job['task']['candidate'])
         self.assertNotEqual(restored, candidate)
+        self.assertIn(str(engine.session_dir('sreview')), job['task']['previous_partial_sessions'])
         self.assertEqual(runtime.tree_hashes(restored), job['task']['candidate_hashes'])
         self.assertEqual((candidate / 'records/Small/root.md').read_text(encoding='utf-8'),
                          'A different argument after assignment.')
@@ -2192,7 +2363,7 @@ theorem oddSum_zero_square : oddSum 0 = square 0 := by
         cases = (
             ({'batch': [], 'merge_questions': []},
              {'rewrite/lean/Small/Root.lean': ROOT.replace('oddSum n = n * n', 'n * n = oddSum n')},
-             'the statement of Small.root changed in place'),
+             'Small.root (theorem): the text of the declaration is changed, and its statement hash is'),
             ({'batch': [], 'merge_questions': [], 'delete': ['Small.Root']}, {},
              'declarations disappeared from the canon: Small.root'),
         )
@@ -2206,6 +2377,213 @@ theorem oddSum_zero_square : oddSum 0 = square 0 := by
                 self.assertFalse(receipt['ok'])
                 self.assertIn(message, '\n'.join(receipt['errors']))
                 self.assertIn('prepare reported errors', check_session(output.parent)[0])
+
+    def moved_theorem(self, proved_again=False):
+        """An organizer's prepared change that moves a theorem to another module and leaves its text as it is. The
+        statement has a binder without a name, which Lean names after the module, so its statement hash changes
+        with the move and the hash of its term does not. Returns the runner, the session, its output folder and
+        the receipt.
+
+        With `proved_again` the canon also holds `Small.halfAgain`, a theorem with the same statement in a module
+        that the move leaves alone. Its record says that it proves `Small.halfStep`, and Lean confirmed that when
+        it was published."""
+        statement = '(n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + (2 * n + 1)'
+        half = theorem('halfStep', statement)
+        self.publish(self.candidate(modules={'Small/Step.lean': module_text(half)},
+                                    records={'Small/halfStep.md': record_text('The step of the sum.')}))
+        if proved_again:
+            self.publish(self.candidate(
+                modules={'Small/Again.lean': module_text(theorem('halfAgain', statement))},
+                records={'Small/halfAgain.md': record_text('The step of the sum by another argument.', weight='unit',
+                                                           proof='Unfold the sum once.', proves='Small.halfStep')}))
+        engine = runtime.Runner(self.instance, self.skill)
+        sid, output = self.organizer(engine)
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'merge_questions': [], 'delete': ['Small.Step']})
+        write_json(output / 'change.json', {})
+        write(output / 'rewrite/lean/Small/Sums/Step.lean', module_text(half))
+        return engine, sid, output, self.prepare(output, role='organizer')
+
+    def test_a_move_that_changes_a_statement_hash_is_reported_and_published(self):
+        engine, sid, output, receipt = self.moved_theorem()
+        held = Canon(self.instance).load_index()['entries']['Small.halfStep']
+        report, = receipt['statement_reports']
+        self.assertEqual(report, {
+            'declaration': 'Small.halfStep', 'kind': 'theorem', 'module_before': 'Small.Step',
+            'module_after': 'Small.Sums.Step', 'source_text': 'unchanged',
+            'statement_before': held['statement'], 'statement_after': held['statement'],
+            'statement_hash_before': held['statement_hash'], 'statement_hash_after': report['statement_hash_after'],
+            'match_hash': 'same', 'relations': []})
+        self.assertNotEqual(report['statement_hash_after'], held['statement_hash'])
+        # The report is no error: the receipt is in order, and the transport check passes on it.
+        self.assertEqual((receipt['ok'], receipt['errors']), (True, []))
+        job = self.finish(engine, sid)
+        self.assertEqual(job['status'], 'done', job.get('last_error'))
+        moved = Canon(self.instance).load_index()['entries']['Small.halfStep']
+        self.assertEqual((moved['module'], moved['statement_hash']), ('Small.Sums.Step', report['statement_hash_after']))
+        self.assertFalse((Canon(self.instance).lean / 'Small/Step.lean').exists())
+
+    def test_a_statement_report_that_the_receipt_of_an_organizer_does_not_hold_sends_the_change_back(self):
+        # A receipt without the key contributes no match. The next organizer gets the report.
+        engine, sid, output, receipt = self.moved_theorem()
+        write_json(output / 'prepared.json', {key: value for key, value in receipt.items() if key != 'statement_reports'})
+        before = self.canon_bytes()
+        job = self.finish(engine, sid)
+        self.assertEqual((job['status'], engine.state['sessions'][sid]['status']), ('pending', 'failed'))
+        self.assertIn('could not be published on the current canon', job['last_error'])
+        for said in ('The check at the publication reports a changed statement hash. The runner found no match '
+                     'for this declaration and new hash in prepared.json. '
+                     'Small.halfStep (theorem): the text of the declaration is unchanged, and its statement hash is',
+                     'It stands in Small.Step in the canon and in Small.Sums.Step with this change. The hash that '
+                     'leaves binder names out (match_hash) is the same in both. Lean prints the statement the same '
+                     'way in both: `Small.halfStep (n : Nat) [Inhabited Nat]'):
+            self.assertIn(said, job['last_error'])
+        self.assertIsNone(engine.state['publication'])
+        self.assertEqual(self.canon_bytes(), before)
+
+    PAIR = ('same', 'Small.halfAgain', 'Small.halfStep')
+    CLAIM = {'claim': 'proves', 'declaration': 'Small.halfAgain', 'target': 'Small.halfStep'}
+
+    def test_a_move_has_lean_answer_again_about_a_claim_of_the_moved_statement_in_its_report(self):
+        # `Small.halfAgain` is published as another proof of `Small.halfStep`. The move gives `Small.halfStep` another
+        # statement hash, and the answer the index holds to the pair is of the statement as Lean read it before.
+        # The build of `prepare` asks Lean about the pair again, and the report of the moved statement holds the
+        # claim with Lean's answer. The build of the publication asks about the claims of the change's records
+        # alone, here none, and the canon keeps its answer.
+        import canon_tool
+        with patch('canon_tool.start_build', wraps=canon_tool.start_build) as prepared:
+            engine, sid, output, receipt = self.moved_theorem(proved_again=True)
+        self.assertEqual(prepared.call_args.args[6], [])
+        self.assertEqual(prepared.call_args.kwargs['standing'], [self.PAIR])
+        self.assertEqual((receipt['ok'], receipt['errors']), (True, []))
+        report, = receipt['statement_reports']
+        self.assertEqual((report['declaration'], report['relations']),
+                         ('Small.halfStep', [{**self.CLAIM, 'confirmed': True}]))
+        with patch('runner.start_build', wraps=runtime.start_build) as published:
+            job = self.finish(engine, sid)
+        self.assertEqual(job['status'], 'done', job.get('last_error'))
+        self.assertEqual(published.call_args.args[6], [])
+        self.assertNotIn('standing', published.call_args.kwargs)
+        index = Canon(self.instance).load_index()
+        self.assertEqual(index['entries']['Small.halfStep']['module'], 'Small.Sums.Step')
+        self.assertIs(index['pairs']['|'.join(self.PAIR)], True)
+        self.assertEqual(replay(self.instance)['elements']['Small.halfAgain']['statement_of'], 'Small.halfStep')
+
+    def test_a_move_omits_a_pair_without_an_answer_from_this_build(self):
+        import canon_tool
+        _, _, output, _ = self.moved_theorem(proved_again=True)
+        wait = canon_tool.wait_build
+
+        def unanswered(*arguments, **options):
+            outcome = wait(*arguments, **options)
+            if outcome is not None:
+                del outcome['pairs']['|'.join(self.PAIR)]
+            return outcome
+
+        with patch('canon_tool.wait_build', side_effect=unanswered):
+            receipt = self.prepare(output, role='organizer')
+        report, = receipt['statement_reports']
+        self.assertEqual((receipt['ok'], report['relations']), (True, []))
+
+    def test_a_move_after_which_lean_no_longer_confirms_a_claim_is_reported_and_not_refused(self):
+        # As above, and Lean does not confirm the pair for the library with the move. The stand-in compiler reads
+        # a text the same way in every module, so the answer of the build is changed here. The change is not
+        # refused: the report of the moved statement says that Lean does not confirm the claim, and the change
+        # is published as the organizer prepared it. Its build asks nothing about the pair, so the canon keeps
+        # the answer Lean gave when the claim entered it, and the record that makes the claim stays as it is.
+        import canon_tool
+        engine, sid, output, receipt = self.moved_theorem(proved_again=True)
+        key, wait = '|'.join(self.PAIR), canon_tool.wait_build
+
+        def denied(*arguments, **options):
+            outcome = wait(*arguments, **options)
+            if outcome is not None:
+                outcome['pairs'][key] = False
+            return outcome
+
+        with patch('canon_tool.wait_build', side_effect=denied):
+            receipt = self.prepare(output, role='organizer')
+        self.assertEqual((receipt['ok'], receipt['errors']), (True, []))
+        report, = receipt['statement_reports']
+        self.assertEqual((report['declaration'], report['relations']),
+                         ('Small.halfStep', [{**self.CLAIM, 'confirmed': False}]))
+        job = self.finish(engine, sid)
+        self.assertEqual(job['status'], 'done', job.get('last_error'))
+        self.assertIs(Canon(self.instance).load_index()['pairs'][key], True)
+        self.assertEqual(replay(self.instance)['elements']['Small.halfAgain']['statement_of'], 'Small.halfStep')
+        self.assertIn('proves: Small.halfStep',
+                      (Canon(self.instance).records / 'Small/halfAgain.md').read_text(encoding='utf-8'))
+
+    def test_a_move_that_changes_the_statement_hash_of_the_root_is_refused_when_prepared_and_at_publication(self):
+        # The root of this instance has a binder without a name, so its statement hash is another in another
+        # module, as that of the theorem above is. An organizer moves the root's module and leaves its text as it
+        # is. For the root that finding is a refusal and no report, and `prepare` and the publication each make
+        # it: each gives the check the root declaration of the instance.
+        self.starts_from = template('unnamed')
+        engine = runtime.Runner(self.instance, self.skill)
+        held = Canon(self.instance).load_index()['entries']['Small.root']
+        sid, output = self.organizer(engine)
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'merge_questions': [], 'delete': ['Small.Root']})
+        write_json(output / 'change.json', {})
+        write(output / 'rewrite/lean/Small/Main/Root.lean', ROOT_UNNAMED)
+        begins = ('Small.root (theorem): the text of the declaration is unchanged, and its statement hash is '
+                  f"{held['statement_hash']} in the canon and ")
+        ends = ('with this change. It stands in Small.Root in the canon and in Small.Main.Root with this change. The '
+                'hash that leaves binder names out (match_hash) is the same in both. Lean prints the statement the '
+                f"same way in both: `{held['statement']}`. Small.root is the root. The instance keeps the root as it "
+                'was posed, and the comparisons that guard it are made by this hash, so the statement hash of the '
+                'root and of every declaration its statement rests on has to stay the one the canon holds.')
+        receipt = self.prepare(output, role='organizer', expect_ok=False)
+        self.assertEqual((receipt['ok'], receipt['statement_reports']), (False, []))
+        error, = receipt['errors']
+        self.assertTrue(error.startswith(begins) and error.endswith(ends), error)
+        # A receipt as `prepare` would write it if it did not hold the root: the finding is a report there, and
+        # the receipt is in order. The publication holds the root itself and takes nothing of it from the receipt.
+        check = runtime.check_applied
+
+        def without_root(*given, **named):
+            return check(*given, **{**named, 'root': None})
+
+        with patch('canon_tool.check_applied', side_effect=without_root):
+            receipt = self.prepare(output, role='organizer')
+        report, = receipt['statement_reports']
+        self.assertEqual((report['declaration'], report['statement_hash_before']), ('Small.root', held['statement_hash']))
+        self.examined(output.parent)
+        self.assertEqual(check_session(output.parent), [])
+        before = self.canon_bytes()
+        job = self.finish(engine, sid)
+        self.assertEqual((job['status'], engine.state['sessions'][sid]['status']), ('pending', 'failed'))
+        self.assertTrue(job['last_error'].startswith('the change could not be published on the current canon: ' + begins)
+                        and job['last_error'].endswith(ends), job['last_error'])
+        self.assertNotIn('The check at the publication reports', job['last_error'])
+        self.assertIsNone(engine.state['publication'])
+        self.assertEqual(self.canon_bytes(), before)
+
+    def test_an_organizer_change_brings_bibliography_entries(self):
+        engine = runtime.Runner(self.instance, self.skill)
+        canon = Canon(self.instance)
+        write(canon.bibliography, '@book{euclid, title = {Elements}}\n')
+        sid, output = self.organizer(engine)
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'merge_questions': []})
+        write_json(output / 'change.json', {})
+        write(output / 'bibliography.bib', BIBLIOGRAPHY)
+        self.prepare(output, role='organizer')
+        job = self.finish(engine, sid)
+        self.assertEqual(job['status'], 'done', job.get('last_error'))
+        self.assertEqual(canon.bibliography.read_text(encoding='utf-8'),
+                         '@book{euclid, title = {Elements}}\n\n' + BIBLIOGRAPHY)
+        # A key that another publication gave to another work after the change was prepared sends the change back
+        # when its publication begins.
+        sid, output = self.organizer(engine)
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'merge_questions': []})
+        write_json(output / 'change.json', {})
+        write(output / 'bibliography.bib', '@book{fermat, title = {Varia Opera}}\n')
+        self.prepare(output, role='organizer')
+        held = canon.bibliography.read_text(encoding='utf-8') + '\n@book{fermat, title = {Another work}}\n'
+        write(canon.bibliography, held)
+        job = self.finish(engine, sid)
+        self.assertEqual(job['status'], 'pending')
+        self.assertIn('Conflicting bibliography key fermat', job['last_error'])
+        self.assertEqual(canon.bibliography.read_text(encoding='utf-8'), held)
 
     # The written proof of the second proof of the root, which the retirement puts into the root's own record.
     GNOMON = 'Each odd number $2k + 1$ is the gnomon that turns $k^2$ into $(k + 1)^2$.'
@@ -4139,8 +4517,10 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         # Its title and description stand in organization.json, so a change that holds nothing more is well formed.
         self.assertEqual(self.organizer_errors(organization, {}), [])
         self.assert_refused(self.organizer_errors({**organization, 'description': ' '}), '"description" in organization.json')
-        only = ('An organizer may submit only Lean modules, permitted replacements, records, descriptions '
-                'and the account of q0.')
+        only = ('An organizer’s change holds only Lean modules, permitted replacements, records, bibliography '
+                'entries, descriptions and the account of q0. Other question accounts, proposed questions, '
+                'resolutions and approach entries enter the canon with a peer’s candidate. commands.submit gives a '
+                'peer a folder of work with its report.md.')
         proposal = {'id': 'sorganizer-why', 'statement': 'Why?', 'grounds': 'Unexplained.'}
         cases = (
             (only, {'change': {**change, 'questions': [proposal]}}),
@@ -4169,12 +4549,19 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assert_refused(self.organizer_errors(organization, {**change, 'retire': [retire]}),
                             'prepare reported errors: To retire Small.oddSum into Small.root')
 
-    def test_organizers_cannot_submit_evidence_or_bibliography_entries(self):
+    def test_an_organizer_change_carries_bibliography_entries_and_no_evidence(self):
         for change in (None, {}):
-            for path in ('evidence/Small/root/table.csv', 'bibliography.bib'):
-                with self.subTest(change=change, path=path):
-                    errors = self.organizer_errors({}, change, files={path: 'Additional material.'})
-                    self.assert_refused(errors, 'Only a peer can submit ' + path.split('/')[0])
+            with self.subTest(change=change):
+                errors = self.organizer_errors({}, change, files={'evidence/Small/root/table.csv': 'Additional material.'})
+                self.assert_refused(errors, 'An organizer’s change carries no evidence files. Evidence enters the '
+                                            'canon with a peer’s candidate, whose review reads it. commands.submit '
+                                            'gives a peer a folder of work with its report.md. Move evidence/ out '
+                                            'of output/')
+        # A bibliography entry is part of an organizer's change, and like its other parts takes effect only with one.
+        entry = {'bibliography.bib': BIBLIOGRAPHY}
+        self.assertEqual(self.organizer_errors({}, {}, files=entry), [])
+        self.assert_refused(self.organizer_errors({}, files=entry),
+                            'bibliography.bib: this takes effect only as part of a change')
 
     def test_what_the_change_of_an_organizer_holds_takes_effect_only_with_a_change(self):
         organization = {'batch': ['c1', 'c2'], 'merge_questions': []}

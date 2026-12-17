@@ -249,8 +249,8 @@ ACCEPTED = ('The reviewer selected the candidate for publication. The producerâ€
             'the candidate leaves out. Review can withhold acceptance of a proof or decline a replacement. '
             'A conflict can delay publication of part or all of the change. Check what entered the canon with '
             '`log --full` and the current verdict with `view <element>`.')
-NOT_TESTED_SESSION = ('`prepare` accepts a recorded unavailable result. If the description is published without '
-                      'a passing result, `index --due` lists it as untested.')
+NOT_TESTED_SESSION = ('`prepare` accepts a recorded unavailable result. Without a pass, `index --due` lists the '
+                      'published description as untested unless the canon already marks that text as tested.')
 NOT_TESTED_OPERATOR = ('Test each target listed as unavailable before publishing its description. '
                        'The describe command can verify results saved in this instance only.')
 # What the list of the answer files that a command prints, and the message about them, says once above that list
@@ -2584,7 +2584,7 @@ def levels_of(instance, candidate, model):
 
 def descent_work(folder, request):
     """Take a blind descent test, or go on with one: one light session for each level. Returns what
-    result.json holds: the receipt `tests`, the number of results that failed, and the text to print.
+    result.json holds: the receipt `tests` and the text to print.
 
     A description passes for a purpose when the reader named its own item among those it would open: for a
     folder and a module of one name, the item with that kind after the name (shown_names).
@@ -2593,14 +2593,13 @@ def descent_work(folder, request):
     level `Lib.Sums`, although it is asked to copy the name. Every item of a level is the name of the level
     with one more component (canon_index.parent), so a name that is no item as it stands is read with the name
     of the level before it, and is left out where that is no item either. Left out at once, it would have
-    `prepare` refuse a line that had led the reader to its module (canon_tool.description_errors).
+    `prepare` report as not named a line that had led the reader to its module (canon_tool.descent_reports).
 
     When the reader of a level could not be had after its tries, for whatever reason, every purpose of the
     level gets a result that says so, with `unavailable` and the reason: a refusal of the provider by its
-    name, as `usage_limit`, and otherwise the sentence that says what happened. `prepare` takes such a
-    result as it stands, and the description is published as not tested (canon_index.apply_descriptions),
-    so a session whose reader fails for a reason that persists is not held up by it. The result of such
-    a test is not complete, and the same command, given again, has those levels read again (submit)."""
+    name, as `usage_limit`, and otherwise the sentence that says what happened. `prepare` accepts the
+    result. An unavailable reader contributes no pass and leaves an existing pass on unchanged text
+    intact (canon_index.gather). Repeating the command retries those levels (submit)."""
     levels = request['levels']
     outcomes, ran = read_parts(folder, levels, request)
     results, passed, failed, untested, without = [], [], [], [], []
@@ -2645,26 +2644,30 @@ def descent_work(folder, request):
     read = {'revision': request['revision'], 'levels': len(levels), 'purposes': count, 'levels_not_read': len(without)}
     if ran:
         record(folder.parent, request, read=read)
-    return {'complete': not without, 'text': '\n'.join(lines), 'failed': len(failed),
+    return {'complete': not without, 'text': '\n'.join(lines),
             'tests': {'reader': {'model': request['model'], 'effort': request['effort']},
                       'revision': request['revision'], 'results': results}}
 
 
 def descent_test_command(session, folder=None, model=None, effort=None, out=None):
     """The command of the blind descent test: wait for the test, write descriptions/tests.json beside the
-    descriptions, print what passed and what failed, and return 1 when a purpose failed and 0 when none did. A
-    level whose reader could not be had leaves results that say so and is no failure (descent_work).
+    descriptions, print what passed and what failed, and return 0. The exit code says that the test was taken
+    and nothing of what the reader chose: a purpose on which the reader named other items is a result like the
+    others, printed under `Failed` and recorded in the receipt, and so is a level whose reader could not be had
+    (descent_work). A test that could not be taken ends with a CanonError, which the caller prints with exit
+    code 1.
 
     A peer or an organizer gives its session folder, and the test is taken on its output folder. The operator
     gives the instance folder and, as `folder`, a folder that holds descriptions/ as a candidate does.
 
     The receipt names, under `work`, the folder in which the test was taken, and `prepare` counts the
-    receipt only when the result in that folder, taken for the same session, holds the same results
-    (canon_index.taken_results). So the folder of a test belongs to one caller: the caller is part of what
-    its key is made from, with the levels, the purposes and the identity of each text under test. The
-    identity of the text is part of it because a listing shows a description without its empty lines: a
-    folder description whose paragraphs were joined or split has the same listing and another identity,
-    and its test is another test."""
+    receipt only when the result in that folder holds the same results (canon_index.taken_results). The key
+    of that folder is made from the caller, the levels, the purposes and the identity of each text under
+    test. Two callers that ask the same thing have a test each: the ledger records the usage of a test for its
+    caller (record), and the text printed for the operator is not the one printed for a session (descent_work).
+    The identity of the text is part of the key because a listing shows a description without its empty
+    lines: a folder description whose paragraphs were joined or split has the same listing and another
+    identity, and its test is another test."""
     session, inp, instance = context(session)
     if inp['role'] == 'operator':
         if folder is None:
@@ -2710,7 +2713,7 @@ def descent_test_command(session, folder=None, model=None, effort=None, out=None
     write_json(receipt, {**result['tests'], 'work': request['key']})
     sys.stdout.buffer.write((result['text'] + f'\nReceipt: {receipt}\n').encode('utf-8'))
     sys.stdout.buffer.flush()
-    return 1 if result['failed'] else 0
+    return 0
 
 
 # ----------------------------------------------------------------------------- work that outlasts its command

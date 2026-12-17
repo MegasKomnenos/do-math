@@ -34,7 +34,8 @@ BOUNDARY = 'Boundary:'
 NO_DESCRIPTION = '(no description yet; open the folder to see what it holds)'
 NO_LINE = '(no line yet)'
 # The different purposes on which `prepare` asks a description that a change carries to have taken the blind
-# descent test (canon_tool.description_errors).
+# descent test (canon_tool.description_errors). The requirement is that the test was taken. What the reader chose
+# is reported and refuses nothing (canon_tool.descent_reports).
 TESTS_REQUIRED = {'module': 1, 'folder': 3}
 
 
@@ -309,21 +310,28 @@ def test_results(candidate):
 
     The file is written by the `descent-test` command. A file that cannot be read as its form counts as
     no receipt. A publication reads the results with this, to say whether a description was tested.
-    Whether the file is the receipt of a test that ran is asked by `prepare` (taken_results)."""
+    Whether the file is the receipt of a test that ran is asked by `prepare` and by the operator's `describe`
+    (taken_results)."""
     results = read_receipt(candidate).get('results')
     return [item for item in results if isinstance(item, dict)] if isinstance(results, list) else []
 
 
-def taken_results(candidate, instance, session):
-    """The results of a candidate's receipt when a blind descent test of this session produced them: (results, refusal).
+def taken_results(candidate, instance):
+    """The results of a candidate's receipt when a blind descent test taken in this instance produced them:
+    (results, why not).
 
     The command `descent-test` does its work in a folder under <instance>/runner/search/ and writes the
     receipt from that folder's result, with the name of the folder under `work` (search.descent_test_command).
-    `prepare` checks that this session requested the test and that the results match the saved results.
-    Preparation can take place at a later revision.
+    The receipt lies among the files its author writes, so it counts only where the result saved in that folder
+    holds the same results: they are then what a reader answered. Which session or operator had the test taken
+    is not asked. A session that takes over a candidate keeps the receipt it finds, and a result counts for a
+    description while the text it was taken on is the text the description has (results_for). The revision can
+    be a later one than that of the test.
 
-    Without the file there are no results and no refusal: `prepare` then asks each description for its
-    test. Otherwise `refusal` says in a sentence why the file does not count, and the results are empty."""
+    Without the file there are no results and nothing is said: `prepare` then asks each description for its
+    test. For a file that does not count, the results are empty and the second value says why in a clause, which
+    `prepare` puts into its refusal (canon_tool.description_errors) and the operator's `describe` into its
+    output (runner.main)."""
     if not (Path(candidate) / 'descriptions' / 'tests.json').is_file():
         return [], None
     data = read_receipt(candidate)
@@ -340,15 +348,11 @@ def taken_results(candidate, instance, session):
         tests = result.get('tests') if isinstance(result, dict) else None
         if not isinstance(request, dict) or not isinstance(tests, dict):
             why = f'this instance has no result for test {work}'
-        elif request.get('kind') != 'descent-test' or request.get('caller') != session:
-            why = f'test {work} was not a descent test for this session'
+        elif request.get('kind') != 'descent-test':
+            why = f'{work} is not a blind descent test'
         elif tests.get('results') != results:
             why = f'the results differ from those recorded for test {work}'
-    if why:
-        return [], ('Invalid receipt in descriptions/tests.json: ' + why
-                    + '. Run descent-test in this session to generate a new receipt. '
-                    'Check its results, then run prepare again.')
-    return [item for item in results if isinstance(item, dict)], None
+    return ([] if why else [item for item in results if isinstance(item, dict)]), why
 
 
 def results_for(results, kind, name, text):

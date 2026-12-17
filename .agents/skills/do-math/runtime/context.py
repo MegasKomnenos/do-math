@@ -83,7 +83,8 @@ def examination_commands(runtime, session, role):
     script = [sys.executable, str(Path(runtime) / 'examine.py'), name, str(session)]
     if name == 'examine':
         return {'examine': script + ['--brief', '<file>']}
-    return {'subreview': script + ['--model', '<model>', '--folder', '<folder>', '--brief', '<file>']}
+    return {'subreview': script + ['--model', '<model>', '--effort', '<effort>', '--folder', '<folder>',
+                                   '--brief', '<file>']}
 
 
 def assemble(skill, instance, session, role, task, pipeline, revision, settings):

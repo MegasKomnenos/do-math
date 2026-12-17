@@ -2,10 +2,10 @@
 
 Compare the candidate with the source material for your assignment. If an examiner is still reading the candidate, leave it unchanged. Keep any proposed revisions under `work/` until the examination ends.
 
-Work through the mathematics yourself. A claim the producer mentioned in passing or a step they left untried may be the part most worth developing. Show the next researcher what the source established, what you added and how far each result goes.
+Work through the mathematics yourself. A passing remark or an untried step in the source material may be the part most worth developing. Show the next researcher what the original work established, what you added and how far each result goes.
 
 * If you’re responsible for the whole investigation, check which results from earlier submissions, repairs and reconciliations entered the canon. Take up the remaining work.
-* For a submitted part or material from the operator, work from the assigned copy.
+* For a submitted part or material from the operator or an organizer, work from the assigned copy.
 * For a repair, address the entire request and the work directly related to it.
 * If there was a conflict at publication, reconcile the deferred work with the current canon. Your assignment can include both a repair and a reconciliation.
 
@@ -23,6 +23,6 @@ If you need a new examination, wait until the candidate is substantially complet
 
 Compare the finished candidate with the current declarations, records and question accounts. If someone is revising a proof you rely on, check which argument is currently in place. Would your account still be accurate if the runner deferred the revision at publication? Resolve what you can before the runner freezes the candidate and explain any remaining uncertainty. After editing, repeat the applicable description tests and prepare the candidate again.
 
-Before finishing, consider what more you can contribute within your assignment. You may see how to resolve a difficulty the producer left open. In other cases, a careful check and a clearer explanation may be all the work needs.
+Before finishing, consider what more you can contribute within your assignment. You may see how to resolve an open difficulty. Sometimes a careful check and a clearer explanation are all the work needs.
 
 You can finish once you’ve developed the contribution as far as your assignment calls for, addressed the examiner’s findings and left a candidate ready for independent review. If you’re still waiting for the advisory report, keep working here or hand over the task if the runner warns that space is running out.

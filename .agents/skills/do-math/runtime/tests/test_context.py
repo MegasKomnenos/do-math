@@ -343,7 +343,7 @@ class ContextTests(InstanceCase):
                 self.assertEqual({'examine', 'subreview'} & set(given), {name} - {None})
         self.assertEqual(self.pack(self.session('s1-subreview'), 'review')['commands']['subreview'],
                          [python, str(runtime / 'examine.py'), 'subreview', str(self.instance / 'sessions/s1-subreview'),
-                          '--model', '<model>', '--folder', '<folder>', '--brief', '<file>'])
+                          '--model', '<model>', '--effort', '<effort>', '--folder', '<folder>', '--brief', '<file>'])
         for name, argv in inp['commands'].items():
             with self.subTest(command=name):
                 self.assertTrue(Path(argv[1]).is_file())

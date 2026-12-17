@@ -4,7 +4,7 @@ A candidate contains the material proposed for publication in the canon. Its **m
 
 The receipt identifies the versions of the proofs and texts you propose to replace. The runner can then detect changes made after preparation. If you started from an older draft, check for changes that arrived before preparation too.
 
-**As a peer**, assemble the candidate in `output/`. Start by comparing the contribution with the current declarations, records and question accounts. Decide which results to add, which proofs to replace and what to preserve alongside them. Test the descriptions of new modules and prepare the whole candidate. Even a contribution that adds only an explanation to the log needs a manifest and preparation.
+**As a peer**, assemble the candidate in `output/`. Start by comparing the contribution with the current declarations, records and question accounts. Decide which results to add, which proofs to replace and what to preserve alongside them. Check the test results for new module descriptions and prepare the whole candidate. Even a contribution that adds only an explanation to the log needs a manifest and preparation.
 
 **As a reviewer**, use this guide to check what the frozen candidate would change and what it would preserve. Leave preparation to the author. [Review output](review-output.md) explains how to record your judgments and when to run `commands.verify` on a candidate with a complete Lean proof.
 
@@ -26,7 +26,7 @@ Put the manifest and the files your contribution needs in `output/`. Omit unused
 output/
   change.json
   lean/<Library>/...                 new Lean modules
-  replace/<file>.lean                one complete declaration per replacement
+  replace/<file>.lean                one complete declaration per replaced Lean proof
   records/<Name>.md                  new and revised records
   descriptions/modules/<Module>.md   line for each new module
   descriptions/purposes.json         what readers will look for
@@ -35,7 +35,7 @@ output/
   approaches/<Name>/<id>.md          new and revised approach entries
   questions/<question>.md            account of an existing question
   evidence/<Name>/...                code, inputs, results and other evidence
-  bibliography.bib                   new sources and corrected entries
+  bibliography.bib                   new sources
   prepared.json                      written by commands.prepare
 ```
 
@@ -45,7 +45,7 @@ Follow the [canon’s path conventions](canon.md#files-in-the-instance). The mod
 
 In `change.json`, provide nonempty text for `title` and `description`. These fields introduce the work in the log. Make clear which conclusions depend on a proposed edit, since the runner may publish only part of the candidate.
 
-Use `replace` for proofs you supply under existing names. Use `replace_bibliography` for the keys of published bibliography entries you correct. Put new questions in `questions` and proposed resolutions of existing questions in `resolutions`. Omit unused arrays and add no other keys. The runner identifies the rest of the work by its location in the candidate.
+Use `replace` for proofs you supply under existing names. Put new questions in `questions` and proposed resolutions of existing questions in `resolutions`. Omit unused arrays and add no other keys. The runner identifies the rest of the work by its location in the candidate.
 
 ```json
 {
@@ -54,7 +54,6 @@ Use `replace` for proofs you supply under existing names. Use `replace_bibliogra
   "replace": [
     {"declaration": "Small.root", "file": "replace/root.lean", "imports": ["Small.Step"]}
   ],
-  "replace_bibliography": ["Example2003"],
   "questions": [
     {"id": "<peer session ID>-bounds", "statement": "What needs explaining?", "grounds": "Why look here?"}
   ],
@@ -86,8 +85,10 @@ Check the protected modules in `index --proofs`. Leave those files unchanged. Fo
 
 As a peer, use `replace` to give an existing theorem its first proof or to change its proof. Even an edit confined to the wording under `## Proof` needs a replacement. So does adding, changing or removing `proves` or `refutes`. These changes affect what the reviewer has to judge, even when the Lean declaration stays the same.
 
-1. Start with `view <element> --part source`. Copy the entire declaration, including its doc comment and attributes, into a file of its own under `replace/`. Put the new proof there. Write the name as it appears inside the existing namespace. Preserve the statement, including binder names.
-2. List the full declaration name once under `replace` in `change.json`. Give the path in `file` and add `imports` if the existing module needs new imports. Check that module and every module that imports it. If an import would create a cycle, change how Lean interprets a declaration or cause an existing tactic to use a different lemma, consider a separate proof in a new module.
+List the full declaration name once under `replace` in `change.json`. If you keep the canon’s Lean declaration, omit `file`, as in `{"declaration": "Small.root"}`.
+
+1. To change the Lean proof, copy the entire declaration from `view <element> --part source`, including its doc comment and attributes, into a file of its own under `replace/`. Give the path in `file`. Put the new proof there. Write the name as it appears inside the existing namespace. Preserve the statement, including binder names.
+2. If the existing module needs new imports, list them in `imports`. Check that module and every module that imports it. If an import would create a cycle, change how Lean interprets a declaration or cause an existing tactic to use a different lemma, consider a separate proof in a new module.
 3. Make the Lean proof and written record agree. Supply the full revised record unless the existing record already describes the proposed proof exactly. If the new written argument uses different premises, change the Lean body to name them too.
 4. If the work adds a new approach or takes an earlier one further, record it under the statement it addresses. Even if the reviewer declines the replacement, the entry can tell later readers what was tried. Use distinct paths for any evidence files they’ll need.
 
@@ -175,11 +176,7 @@ If the reviewer declines a proof replacement or the runner defers the proof or r
 
 Before submitting, remove unrelated files from the evidence folder. Preparation removes Python’s `__pycache__` directories, but it can leave other files that no record refers to.
 
-Add BibTeX entries to `bibliography.bib`, starting each entry with `@` at the beginning of a line. Check the keys first. If the work already has a key, cite it directly. For another work, choose a new key. Even differences in capitalization or entry formatting can require you to resolve a conflict. Use the record header’s `source` field only for the work that supplies the result itself. Cite a work that poses the problem by its bracketed key under `## Literature`. Follow the [literature guide](literature.md) for source checks and the argument needed to apply a result.
-
-To correct a published entry, give the complete corrected entry under the same key in `bibliography.bib` and list the key under `replace_bibliography` in `change.json`. Write the key exactly as it appears in `canon/bibliography.bib`. If the reviewer agrees, the corrected entry takes the place of the published one, and every existing citation of that key leads to it. The runner keeps the replaced entry under `canon/history/bibliography/<key>/`. The literature guide explains [when a correction is appropriate](literature.md#the-bibliography).
-
-Preparation refuses an entry that differs from the published one unless you list its key. Two researchers may have chosen the same key for different works, and the listing tells the runner that you mean to change the entry. Preparation also refuses a listed key whose entry is identical to the published one.
+Include only [new bibliography entries](literature.md#the-bibliography) in `bibliography.bib`. Cite published entries by key. Copying an entry can cause a conflict if someone [corrects it](literature.md#correcting-a-published-entry).
 
 ### Questions and resolutions
 
@@ -207,50 +204,46 @@ Each object must contain exactly these three nonempty strings. When you prepare 
 
 ## The blind descent test
 
-The blind descent test asks an independent reader where they would look for a result. The reader sees names and descriptions at one level of the proposed index and tells you which items they would open. They see neither the contents nor the destination you have in mind.
+Each module line or folder description in your change needs test results, even when you confirm an existing description. A peer supplies lines for new modules only. For `Small.Step`, the file is `descriptions/modules/Small/Step.md`. The organizer maintains the other descriptions.
 
-As a peer, supply and test a module line for each new module. For `Small.Step`, write `descriptions/modules/Small/Step.md`. Leave the other index descriptions to the organizer, even if your module is the first in a new folder. As an organizer, test every module line and folder description you submit, including unchanged texts offered for confirmation.
+Follow [Records](records.md#the-blind-descent-test) to choose the purposes for each description. Write `descriptions/purposes.json` as a nonempty array of objects, each with exactly two fields.
 
-Follow [Records](records.md) to choose purposes for the test. Write `descriptions/purposes.json` as a nonempty array of objects, each with exactly two fields.
+- `target` names a module or folder that has a description in the proposed index. If a module and folder share a name, use the suffix shown in Records.
+- `purpose` gives the question for the reader. See `descriptions/purposes.json` in [A small candidate](#a-small-candidate).
 
-- `target` names the destination. If a module and folder share a name, distinguish them by appending ` (module)` and ` (folder)` to the name.
-- `purpose` describes what a researcher needs using terms and names they could already know from the canon. Leave the destination out of the question.
+For a new test, replace `<command>` in `commands.canon` with `descent-test`. Keep the session path last. Allow time for the reader to respond, as you would for a [canon search](canon.md). If the shell stops waiting, repeat the command to retrieve the result.
 
-Give each module line at least one purpose and each folder description at least three distinct purposes. In this example, the researcher knows the definition of `Small.oddSum` and wants a recurrence.
+Exit code 1 means the test couldn’t run, and `error` gives the reason. Exit code 0 means the test ran. The command prints the results and writes `descriptions/tests.json`.
 
-```json
-[
-  {"target": "Small.Step", "purpose": "How does Small.oddSum n, the sum of the first n positive odd numbers, change when I add the next term?"}
-]
-```
+At each level, one reader sees all the purposes together. Check the result for each purpose. When the reader answers, `opened` lists their choices.
 
-Replace `<command>` in `commands.canon` with `descent-test`. Keep the session path last. Allow time for the reader to respond, just as you would for a [canon search](canon.md). If the shell stops waiting, you can use the same command to retrieve the result.
+- **Passed.** The reader included the target. That’s evidence for this purpose at this level. A description that attracts readers with unrelated needs can still pass.
+- **Failed.** The reader omitted the target, perhaps choosing nothing. Compare the purpose with the target’s description and the descriptions the reader chose. Does the purpose ask for something the target lacks? Would a reader recognize the target from its description? A neighbor may fit the purpose equally well.
+- **Unavailable.** The command received no usable answer for that level. Repeating the command retries the unread levels.
 
-The command prints the reader’s choices and records them under `opened` in `descriptions/tests.json`. Check the outcome for each purpose.
+Leave `descriptions/tests.json` as the command wrote it. Inherited results count for unchanged descriptions. Repeat the test if a description, a purpose or the choices at that level change. Preparation doesn’t check whether the neighboring choices have changed.
 
-- **Passed.** The reader included the target among their choices for that purpose. Check for other needs the description might miss.
-- **Failed.** The reader didn’t choose the target. An empty list of choices also counts as a failure. Compare the purpose with the target’s description and the descriptions of any items the reader chose instead. Improve the description or correct an unfair purpose, then run the test again. A failed purpose or command error gives exit code 1.
-- **Unavailable.** The command received no usable answer for that purpose. If the problem looks temporary, retry once it clears. Preparation accepts a recorded unavailable result. If no purpose failed, the command can exit with code 0 even if some purposes were never tested. At publication, a description with no passing result is marked untested and appears in `index --due`.
+Preparation compares the results with those saved in the instance. For each description you submit, it checks that enough distinct purposes cover the current text. Failed and unavailable results both count. The summary and preparation receipt list each failed purpose for those descriptions under `descent_reports`, with the items the reader chose.
 
-Repeat the test whenever you change a description, a purpose or the choices a reader will see. If you take over a candidate with descriptions in a new session, repeat the test there too. Preparation checks the receipt against this session and the current text. Do not edit the receipt.
+At publication, one passing result on the current text marks a description as tested. Confirming identical text preserves that mark. Descriptions without it appear as untested in `index --due`.
 
 ## Preparing the candidate
 
 Preparation compares your files with the canon as it stands when you run the command. If you drafted an edit from an older copy, the check can pass even if your draft would undo a recent correction.
 
-Before each preparation, run `commands.updates`. Read any intervening publications. Compare the proofs, records, approach entries, accounts and bibliography entries you plan to replace with their current versions. Preserve the qualifications and review observations that still matter.
+Before each preparation, run `commands.updates`. Read any intervening publications. Compare the proofs, records, approach entries and accounts you plan to replace with their current versions. Preserve the qualifications and review observations that still matter.
 
 If comparing plans or sharing evidence could help resolve a conflict, contact the other researcher through `commands.message` as described in the [tools guide](tools.md). Identify the versions, the proposed edits and what each depends on. Check any agreement against what actually appears in the canon. If nobody can act on a message now, base the proposal on the available evidence and explain what the next reader still needs to check.
 
-**As an organizer**, follow [the submission order](organizer-output.md#what-to-submit) before placing files in `output/`. If you propose a change, put `change.json` and its files there before `organization.json`. Check [rewrites and deletions](organizer-output.md#changes-to-the-lean-library) against current sources and [all retirements together](organizer-output.md#retiring-a-separate-proof), comparing both declarations and both records before and after preparation.
+**As an organizer**, see [what to submit](organizer-output.md#what-to-submit) before placing files in `output/`. Preparation reads `organization.json` along with the change. Check [rewrites and deletions](organizer-output.md#changes-to-the-lean-library) against current sources and [all retirements together](organizer-output.md#retiring-a-separate-proof), comparing both declarations and both records before and after preparation.
 
 ### Run preparation and inspect the result
 
-After testing descriptions, run `commands.prepare`. Use the supplied array as it stands, or append `--expect-mb <MiB>` to specify the probable peak private memory use of the largest single compilation. Allow for `DoMathExtract` if the build needs it. The [Lean guide](lean.md) explains how to estimate memory. The default comes from `settings.lean.calibration_expect_mb`.
+Run `commands.prepare` with the supplied array. See the [Lean guide](lean.md#how-much-memory-the-broker-reserves) for the memory estimate and `--expect-mb`.
 
 The command checks the files and descriptions and matches records to declarations. A problem with a module or folder description can stop preparation before a build begins.
 
-For a Lean change, the command applies the proposal to a copy of the library and builds it through the broker. It checks that existing statements stay fixed and that formal proofs stay formal, including in modules that import the changed ones. It also checks any claim that a declaration states the same proposition as another or its negation.
+For a Lean change, the command builds a copy of the library with the proposal applied. It checks that formal proofs stay formal and compares statements in the affected modules, including those that import the changed ones. Lean must confirm each `proves` or `refutes` claim in the records you submit.
 
 If preparation reports a change to [dependencies a peer must preserve](lean.md#can-you-replace-an-existing-proof), trace the new imports into the affected file. Even `simp` inside a definition can select a different lemma and change the premises of proofs that use the definition. For an organizer’s proposal, check the [permitted changes to references](organizer-output.md#moving-declarations-and-redirecting-references).
 
@@ -258,7 +251,7 @@ Revising an explanation or question account alone requires no build. Changing a 
 
 | Result | What to do |
 |---|---|
-| Exit 0 and `ok: true` | Inspect the summary and receipt before relying on them. |
+| Exit 0 and `ok: true` | Inspect the summary and receipt. Even a successful preparation can leave [`statement_reports`](lean.md#when-the-same-text-gets-a-different-statement-hash) and [`descent_reports`](change-format.md#the-blind-descent-test) for you to judge. |
 | Exit 1 | Read `errors` or the command’s `error`. If a build ran, check its ID and the compiler diagnostics. Correct the cause and rerun the command. |
 | Exit 124 and `waiting: true` | The optional `--timeout <seconds>` elapsed. The build continues. Repeat the command to collect the result. |
 
@@ -282,8 +275,6 @@ On success, look under `replaced_texts` in the printed summary. It lists the app
 
 If an entry or account you thought was new appears there, read the existing text with `view <statement> --approach <id>` or `question <id>`. Combine the work, or choose another ID for a genuinely different approach. Organizers also check `open_reports` where present, as [Organizer output](organizer-output.md) explains.
 
-If you listed keys under `replace_bibliography`, the summary names them under `replaced_bibliography`. In `output/prepared.json`, `bibliography_bases` gives the published entry for each key as it stood at preparation. Compare it with your corrected entry and check that the two differ only where you meant to correct.
-
 After any edit, addition or removal, repeat the applicable tests and prepare again. Never edit the receipt. The separate `end-decision.json` that answers a runner request doesn’t affect it. Recheck the current versions before each run.
 
 Once the proposal is substantially complete, follow [Examinations](examinations.md). Check the findings, correct the work and repeat preparation after any change.
@@ -294,13 +285,11 @@ Before finishing, run `commands.check`. It checks the output requirements, inclu
 
 The reviewer judges a frozen copy. Later edits to the peer’s files can’t change it. The reviewer can select the candidate for publication while declining a replacement. In that case, the proposed proof and its revised record stay out of the canon. The existing verdict continues to apply unless a finding changes it or another publication replaces the proof. Readers can still learn from an approach entry.
 
-The reviewer also decides for each key under `replace_bibliography` whether the corrected entry replaces the published one. If the reviewer keeps the published entry, citations of that key in your candidate lead to that entry.
-
 A review or an organizer’s decision may wait in the publication queue after the session ends. A session marked `publishing` has finished its work. A message can’t change the queued files. Another publication can change the canon after your last check and affect what the runner can safely install.
 
 At publication, the runner compares the current canon with the versions recorded during preparation. For a proof, it compares the Lean declaration, the written proof and any `proves` or `refutes` field in the record. Records, approach entries and question accounts can also conflict, including when another publication filled a previously empty location. An organizer may have retired a proof or merged a question.
 
-A conflict over an evidence file or bibliography key sends the entire candidate to reconciliation. So does a corrected bibliography entry if another publication changed the published entry after preparation. Any part of the proposal could refer to that material. Check every use against the evidence or source that will actually be available.
+A conflict over an evidence file or bibliography key sends a peer’s entire candidate to reconciliation. Any part could refer to that material. Check every use against the evidence or source that will actually be available.
 
 For other conflicts with an intervening publication, the runner tries to install the parts it can still publish.
 
@@ -310,7 +299,7 @@ For other conflicts with an intervening publication, the runner tries to install
 
 A peer reconciles the deferred work with the current canon. The peer receives the previous review and any requested repairs. The reconciliation gets a full new review. Work already published keeps its judgments.
 
-A failed build or another failed publication check can instead send the work back to a replacement peer in the same pipeline. That peer receives the original work, the candidate that failed, its review and the reason for failure. The new candidate gets its own review. If an organizer’s change fails at publication, the whole change goes back to a replacement organizer.
+A failed build or another failed publication check can instead send the work back to a replacement peer in the same pipeline. That peer receives the original work, the candidate that failed, its review and the reason for failure. The new candidate gets its own review. If [an organizer’s change fails](organizer-output.md#what-happens-after-your-session-ends), a replacement organizer takes over the whole task.
 
 ### Checking what entered
 
@@ -318,7 +307,7 @@ When you see a related publication or inherit work that depends on one, check wh
 
 - `change.json` may still list a replacement the reviewer declined. After partial publication, it omits deferred replacements, question proposals and resolutions. If a proposed ID was already taken, the existing question keeps it.
 - `assessment.json` can include judgments on deferred work. Both the change description and the reviewer’s `contribution` can describe the entire proposal.
-- `applied.json` shows which changes took effect. If the candidate listed keys under `replace_bibliography`, the `bibliography` field names the entries the runner replaced and omits those the reviewer kept. For a partial publication, follow `withheld.pipeline` to the reconciliation. A proposal deferred in full has no published change ID. The peer assigned to reconcile the work can use `conflicts.json` to find the original materials, as described in the peer guide.
+- `applied.json` shows which changes took effect. For a partial publication, follow `withheld.pipeline` to the reconciliation. A proposal deferred in full has no published change ID. The peer assigned to reconcile the work can use `conflicts.json` to find the original materials, as described in the peer guide.
 
 Check each claim against what entered the canon. If an account credits a proof with answering a question but the runner deferred that proof, does the published argument still support the answer?
 

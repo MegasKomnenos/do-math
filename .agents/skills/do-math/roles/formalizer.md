@@ -39,7 +39,7 @@ For each change, open `knowledge/changes/<change>/` in the instance. Compare `ch
 
 An earlier helper lemma may still be useful in a different proof. Even a replacement the reviewer declined may contain the argument you need. To see exactly what the reviewer examined, open the [frozen proposal](../reference/canon.md#what-actually-entered-the-canon). The published `change.json` may omit part of it, and the peer’s working files may differ from the reviewed copy.
 
-Look for new lemmas and separate proofs in the modules under `lean/`. For a replacement, follow `file` in the `replace` entry of the frozen `change.json`, starting from the proposal folder. Before reusing an argument, compare the proposed proof and any revised record with the review and the current sources.
+Look for new lemmas and separate proofs in the modules under `lean/`. For a replacement, follow `file` in the `replace` entry of the frozen `change.json`, starting from the proposal folder. An entry without `file` kept the canon’s Lean declaration. Before reusing an argument, compare the proposed proof and any revised record with the review and the current sources.
 
 The list in `task.previous_changes` covers publications for the assigned declaration. Even if it’s empty, look for unpublished attempts and for work under other proof names. Run `view <element>` with the statement’s own name and look under `proofs` for alternatives.
 

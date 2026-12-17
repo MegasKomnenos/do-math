@@ -95,6 +95,8 @@ COMPARISON = 'comparison of the numbered statements with their elements'
 COVERAGE = 'comparison of the running text with the elements'
 MACHINE = 'machine checks of the manuscript'
 TYPESETTING = 'typesetting'
+RETRY_WRITING = '--resume retries with the saved plan and materials.'
+RETRY_TYPESETTING = '--typeset-only repeats the checks and typesetting with the saved plan and materials.'
 # The checks whose findings a repair session can take up one by one, each with the kind of repair that does. The last
 # repair that a reading receives, the repair of what the comparison of the running text found, and every repair of
 # findings that a finished run left open, is a narrow one: it changes the passages its findings name, and a session
@@ -113,6 +115,9 @@ TITLE_KEPT = ('Keep "title" exactly as it appears in plan.json. The frozen proje
               'this title.')
 # The open list gives the reason for each unresolved finding under "open_because".
 KEPT = 'The editor kept the text. '
+# What follows a problem of the machine checks, the typesetting or the line widths that every repair session left
+# as it was, before the reason its session gave (Paper.settle).
+KEPT_PARTS = 'the editor left the parts unchanged: '
 UNDONE = 'The command reversed this edit because a reader found it or a linked change unsound. '
 UNANSWERED = 'The reader found that the changes did not resolve this finding. Check which edits survived. '
 FAILING = ('The revised manuscript failed the machine checks or typesetting. The command reversed all changes '
@@ -903,15 +908,28 @@ def render_digest(materials):
 
 # ----------------------------------------------------------------------------- the plan
 
-def stands_in(element, other, elements):
-    """Whether `other` can stand where `element` is not stated: the method's cases of what the paper leaves out."""
+def replacement_shown(element, other, elements):
+    """Look for a link between an omitted element and its replacement in the materials.
+
+    For two definitions, look for a theorem whose statement dependencies include both. For a
+    theorem, look for a direct proof dependency, a shared statement or a definition used in the
+    statement. The planner judges whether the replacement works (check_plan)."""
     if element['kind'] == 'definition':
-        # One of two definitions that an element states to agree.
         return other['kind'] == 'definition' and any(
             e['kind'] == 'statement' and {element['name'], other['name']} <= set(e['mentions']) for e in elements.values())
     return (other['name'] in element['uses']  # the consequence a superseded statement left: its proof names the new one
             or (element['states'] or element['name']) == (other['states'] or other['name'])  # two proofs of one statement
-            or (other['kind'] == 'definition' and other['name'] in element['mentions']))  # two definitions agree
+            or (other['kind'] == 'definition' and other['name'] in element['mentions']))
+
+
+def replacement_note(element, other, elements):
+    """Report a missing link in the dependency lists or statement identities (replacement_shown)."""
+    if replacement_shown(element, other, elements):
+        return ''
+    if element['kind'] == 'definition':
+        return f" The dependency check did not confirm a link between this definition and `{other['name']}`."
+    return (f" The direct proof dependencies listed for this element do not include `{other['name']}`. "
+            'The materials do not link the two as proofs of one statement.')
 
 
 def proof_place(item, element):
@@ -951,7 +969,13 @@ def check_plan(materials, plan, keys, *, prior=None):
     """The reasons the script cannot carry a plan out, as sentences for the next planning session.
 
     `keys` are the keys of the collection, from which the plan chooses its papers. A saved plan
-    (`prior`) may keep its old section id so that existing parts, labels and draft formulas still match."""
+    (`prior`) may keep its old section id so that existing parts, labels and draft formulas still match.
+
+    Whether an element can be left unstated for another, or absorbed into a numbered statement, is
+    a question of the mathematics, which the method puts to the planner. The plan is held only to
+    what the script needs to carry it out: the replacement is another element that appears in the
+    paper, and the target of an absorption is a numbered element or a section. Where the
+    dependencies of the materials do not show the connection, the briefs say so (Layout.role)."""
     problems = []
     bad = problems.append
     elements = {e['name']: e for e in materials['elements']}
@@ -1137,9 +1161,6 @@ def check_plan(materials, plan, keys, *, prior=None):
                     continue
                 if target not in numbered:
                     bad(f'{name} is absorbed into {target!r}, which is neither a numbered element nor a section id')
-                elif name not in reached(elements, target):
-                    bad(f'The plan absorbs {name} into {target}, but the dependencies traced for the paper '
-                        f'do not connect {target} to {name}.')
         elif treatment == 'cited':
             if not element['source']:
                 bad(f'{name} has no source designated in its record for a direct citation.')
@@ -1149,9 +1170,6 @@ def check_plan(materials, plan, keys, *, prior=None):
             other = item.get('by')
             if other not in elements or other == name or placed[other].get('treatment') == 'not_stated':
                 bad(f'{name}: "by" must name a different element that appears in the paper in its place')
-            elif not stands_in(element, elements[other], elements):
-                bad(f'The plan omits {name}, but {other} does not stand in its place under the dependency '
-                    'and equivalence checks. Check both records before choosing a replacement.')
         else:
             bad(f'{name}: "treatment" is absorbed, cited or not_stated')
         if (element['weight'] == 'unit' or treatment == 'not_stated') and not is_text(item.get('reason')):
@@ -1184,16 +1202,14 @@ def check_plan(materials, plan, keys, *, prior=None):
                 bad(f'the proof of {name} comes before the statement of {needed}, which it rests on. State {needed} first.')
     if problems:
         return problems
-    # Sections are written side by side. An object that the writers of two sections meet is named alike in both
-    # only if the plan names it. For the definitions of the materials the script can see which sections meet them.
+    # The layout identifies definitions shared by several sections.
     layout = Layout(materials, plan)
     for name, element in elements.items():
         met = layout.sections_of(name)
         if element['kind'] == 'definition' and name not in symbols and len(met) > 1 \
                 and placed[name].get('treatment') != 'not_stated':
-            bad('The briefs for sections ' + ', '.join(met) + f' share the definition {name}. '
-                'Give its symbol or name and its meaning in "notation". List the definition under "elements" '
-                'in that entry so all writers use the same notation.')
+            bad('Sections ' + ', '.join(met) + f' share the definition {name}. '
+                'Give its symbol or name and meaning in "notation" and list the definition under "elements" there.')
     return problems
 
 
@@ -1344,7 +1360,8 @@ class Layout:
             if item['treatment'] == 'not_stated':
                 return (f"The plan substitutes `{item['by']}` for this element ({self.placement(item['by'])}). "
                         'Use the replacement in any proof that relied on the omitted result. Explain how the '
-                        'needed case follows unless it is immediate.')
+                        'needed case follows unless it is immediate.'
+                        + replacement_note(self.elements[name], self.elements[item['by']], self.elements))
             here = [target for target in item.get('into', []) if sid in self.hosts(name, target)]
             if here:
                 # An object is defined once: where the plan writes a definition into several sections, in the first.
@@ -1357,6 +1374,13 @@ class Layout:
                           ('the proof of ' if self.elements[name]['kind'] == 'statement'
                            and self.proof_of(self.numbered[target]) == sid else '') + self.called(target) for target in here]
                 role = 'The plan includes this element in ' + ' and '.join(places) + ' without a separate number.' + once
+                # The plan can absorb an element into a statement whose Lean proof does without it. The writer then
+                # has no dependency to go by, and is told so.
+                apart = [self.called(target) for target in here
+                         if target in self.numbered and name not in reached(self.elements, target)]
+                if apart:
+                    role += (' The dependencies traced for the paper do not connect ' + ' or '.join(apart)
+                             + ' to this element.')
                 element = self.elements[name]
                 if element['kind'] == 'statement' and element['source']:
                     role += f" Cite `{element['source']}` at the point of use in place of a proof."
@@ -1496,11 +1520,9 @@ def display_lines(plan, section):
 
 
 def instance_lines(section, draft, layout, keys):
-    """The results of one section that a cited general theorem contains, as lines of its brief; none without them.
+    """Proposed applications of general theorems in the brief for one section.
 
-    Before the library was frozen, the session that looks for sources found for some results a
-    general theorem of which the result is an instance, and wrote down the specialisation. The draft
-    carries these under "instances" (read_draft). The brief gives each to the section that writes
+    The draft carries these under "instances" (read_draft). The brief gives each to the section that writes
     the proof of the result, or into whose proofs the plan absorbs it. `keys` are the keys of the
     bibliography; a theorem whose work is not in it cannot be cited and is left out."""
     sid, found = section['id'], []
@@ -1515,10 +1537,7 @@ def instance_lines(section, draft, layout, keys):
     if not found:
         return []
     lines = ['## Applying a general theorem from the literature', '',
-             'Check each proposed application against the current record. Cite the general theorem at the '
-             'given location and show how it yields the particular result. Give the substitutions, verify every '
-             'hypothesis and complete the deduction. For an absorbed step, give this argument at the point of use. '
-             'Limit the attribution to what the record supports.', '']
+             'The section "Results from the literature" in `paper-method.md` explains how to assess these proposals.', '']
     for what, entry in found:
         lines += [f"- {what}. Proposed source: `\\cite[{collapsed(entry['where'])}]{{{entry['key']}}}`.", '',
                   '  General theorem: ' + collapsed(entry['states']), '',
@@ -1534,7 +1553,7 @@ def render_brief(materials, plan, section, layout=None, draft=None):
     other sections that those name, each with the place where the paper has it and the notation under
     which the paper knows it. With `draft`, the draft that the paper is written from, it also holds
     the statements and the formulas of the section as they were drafted (drafted_lines) and the
-    results of the section that a cited general theorem contains (instance_lines)."""
+    proposed applications of general theorems in this section (instance_lines)."""
     layout = layout or Layout(materials, plan)
     sid, elements = section['id'], layout.elements
     full, cited = layout.full[sid], layout.cited[sid]
@@ -1943,13 +1962,11 @@ def identifier_pattern(names):
                       + r")(?![A-Za-z0-9_'])")
 
 
-def machine_findings(materials, plan, parts, instances=()):
+def machine_findings(materials, plan, parts):
     """What a machine can check in the manuscript: each finding with the part in which it is to be corrected.
 
     A finding is {"part", "problem"}. "problem" is a sentence for a repair session. "part" is the name
-    of a part, or None when the finding concerns no single part: the title, which the plan holds.
-    `instances` are the numbered statements that the paper proves from a cited general theorem, each
-    as (label, key of the bibliography, section that writes the proof) (Paper.instances)."""
+    of a part, or None when the finding concerns no single part: the title, which the plan holds."""
     found_problems = []
 
     def bad(part, problem):
@@ -2017,11 +2034,6 @@ def machine_findings(materials, plan, parts, instances=()):
             bad(entry['section'], f"part {entry['section']}: missing \\label{{{entry['label']}}}. "
                 + ('Section ' if one else 'Sections ') + ', '.join(entry['used_in']) + (' needs' if one else ' need')
                 + " this shared formula: " + shortened(entry['formula'], 200))
-    # A statement that the draft found to be an instance of a cited theorem is proved by that citation.
-    for label, key, proof in instances:
-        if key not in citations[proof]:
-            bad(proof, f"part {proof}: the proof of {label} requires \\cite{{{key}}}, which is missing. "
-                "Check the specialisation in the brief and show how the cited theorem applies.")
     # Labels and citations resolve. A label the plan gives to a section is that section's: when it is defined twice
     # the other part gives it up, and when it is missing the part that owes it is the one to correct.
     owner = {**{item['label']: item['section'] for item in plan['statements']},
@@ -2309,13 +2321,12 @@ Use LaTeX for printed text. Double each backslash in a JSON string. Use arrays f
 - "title" gives the full title. For a title longer than about 55 letters and spaces, also give a "short_title" \
 for the running head. The command omits the running head if it would crowd the page number. Write all titles, including \
 section titles, and all "keywords" in ASCII, with TeX commands for accents. Make sure each title stands \
-on its own. Leave references to numbered statements and formulas out of the paper title and running head. \
-Section editors cannot revise the titles.
+on its own. Leave references to numbered statements and formulas out of the paper title and running head.
 - "keywords" gives a few terms or phrases a reader would search for. The command prints them on the first page.
 - "outline" explains the strategy, the main difficulty and how the proof overcomes it. Show how each section \
-contributes to the argument so its writer can explain the connection before seeing the other sections.
+contributes to the argument.
 
-### Sections and their writers
+### Sections
 
 List the "sections" in order, starting with the introduction. The abstract and references go outside this list. \
 For each new section choose an "id" matching `[a-z][a-z0-9-]*` other than "abstract" or "cited". \
@@ -2341,7 +2352,7 @@ For each numbered result, decide whether to prove it immediately, defer its proo
 still needs a proof.
 
 In "others", give each unnumbered element its "element" name and "treatment". Add a "reason" for every \
-unnumbered unit and every replacement.
+unnumbered unit. For a replacement, explain in "reason" why the other element can take its place.
 
 - For "absorbed", give a nonempty "into" array. For a step in a proof or a definition needed in a statement, \
 give the full Lean name of the numbered element that uses it. List all such elements. For use in running text, \
@@ -2351,15 +2362,12 @@ give section ids.
 
 ### Shared notation and references
 
-Use the method's section "What holds the sections together" to coordinate the writers.
-
-A writer needs to know which object a symbol denotes even when another section defines it. In "notation", \
-use "symbol" for the symbol or name of each shared object. Give its exact "meaning", including any \
+In "notation", use "symbol" for the symbol or name of each shared object. Give its exact "meaning", including any \
 conventions. In "elements", list the names of the definitions for that object. Give [] if there are none. \
 List each definition in only one entry.
 
-When several sections need a formula, the writers can refer to a numbered statement if the whole result \
-deserves a number. For a shared display, give one entry in "displays".
+Several sections can refer to the same formula in a numbered statement. For a shared display, give one \
+entry in "displays".
 
 - In "section", give the id of the first section that needs the formula. Start the unique "label" with `eq:<id>-` \
 using that id. Complete it with lowercase letters, digits and hyphens.
@@ -2388,27 +2396,34 @@ PLAN_ACCEPTS = '''
 - The main result is a theorem stated in the first section before every other theorem, proposition, lemma and corollary.
 - Definitions precede the statements that need them. If a proof relies on a later numbered statement, assign \
 the proof to a later section where that result will be available. A local proof must immediately follow its statement.
-- To absorb an element into a numbered statement, check that the materials trace a dependency from the \
-statement or its proof to that element.
+- To absorb an element into a numbered statement, check where the statement or its proof uses it.{absorbed}
 - Only an element whose record names a source can use a citation in place of a proof.
-- When one result follows from another and you omit the consequence, check that its proof names the \
-replacement directly. The writer can then explain how the needed case follows.
 - If you omit a duplicate proof, identify the declaration you retain.
-- To replace a definition, find a statement in the materials that mentions both definitions and check that \
-the definitions agree. If you omit a statement of agreement, name the definition you use in its place.
+- To replace a definition, check that the two definitions agree. A theorem mentioning both can show this. \
+If you omit a statement of agreement, name the definition you use in its place.
 - "exemplars" names ''' + str(CHOSEN_PAPERS) + ''' different keys from the collection, and every section names \
 ''' + str(SECTION_PAPERS) + ''' different keys from that set.
 - Check that one element supports each shared display. List only later sections in "used_in".
 - Check shared notation beyond the definitions the command can detect, including quantities introduced in proofs.'''
+# The session resolving findings in the assembled paper has neither the digest nor a section brief (whole_kit).
+PLAN_WRITERS = {
+    'absorbed': ' The digest lists the dependencies the materials trace. Where they do not connect the statement to the '
+                'element, the brief tells the writer so.'}
 PLAN_CLOSING = '''
 
 Leave the writing of the article to the section writers.
 '''
 
 
-def plan_revision_instructions(plan, materials):
-    """Instructions for a session revising the supplied plan."""
-    instructions = PLAN_KEYS + PLAN_ACCEPTS
+def plan_accepts(writers=True):
+    """The checks of PLAN_ACCEPTS, with what the briefs tell the section writers where `writers` follow the plan."""
+    return PLAN_ACCEPTS.format(**(PLAN_WRITERS if writers else dict.fromkeys(PLAN_WRITERS, '')))
+
+
+def plan_revision_instructions(plan, materials, writers=True):
+    """Instructions for a session revising the supplied plan; without `writers`, for one that no section writer
+    follows (plan_accepts)."""
+    instructions = PLAN_KEYS + plan_accepts(writers)
     if any(section.get('id') == 'cited' for section in plan['sections']):
         instructions += ('\n- If you keep the existing section id "cited", assign proofs to other sections. '
                          'For a numbered result stated there, omitting "proof" has the same effect as '
@@ -2547,12 +2562,19 @@ remove it, dropping the citation if nothing else requires it. Preserve supported
 bibliography alone. Moving a passage cannot correct an unsupported attribution. Report "revised" if you \
 corrected or removed the attribution and "kept" if you left it unchanged.'''
 RESPONSE_MOVED = RESPONSE.replace('"revised" or "kept"', '"revised", "moved" or "kept"')
+# What a session that repairs the LaTeX is told of this file. It returns its changed parts and nothing else, and
+# writes the file only when it changes no part, to say why (Paper.repair_session).
+RESPONSE_UNCHANGED = '''
+
+If you leave every part unchanged, write `output/response.json` to say why. Give an array with one object for \
+each assigned finding in order. Number the findings from 1 within this assignment.
+
+`{"finding": <number>, "action": "kept", "note": "<why the text stays>"}`'''
 
 SECTION_KINDS = {
     'machine': '''Check each problem in `findings.json` against the plan and the manuscript. Correct the problems \
 you can resolve within your assigned parts. If a reference points to a missing label, check what it should \
-refer to. Restore a label only on the intended statement or formula. If no permitted edit can fix the problem, \
-leave the parts unchanged even though the command will reject the submission.''',
+refer to. Restore a label only on the intended statement or formula.''',
     'wide': '''TeX produced a PDF. An overfull line can stand out into the margin. A display can also be too \
 wide even when no text protrudes, if TeX closes up the spaces inside the formula or moves its number to a \
 separate line. Use the line numbers and measurements in `findings.json` to locate each problem in `paper.tex`.
@@ -2564,7 +2586,7 @@ conventions and preserve the mathematical meaning.''',
 
 ''' + READ_DECIDE + READ_ELSEWHERE + ''' Otherwise revise the passage so readers can follow the argument. You may need to reconstruct it from the \
 records in your brief.''',
-    'comparison': COMPARED_SECTION + ' If you change a part, the command requests a fresh reading of the manuscript.',
+    'comparison': COMPARED_SECTION,
     'likeness': LIKE_SECTION + '''
 
 Revise the section to address these departures in structure, wording or flow. ''' + LIKE_KEPT}
@@ -2573,12 +2595,10 @@ WHOLE_KINDS = {
     'machine': '''Check each problem in `findings.json` against the plan and the manuscript. Correct any errors in \
 the manuscript parts. A broken reference in the title may point to a label missing from a \
 section. Restore a missing label only if the plan assigns it to the intended statement or shared formula. \
-If the title itself is wrong, this repair cannot change it. If no permitted edit would fix the problem, leave \
-the parts unchanged even though the command will reject the submission.''',
+If the title itself is wrong, this repair cannot change it.''',
     'typeset': '''TeX could not typeset the manuscript. Use the errors in `findings.json` to find the affected \
 lines of `paper.tex`. Trace each error to its cause, which can lie in an earlier part. Correct errors in \
-the parts you can edit. If the cause lies entirely in material supplied by the command, such as a title \
-or the bibliography, leave unrelated text alone even if typesetting will fail again.''',
+the parts you can edit. The command supplies the title and bibliography separately.''',
     'reading': READ_WHOLE + '''
 
 Compare the reader's understanding with `root.md`, the outline and the records of the main theorem and its \
@@ -3515,13 +3535,13 @@ def carried_plan(materials, plan, draft):
     for before, name in renamed.items():
         if before not in elements or before in placed:
             continue
-        if stands_in(elements[before], elements[name], elements):
+        if replacement_shown(elements[before], elements[name], elements):
             others.append({'element': before, 'treatment': 'not_stated', 'by': name,
                            'reason': 'The element named in "by" now has the numbered statement that the draft '
                                      'assigned to this element.'})
             notes.append(f'The plan replaces `{before}` with `{name}`.')
         else:
-            # The materials give no basis for treating the new form as a replacement for the old one.
+            # The dependency and statement checks found no link to the replacement.
             users = [item['element'] for item in statements
                      if before in elements[item['element']]['uses'] + elements[item['element']]['mentions']]
             if not users:
@@ -3540,8 +3560,8 @@ def carried_plan(materials, plan, draft):
         name = gap.get('closed_by')
         if gap.get('kind') == 'statement' or name not in elements or name in placed:
             continue
-        # Into the statement in whose proof the gap stood, when its element rests on the declaration, so that
-        # the check of the plan accepts it; otherwise into the running text of the section of the gap.
+        # Into the statement in whose proof the gap stood, when its element rests on the declaration; otherwise
+        # into the running text of the section of the gap.
         host = hosts.get(gap.get('host'))
         target = host if host and name in reached(elements, host) else gap.get('section') if gap.get('section') in ids else None
         if target is None:
@@ -3637,7 +3657,8 @@ class Paper(Sessions):
         # How often the manuscript was read by itself, and whether a repair that followed a reading beside real
         # papers or a comparison has changed a part since it was last read in that way (read_again).
         self.readings, self.rewritten = 0, False
-        # The stages after the writing that are complete, each with whether the run goes on after it.
+        # The stages after the writing that were made to their end, each with whether it passed. One that left the
+        # manuscript failing did not, and the run ended there (after_writing).
         self.done = {}
         # The collection of real papers and the planning session's account of how the chosen ones are
         # written; --typeset-only has neither.
@@ -3743,7 +3764,7 @@ class Paper(Sessions):
                      'The briefs go directly to the writers, with no draft stage or source search. '
                      'Once the introduction and abstract are ready, the writers can work on the '
                      'remaining sections in parallel. The command then assembles the manuscript.')
-        prompt = (PLAN_OPENING.format(next_step=next_step) + PLAN_KEYS + (PLAN_CITATIONS if draft else '') + PLAN_ACCEPTS
+        prompt = (PLAN_OPENING.format(next_step=next_step) + PLAN_KEYS + (PLAN_CITATIONS if draft else '') + plan_accepts()
                   + main_note(self.materials) + PLAN_CLOSING)
         self.take_plan(*self.session('plan', prompt, self.planning_kit(), read,
                                      self.writer, attempts=PLAN_ATTEMPTS))
@@ -4101,11 +4122,16 @@ class Paper(Sessions):
             judged = self.compared.get(found['label'])
             # This field records the planned citation. It gives no verdict on the library proof.
             cited = element['source'] if self.layout.proof_of(by_label[found['label']]) == 'cited' else None
-            # A statement that the paper proves from a cited general theorem, by a specialisation, names the theorem.
+            # A statement for which the draft proposed a proof from a cited general theorem, by a specialisation,
+            # names that theorem. The writer checks the proposal against the record and can prove the statement
+            # otherwise, so the row also says whether the part that holds the proof cites the work. A key that
+            # is cited there can stand for another use of the work.
             instance = next((entry for entry in instances if entry['label'] == found['label']), None)
             rows.append({'number': f"{found['kind'].capitalize()} {found['number']}", 'label': found['label'],
                          'element': element['name'], 'states': element['states'] or element['name'], 'cited': cited,
-                         **({'instance_of': {'key': instance['key'], 'where': instance['where']}} if instance else {}),
+                         **({'instance_of': {'key': instance['key'], 'where': instance['where'],
+                                             'key_cited': instance['key'] in cited_keys(
+                                                 uncommented(self.parts[instance['proof']]))}} if instance else {}),
                          'record_statement': element['statement'], 'record_statement_from': element['statement_from'],
                          'lean_statement': lean_form(element), 'paper_statement': found['text'],
                          'paper_statement_sha256': digest, 'comparison_context_sha256': context,
@@ -4146,95 +4172,124 @@ class Paper(Sessions):
             'not_done': not_done_lines(self.undone)})
         return tex, spans, rows
 
+    def hold_parts(self):
+        """Keep the parts as they stand as files in <out>/typeset/parts, from which `settle` can put them back."""
+        store = self.out / 'typeset' / 'parts'
+        shutil.rmtree(store, ignore_errors=True)
+        store.mkdir(parents=True, exist_ok=True)
+        for name, text in self.parts.items():
+            write_text(store / (name + '.tex'), text)
+
+    def checked(self):
+        """Assemble the manuscript, check it by machine and typeset it, once; what fails, with the manuscript.
+
+        Returns the kind of repair that takes up what fails ('machine', 'typeset' or 'wide'), the
+        problems, the part that each concerns or None, paper.tex and the lines of its parts. The
+        typesetting is made only for a manuscript that passes the machine checks, and the lines are
+        measured only in one that was typeset. What these checks left open before is replaced."""
+        tex, spans, _ = self.assemble()
+        if self.recipe:
+            remove_pdf(self.out)  # assemble already removes a PDF whose inputs changed
+        found = machine_findings(self.materials, self.plan, self.parts)
+        kind, problems, where = 'machine', [item['problem'] for item in found], [item['part'] for item in found]
+        self.event('check', check=MACHINE, problems=problems)
+        if not problems and self.recipe:
+            folder = self.out / 'typeset'
+            folder.mkdir(exist_ok=True)
+            for name in ('paper.tex', 'references.bib'):
+                shutil.copyfile(self.out / name, folder / name)
+            # TeX stops at its first error and names the line at which it noticed it, which can lie after the
+            # part that caused it. So an error of the typesetting goes to the session that may change every part.
+            kind, problems = 'typeset', typeset(folder, self.recipe)
+            where = [None] * len(problems)
+            self.event('check', check=TYPESETTING, command=self.recipe[0], problems=problems)
+            if not problems:
+                shutil.copyfile(folder / 'paper.pdf', self.out / 'paper.pdf')
+                kind, problems = 'wide', wide_lines(folder / 'paper.log') + tight_displays(folder, self.recipe)
+                where = [part_at(spans, int(line[1])) if (line := WIDE_LINE.match(problem)) else None
+                         for problem in problems]
+                self.event('check', check=WIDE, problems=problems)
+        replaced = (MACHINE, TYPESETTING, WIDE) if self.recipe else (MACHINE, TYPESETTING)
+        self.open = [item for item in self.open if item['check'] not in replaced]
+        if not self.recipe:
+            prefix = 'Earlier measurement, not rechecked in this pass. '
+            for item in self.open:
+                if item['check'] == WIDE:
+                    item['problems'] = [prefix + p.removeprefix(prefix) for p in item['problems']]
+        return kind, problems, where, tex, spans
+
     def settle(self, rounds=REPAIR_ROUNDS):
         """Assemble, check by machine and typeset, with repair sessions for what fails; True when nothing fails.
 
         `rounds` is the number of repairs at the most. With 0 the manuscript is assembled, checked and
-        typeset once, and what fails is reported and not repaired. A repair of lines that are too wide
-        is made on a manuscript that was typeset. When the repairs are used up and the manuscript
-        fails after such a repair, the parts are put back as they were typeset and the lines are
-        reported: a line that is too wide stops nothing, and neither does its repair. From that repair
-        until the settling ends, the parts as they were typeset are also files in <out>/typeset/parts,
-        so that a run that was stopped in between and is continued can still put them back."""
-        # `typeset_parts`: the parts as they were typeset, before the last repair of lines that are too wide. `store`
-        # holds the same texts as files for as long as they can be put back. A settling that makes no repair puts
-        # nothing back, so it reads none.
+        typeset once, and what fails is reported and not repaired. A repair session can leave every
+        part as it is and say why (repair_session). When no session changes a part, repairs stop
+        and each assigned problem is reported with the reason its session gave.
+
+        Parts that passed these checks can be held as files in <out>/typeset/parts, so that they can
+        be put back: the parts as they were typeset before a repair of lines that are too wide, which
+        this method holds, and the parts as they stood before a repair of what a reading or a
+        comparison found, which that repair holds (repaired). When the repairs end with the manuscript
+        failing and such parts are held, they are put back, and the manuscript is checked and typeset
+        once more, without a repair. A line that is too wide stops nothing, and neither does its
+        repair: after it the paper carries the wide lines. The files stay until the settling ends, so
+        that a run that was stopped in between and is continued can still put the parts back."""
+        # `held`: the parts that are put back when the repairs end with the manuscript failing. `store` holds the
+        # same texts as files for as long as they can be put back. A settling that makes no repair puts nothing
+        # back, so it reads none.
         store = self.out / 'typeset' / 'parts'
-        repairs, typeset_parts = 0, (written_parts(store, self.parts) or None) if rounds else None
-        while True:
-            tex, spans, _ = self.assemble()
-            if self.recipe:
-                remove_pdf(self.out)  # assemble already removes a PDF whose inputs changed
-            found = machine_findings(self.materials, self.plan, self.parts,
-                                     [(row['label'], row['key'], row['proof']) for row in self.instances()])
-            kind, problems, where = 'machine', [item['problem'] for item in found], [item['part'] for item in found]
-            self.event('check', check=MACHINE, problems=problems)
-            if not problems and self.recipe:
-                folder = self.out / 'typeset'
-                folder.mkdir(exist_ok=True)
-                for name in ('paper.tex', 'references.bib'):
-                    shutil.copyfile(self.out / name, folder / name)
-                # TeX stops at its first error and names the line at which it noticed it, which can lie after the
-                # part that caused it. So an error of the typesetting goes to the session that may change every part.
-                kind, problems = 'typeset', typeset(folder, self.recipe)
-                where = [None] * len(problems)
-                self.event('check', check=TYPESETTING, command=self.recipe[0], problems=problems)
-                if not problems:
-                    shutil.copyfile(folder / 'paper.pdf', self.out / 'paper.pdf')
-                    kind, problems = 'wide', wide_lines(folder / 'paper.log') + tight_displays(folder, self.recipe)
-                    where = [part_at(spans, int(line[1])) if (line := WIDE_LINE.match(problem)) else None
-                             for problem in problems]
-                    self.event('check', check=WIDE, problems=problems)
-            replaced = (MACHINE, TYPESETTING, WIDE) if self.recipe else (MACHINE, TYPESETTING)
-            self.open = [item for item in self.open if item['check'] not in replaced]
-            if not self.recipe:
-                prefix = 'Earlier measurement, not rechecked in this pass. '
-                for item in self.open:
-                    if item['check'] == WIDE:
-                        item['problems'] = [prefix + p.removeprefix(prefix) for p in item['problems']]
-            if not problems:
-                shutil.rmtree(store, ignore_errors=True)
-                self.save()
-                return True
+        repairs, held = 0, (written_parts(store, self.parts) or None) if rounds else None
+        kind, problems, where, tex, spans = self.checked()
+        while problems:
             if kind == 'wide':
                 # A wide line that lies in no part stands in what the script supplied: a title or a heading of the
                 # plan, the author lines, the bibliography. A repair changes the parts and keeps all of these, so
                 # such a line goes to no session and is reported with the lines that the repairs leave.
-                held = [(problem, part) for problem, part in zip(problems, where) if part is not None]
-                if not held or repairs == rounds:
+                given = [(number, problem, part) for number, (problem, part) in enumerate(zip(problems, where))
+                         if part is not None]
+                if not given or repairs == rounds:
                     break
-                typeset_parts = dict(self.parts)
-                # Written before the repair changes a part, so that a run that is stopped after it finds them.
-                shutil.rmtree(store, ignore_errors=True)
-                store.mkdir(parents=True, exist_ok=True)
-                for name, text in typeset_parts.items():
-                    write_text(store / (name + '.tex'), text)
-                self.repair(kind, [problem for problem, _ in held], [part for _, part in held], tex, spans)
+                held = dict(self.parts)
+                self.hold_parts()  # before the repair changes a part, so that a run that is stopped after it finds them
             elif repairs < rounds:
-                self.repair(kind, problems, where, tex, spans)
-            elif typeset_parts is not None:
-                # The repairs are used up, and the manuscript fails after a repair of wide lines. It was typeset
-                # before that repair, so the parts are put back as they were then, and the manuscript is checked
-                # and typeset once more, without a repair: the paper carries the wide lines.
-                back = {name: text for name, text in typeset_parts.items() if text != self.parts[name]}
-                self.event('repair undone', of='wide', parts=sorted(back))
+                given = [(number, problem, part) for number, (problem, part) in enumerate(zip(problems, where))]
+            elif held is not None:
+                # The manuscript fails, and no repair is left for it. The parts that are held passed these checks,
+                # so they are put back, and the manuscript is checked and typeset once more, without a repair.
+                back = {name: text for name, text in held.items() if text != self.parts[name]}
+                self.event('repair undone', parts=sorted(back),
+                           check=TYPESETTING if kind == 'typeset' else MACHINE, problems=problems)
                 self.keep(back)
                 shutil.rmtree(store, ignore_errors=True)
-                typeset_parts = None
+                held, rounds = None, repairs
+                kind, problems, where, tex, spans = self.checked()
                 continue
             else:
                 break
+            report = self.repair(kind, [problem for _, problem, _ in given], [part for _, _, part in given], tex, spans)
             repairs += 1
+            if report['changed']:
+                kind, problems, where, tex, spans = self.checked()
+                continue
+            # Every session kept its parts, so the manuscript is the one that was checked and a further repair
+            # would be given the same problems. Each is reported with the reason its session gave, found by the
+            # number of its finding and not by its text: two problems can have the same text, as two copies of one
+            # TeX error do. A wide line that went to no session is reported without a reason.
+            reasons = {given[answer['finding'] - 1][0]: answer['note'] for answer in report['response']}
+            problems = [f'{problem} ({KEPT_PARTS}{reasons[number]})' if number in reasons else problem
+                        for number, problem in enumerate(problems)]
+            rounds = repairs
         shutil.rmtree(store, ignore_errors=True)  # the settling ends here, and nothing is left to put back
-        if kind == 'wide':
+        if problems and kind != 'wide':
+            self.open.append({'check': TYPESETTING if kind == 'typeset' else MACHINE, 'after_repairs': repairs,
+                              'problems': problems})
+            self.save()
+            return False
+        if problems:
             # The paper is typeset. A line that still stands out into the margin is reported and stops nothing.
             self.open.append({'check': WIDE, 'after_repairs': repairs, 'problems': problems})
-            self.save()
-            return True
-        self.open.append({'check': TYPESETTING if kind == 'typeset' else MACHINE, 'after_repairs': rounds,
-                          'problems': problems})
         self.save()
-        return False
+        return True
 
     def repair(self, kind, findings, where, tex=None, spans=None, narrow=False, numbers=None):
         """Sessions that change the parts for what a check or a reader found; returns what the log has of the repair.
@@ -4281,24 +4336,51 @@ class Paper(Sessions):
             results.append(one(None, rest, tex, spans))
             groups.append((None, rest))
         changed = sorted({name for names, _ in results for name in names})
-        response = None
-        if kind in NARROW_KINDS.values():
-            # The answers of the sessions, in the order and with the numbers of the findings as they were reported.
-            answers = {n: {**answer, 'finding': number(n)} for (_, places), (_, answered) in zip(groups, results)
-                       for n, answer in zip(places, answered)}
-            response = [answers[n] for n in sorted(answers)]
-        report = {'changed': changed, 'response': response,
+        # Use the order and numbers of the findings passed to repair. For wide lines these exclude
+        # unassigned problems. A LaTeX repair that changed a part gave no answers (repair_session).
+        answers = {n: {**answer, 'finding': number(n)} for (_, places), (_, answered) in zip(groups, results)
+                   for n, answer in zip(places, answered or [])}
+        report = {'changed': changed, 'response': [answers[n] for n in sorted(answers)],
                   'sessions': [{'section': section['id'] if section else None, 'findings': [number(n) for n in places],
                                 'changed': names} for (section, places), (names, _) in zip(groups, results)]}
         self.event('repair', of=kind, **({'narrow': True} if narrow else {}), **report)
         return report
 
-    def settle_after_repair(self, report):
-        """An unchanged manuscript keeps its previous checks, including any wide lines."""
-        return not report['changed'] or self.settle()
+    def repaired(self, kind, findings, where):
+        """A repair of what a reading or a comparison found, with the settling of the manuscript that it leaves.
+
+        Returns what the log has of the repair (repair), or None when the manuscript is left failing.
+        The parts are saved before the repair (hold_parts). A later repair of wide lines can
+        replace that saved copy. Report "undone" only when a rollback restores the
+        text that was read or compared. A repair that changes no part leaves the manuscript with
+        its previous checks, including any wide lines."""
+        before, rewritten = dict(self.parts), self.rewritten
+        self.hold_parts()
+        report = self.repair(kind, findings, where)
+        if not report['changed']:
+            shutil.rmtree(self.out / 'typeset' / 'parts', ignore_errors=True)
+            return report
+        logged = len(self.log)
+        if not self.settle():
+            return None
+        undone = next((event for event in self.log[logged:] if event['event'] == 'repair undone'), None)
+        if undone and self.parts == before:
+            # The manuscript is the text from before the repair, so it is rewritten no more than it was then.
+            self.rewritten = rewritten
+            self.save()
+            report['undone'] = FAILING + ' '.join(undone['problems'])
+        return report
 
     def repair_session(self, kind, section, items, report, tex, spans, narrow):
-        """One repair session, for one section or, without `section`, for the whole; the parts it changed and its answers."""
+        """One repair session, for one section or, without `section`, for the whole; the parts it changed and its answers.
+
+        A session that takes up what a reading or a comparison found answers each finding: revised, or
+        kept and why. One that reports a revision and returns no changed part is sent back. A session
+        that repairs the LaTeX (machine checks, typesetting, wide lines) returns its changed parts and
+        no answers. It can also leave every part as it is, as when the cause of a problem lies in what
+        the command supplies: it then answers each finding with the reason, and is accepted with
+        these reasons, which `settle` reports with the problems. Without a changed part and without
+        the reasons its output is sent back."""
         sections = self.plan['sections']
         first = section is sections[0]
         names = list(self.parts) if section is None else [section['id']] + (['abstract'] if first else [])
@@ -4306,37 +4388,40 @@ class Paper(Sessions):
         # Coverage accepts the same response format throughout. Offer a move only for a mathematical derivation.
         actions = ('revised', 'moved', 'kept') if kind == 'coverage' else ('revised', 'kept')
         can_move = kind == 'coverage' and any('source' not in item for item in items)
-        told_response = RESPONSE_MOVED if can_move else RESPONSE
+        told_response = RESPONSE_MOVED if can_move else RESPONSE if answers else RESPONSE_UNCHANGED
 
         def read(output):
             changed = {name: text for name, text in written_parts(output, names).items() if text != self.parts[name]}
-            response = None
-            if answers:
-                response = self.load(output / 'response.json', list)
-                if not answered_each(response, len(items), actions):
-                    advice = (' Use "moved" only for a mathematical derivation transferred intact into the '
-                              'proof that uses it.' if can_move else '')
-                    raise Unusable([f'In output/response.json, give one object per assigned finding in order '
-                                    f'(expected {len(items)}). Number "finding" from 1 in this assignment. '
-                                    'Include a nonempty "note". Use "revised" for a '
-                                    'correction or "kept" if you left the passage unchanged.' + advice])
-                faults = [fault for item, r in zip(items, response) if r['action'] == 'moved'
-                          for fault in self.move_faults(item, {**self.parts, **changed}, spans)]
-                if faults:
-                    raise Unusable(faults)
-                # A move is a change like every other from here on: it is settled and read with the others.
-                response = [{**r, 'action': 'revised', 'moved': True} if r['action'] == 'moved' else r for r in response]
-            if not changed and (not answers or any(r['action'] == 'revised' for r in response)):
-                if answers:
-                    raise Unusable(['The earlier response reported a revision, but no part was changed. '
-                                    'Write each revised part in full to `output/<name>.tex` using its name in `parts/`. '
-                                    'If you make no change for a finding, mark it "kept" in '
-                                    '`output/response.json` and explain why in "note".'])
-                raise Unusable(['The command rejected the previous submission because no part was changed. '
-                                'If you can correct a reported problem within your assignment, write each revised '
-                                'part in full to `output/<name>.tex` using its name in `parts/`. If you cannot correct '
-                                'any of the reported problems, leave the parts unchanged even though the command '
-                                'will reject the submission again.'])
+            if not answers:
+                if changed:
+                    return changed, None
+                try:
+                    response = self.load(output / 'response.json', list)
+                except Unusable:
+                    response = []
+                if not answered_each(response, len(items), ('kept',)):
+                    raise Unusable(['In the previous submission no part was changed and `output/response.json` '
+                                    f'did not match the required format (expected {counted(len(items), "response")}).'])
+                return changed, response
+            response = self.load(output / 'response.json', list)
+            if not answered_each(response, len(items), actions):
+                advice = (' Use "moved" only for a mathematical derivation transferred intact into the '
+                          'proof that uses it.' if can_move else '')
+                raise Unusable([f'In output/response.json, give one object per assigned finding in order '
+                                f'(expected {len(items)}). Number "finding" from 1 in this assignment. '
+                                'Include a nonempty "note". Use "revised" for a '
+                                'correction or "kept" if you left the passage unchanged.' + advice])
+            faults = [fault for item, r in zip(items, response) if r['action'] == 'moved'
+                      for fault in self.move_faults(item, {**self.parts, **changed}, spans)]
+            if faults:
+                raise Unusable(faults)
+            # A move is a change like every other from here on: it is settled and read with the others.
+            response = [{**r, 'action': 'revised', 'moved': True} if r['action'] == 'moved' else r for r in response]
+            if not changed and any(r['action'] == 'revised' for r in response):
+                raise Unusable(['The earlier response reported a revision, but no part was changed. '
+                                'Write each revised part in full to `output/<name>.tex` using its name in `parts/`. '
+                                'If you make no change for a finding, mark it "kept" in '
+                                '`output/response.json` and explain why in "note".'])
             return changed, response
 
         found = {'understanding': report['understanding'], 'findings': items} if kind == 'reading' else items
@@ -4364,13 +4449,13 @@ class Paper(Sessions):
         if section is None:
             files, papers = self.whole_kit()
             files.update(given)
-            prompt = REPAIR_PROMPT.format(kind=told, response=told_response if answers else '', spans=lines,
+            prompt = REPAIR_PROMPT.format(kind=told, response=told_response, spans=lines,
                                           papers=papers, **self.research_note())
         else:
             papers = self.section_papers(section)
             files = {**self.kit(section), **given}
             prompt = SECTION_REPAIR_PROMPT.format(
-                id=section['id'], title=section['title'], kind=told, response=told_response if answers else '',
+                id=section['id'], title=section['title'], kind=told, response=told_response,
                 also=' This assignment includes the abstract.' if first else '',
                 spans=lines, held=' and '.join(f'`parts/{name}.tex`' for name in names),
                 outputs=' and '.join(f'`output/{name}.tex`' for name in names),
@@ -4438,8 +4523,10 @@ class Paper(Sessions):
         left. The repair after the last reading is narrow, and a session reads the passages it changed
         (narrow_run). A skipped reading can leave an edit without a judgment. A completed reading
         speaks for the manuscript as it then stands, so it replaces what an earlier
-        reading left open. A run that was stopped inside the narrow repair or the reading of its changes
-        is continued there, and its readings are not made again."""
+        reading left open. A repair after which the manuscript still fails is put back (repaired): the
+        readings end there, and what the reader found stays open with that reason. A run that was
+        stopped inside the narrow repair or the reading of its changes is continued there, and its
+        readings are not made again."""
         if self.narrowing(READING):
             return self.narrow_finish() and self.read_through()
         reader = method_part(READER_SECTION)
@@ -4474,18 +4561,23 @@ class Paper(Sessions):
                 if not self.narrow_finish():
                     return False
                 break
-            repair = self.repair('reading', {'understanding': report['understanding'], 'findings': report['findings']},
-                                 [named_part(self.plan, finding.get('section')) for finding in report['findings']])
-            if not self.settle_after_repair(repair):
+            repair = self.repaired('reading', {'understanding': report['understanding'], 'findings': report['findings']},
+                                   [named_part(self.plan, finding.get('section')) for finding in report['findings']])
+            if repair is None:
                 return False
             pending = []
             for finding, answer in zip(report['findings'], repair['response']):
                 action = 'kept the text' if answer['action'] == 'kept' else 'reported a revision'
-                reason = (f"The editor {action}. {answer['note']} "
+                reason = (repair['undone'] if 'undone' in repair and answer['action'] == 'revised' else
+                          f"The editor {action}. {answer['note']} "
                           "No later completed reading has assessed the result.")
                 pending.append({**finding, 'open_because': reason})
             self.open.append({'check': READING, 'after_repairs': number, 'problems': pending})
             self.save()
+            if 'undone' in repair:
+                # The manuscript is the text that was read. The same text would be given to the next reader, so
+                # the readings end here, and what this one found stays open with the reasons above.
+                break
         return self.read_through()
 
     def read_through(self):
@@ -4503,7 +4595,7 @@ class Paper(Sessions):
         comparison sees only the numbered statements. So whenever such a repair changed a part, a reader
         who has nothing but the manuscript reads what it left, in the same way and within the same bound
         as before. When none did, the manuscript is as its last reading left it and is not read again.
-        False only when a repair leaves the manuscript failing."""
+        False only when the manuscript is left failing (repaired)."""
         return not self.rewritten or self.read_and_repair()
 
     def read_beside_papers(self):
@@ -4516,7 +4608,9 @@ class Paper(Sessions):
         kept, what was undone, or what a sound change did not answer stays open. When the last reading found nothing and the one before it
         had departures, those were repaired and one reading has confirmed the repair where two are asked
         for, so they stay open with that reason. The comparison is made in either case, after read_again
-        when a repair that may rewrite changed a part. False only when a repair leaves the manuscript
+        when a repair that may rewrite changed a part. A repair after which the manuscript still fails
+        is put back (repaired), and the next reading reads the text as it was; where the series then
+        ends with those departures open, their reason says so. False only when the manuscript is left
         failing. A run that was stopped inside the narrow repair or the reading of its changes is
         continued there."""
         if self.narrowing(LIKENESS):
@@ -4525,7 +4619,7 @@ class Paper(Sessions):
         order = likeness_papers(self.collection, self.plan['exemplars'])
         # These readings speak for the manuscript as they find it, so they replace what earlier ones left open.
         self.open = [item for item in self.open if item['check'] != LIKENESS]
-        clean, repairs, left = 0, 0, None
+        clean, repairs, left, undone = 0, 0, None, ''
         for round_number in range(1, LIKENESS_ROUNDS + 1):
             start = (round_number - 1) * LIKENESS_PAPERS
             keys = [order[(start + i) % len(order)] for i in range(LIKENESS_PAPERS)]
@@ -4560,15 +4654,17 @@ class Paper(Sessions):
                 self.narrow_begin(LIKENESS)
                 return self.narrow_finish()
             # A repair that changed a part has recorded that the manuscript is to be read by itself again; one
-            # that kept every passage leaves nothing to read again.
-            repair = self.repair('likeness', departures,
-                                 [named_part(self.plan, departure.get('section')) for departure in departures])
+            # that kept every passage, or whose changes were put back, leaves nothing to read again.
+            repair = self.repaired('likeness', departures,
+                                   [named_part(self.plan, departure.get('section')) for departure in departures])
             repairs += 1
-            if not self.settle_after_repair(repair):
+            if repair is None:
                 return False
+            undone = repair.get('undone', '')
         if left:
-            # Reached with one clean reading after the last repair, or with none where a reading was not made.
-            reason = ONCE_CONFIRMED if clean else NOT_CONFIRMED
+            # Reached with one clean reading after the last repair, or with none where a reading was not made. Where
+            # the changes of that repair were put back, the reason says that first.
+            reason = (undone + ' ' if undone else '') + (ONCE_CONFIRMED if clean else NOT_CONFIRMED)
             self.open.append({'check': LIKENESS, 'after_repairs': repairs,
                               'problems': [{**departure, 'open_because': reason} for departure in left]})
         self.save()
@@ -4580,8 +4676,10 @@ class Paper(Sessions):
         The statements are compared section by section, the sections side by side: each session has the
         statements of one section and the records of their elements. A difference that the last
         comparison finds is open, and the stages after this one are made all the same: they do not
-        depend on that statement, and the pass that later acts on it does not make them. False only
-        when a repair leaves the manuscript failing."""
+        depend on that statement, and the pass that later acts on it does not make them. A repair
+        after which the manuscript still fails is put back (repaired): the statements then keep the
+        verdicts they have, and the differences stay open with that reason. False only when the
+        manuscript is left failing."""
         # In a run that was not stopped, the manuscript has just been read. In one that is continued inside this
         # stage, a repair of what an earlier comparison found may have rewritten it since; it is read first.
         if not self.read_again():
@@ -4611,8 +4709,19 @@ class Paper(Sessions):
                 return True
             # A repair that changed a part corrected statements and adjusted proofs, so the manuscript is read by
             # itself again before its statements are compared once more; the last thing done is then a comparison.
-            repair = self.repair('comparison', differing, [home[item['label']] for item in differing])
-            if not self.settle_after_repair(repair) or not self.read_again():
+            repair = self.repaired('comparison', differing, [home[item['label']] for item in differing])
+            if repair is None:
+                return False
+            if 'undone' in repair:
+                # The manuscript is the text that was compared, so its verdicts stand and it is not compared again.
+                # Each difference stays open with what became of its repair.
+                self.open = [item for item in self.open if item['check'] != COMPARISON]
+                self.open.append({'check': COMPARISON, 'after_repairs': round_number, 'problems': [
+                    {**item, 'open_because': KEPT + answer['note'] if answer['action'] == 'kept' else repair['undone']}
+                    for item, answer in zip(differing, repair['response'])]})
+                self.save()
+                return True
+            if not self.read_again():
                 return False
 
     @staticmethod
@@ -4914,7 +5023,7 @@ class Paper(Sessions):
         prompt = RESOLVE_PROMPT.format(
             spans=part_spans(spans),
             papers=papers, titles=RESOLVE_TITLES[self.keep_title], title_kept=RESOLVE_TITLE_KEPT if self.keep_title else '',
-            plan_keys=plan_revision_instructions(self.plan, self.materials), **self.research_note())
+            plan_keys=plan_revision_instructions(self.plan, self.materials, writers=False), **self.research_note())
         return self.session('resolve', prompt, files, read, self.writer)
 
     # -- the running text -----------------------------------------------------------------------------------
@@ -5111,13 +5220,14 @@ class Paper(Sessions):
         self.cover_sections(due, tex, spans, closing=True)
 
     def instances(self):
-        """The numbered statements that the paper proves from a cited general theorem, as the draft found them.
+        """The numbered statements for which the draft proposes a proof from a cited general theorem.
 
-        The draft that the paper is written from lists, under "instances", the elements that are an
-        instance of a theorem of the literature, each with the work, the place in it, the theorem and
-        the specialisation (instance_lines). Returned are those whose element the plan numbers and
-        proves, each with its label, the section that writes its proof, and what the draft says of it.
-        A paper that is not written from a draft has none."""
+        The draft that the paper is written from lists, under "instances", the elements that the
+        session which looked for sources found to be an instance of a theorem of the literature, each
+        with the work, the place in it, the theorem and the specialisation (instance_lines). Returned
+        are those whose element the plan numbers and proves, each with its label, the section that
+        writes its proof, and what the draft says of it. The correspondence file names the theorem
+        with such a statement (assemble). A paper that is not written from a draft has none."""
         found = []
         for entry in (self.sketched or {}).get('instances') or []:
             item = self.layout.numbered.get(entry.get('element'))
@@ -5190,7 +5300,10 @@ class Paper(Sessions):
         The manuscript is settled first, in a run that is continued as in a new one, so that paper.tex is
         the parts as they stand. state.json then says which stages are complete; a stage that was begun
         and not ended is made again from its start, which every stage allows, since each works on the
-        parts as they stand and is bounded."""
+        parts as they stand and is bounded. So is a stage that left the manuscript failing: the run
+        ended there, state.json records the stage as not passed, and a run that is continued from
+        that end (produce) settles the manuscript anew, with its full number of repairs, and makes the
+        stage again."""
         # The parts as their writers left them are the text for which the plan says where each element without a
         # number stands. A check of that (place) is due once a repair has changed a part.
         if self.placed is None and not self.done:
@@ -5199,7 +5312,9 @@ class Paper(Sessions):
         # A narrow repair that is under way settles the manuscript itself, from the text that was read. So does the
         # stage `resolve` up to its reading, which puts the manuscript back when it fails with what the session returned.
         settles = self.narrow is not None or (self.resolving or {}).get('step') in ('place', 'settle', 'undo')
-        if False in self.done.values() or not (settles or self.settle()):
+        # A stage that left the manuscript failing is made again, after the manuscript is settled anew.
+        self.done = {name: passed for name, passed in self.done.items() if passed}
+        if not (settles or self.settle()):
             return
         for name, method in STAGES:
             if name not in self.done:
@@ -5279,12 +5394,9 @@ class Paper(Sessions):
                 print('The package command handles follow-up work. Check its final result before acting.')
             elif any(item['check'] in (MACHINE, TYPESETTING) for item in self.open):
                 if left_failing(written_end(self.log)):
-                    print('The original writing run exhausted its repairs before all stages finished. '
-                          'It cannot be resumed. Check the errors and '
-                          'start a new run in a new folder. The follow-up options cannot finish this manuscript.')
+                    print('The writing run failed machine checks or typesetting. ' + RETRY_WRITING)
                 else:
-                    print('A later pass failed on a finished manuscript. Check the errors and retry with '
-                          '--typeset-only using the same instance and --out before acting on findings.')
+                    print('A later pass failed on a finished manuscript. ' + RETRY_TYPESETTING)
             else:
                 print('Use the same instance and --out with --open-findings --dry-run to list the findings. '
                       'Omit --dry-run to act on all of them or give numbers from that list after --open-findings.')
@@ -5999,7 +6111,7 @@ class Paper(Sessions):
                         f'at step "{step}" of resolve. Resuming continues from there without repeating the editorial '
                         'session, then runs the remaining stages.')
                 else:
-                    done = [name for name, _ in STAGES if name in self.done]
+                    done = [name for name, _ in STAGES if self.done.get(name)]
                     say('Every section is written. The command would assemble and check the manuscript, typeset it '
                         'if TeX is available, then run the remaining stages.'
                         + (' Stages already complete: ' + ', '.join(done) + '.' if done else ''))
@@ -6098,15 +6210,14 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
         chosen = recorded
     materials = paper_materials(instance, model, stamp, run.further(model), chosen)
     if resume:
+        # A run that wrote its manuscript and ended with it failing the machine checks or the typesetting is
+        # continued like one that was stopped: the manuscript is settled anew, and the stages that are left
+        # are made (Paper.after_writing).
         ended = last_end(run.log)
-        if ended is not None:
+        if ended is not None and not left_failing(written_end(run.log)):
             raise Stop(f"The run in {out} finished ({ended['status']}). There is nothing to resume. "
                        + ('The folder contains draft.json, plan.json and study.md.' if ended['status'] == 'draft'
-                          else 'The original manuscript failed machine checks or typesetting after repairs. '
-                               'No follow-up option can complete it. Start a new run in a new folder.'
-                          if left_failing(written_end(run.log))
-                          else 'A later pass failed machine checks or typesetting after repairs. Retry with '
-                               '--typeset-only before acting on any remaining findings.'
+                          else 'A later pass failed machine checks or typesetting after repairs. ' + RETRY_TYPESETTING
                           if left_failing(ended)
                           else 'Use --open-findings to address the outstanding findings or --typeset-only to '
                                'typeset the manuscript.' if ended['status'] == 'open_findings'
@@ -6222,11 +6333,10 @@ def ended_run(instance, out, tex, choice, parallel, dry, gate):
                    'or failed run, address the cause and continue with --resume.')
     left = json.loads(json.dumps(ended['open']))
     if left_failing(ended) and left_failing(written_end(run.log)):
-        raise Stop(f'The original manuscript in {out} failed machine checks or typesetting after repairs. '
-                   'The readings and comparisons did not finish. Start a new run in a new folder.')
+        raise Stop(f'The writing run in {out} failed machine checks or typesetting. ' + RETRY_WRITING)
     if left_failing(ended):
         raise Stop(f'A later pass on the finished manuscript in {out} failed machine checks or typesetting '
-                   'after repairs. Retry with --typeset-only before using --open-findings.')
+                   'after repairs. ' + RETRY_TYPESETTING)
     if not left:
         raise Stop(f"The run in {out} finished ({ended['status']}) with no open findings.")
     model, stamp = paper_model(instance)
@@ -6246,14 +6356,12 @@ def ended_run(instance, out, tex, choice, parallel, dry, gate):
 
 
 def act_on_open(instance, out, tex=None, choice=None, parallel=PARALLEL, numbers='all', dry=False):
-    """Take up a run that came to its end with findings left open, and act on them; returns the exit code.
+    """List or address open findings from the last end event. Return the exit code.
 
-    The open findings are those of the last event of the log, which is the `end` of the run. With `dry`
-    they are listed with their numbers and nothing else is done. Otherwise those whose numbers
-    `numbers` names, or all of them, are acted on as Paper.act describes, and the run ends anew; the
-    findings that were not chosen stay open as they were. The run is continued with --resume when it
-    is stopped. As for --resume, the canon has to be what the run began with, since the repair
-    sessions work from the records."""
+    Both modes require an empty result from changed_materials and no open machine check or
+    typesetting failure (ended_run). With `dry`, list findings by number. Otherwise act on the
+    selection or all findings (Paper.act). Changes can affect unselected findings too.
+    An interrupted pass continues with --resume."""
     run, ended = ended_run(instance, out, tex, choice, parallel, dry, None)
     listed = run.listed()
     if dry:
@@ -6288,21 +6396,29 @@ def last_end(log):
 
 
 def written_end(log):
-    """The `end` event of the run that wrote the manuscript of a log: the first that is not a failure, or None.
+    """The `end` event of the run that wrote the manuscript of a log, or None when that run has not come to its end.
 
-    A run that was stopped and continued has its failures before that event. A pass over the finished
-    manuscript (--open-findings, --typeset-only, the closing pass) ends the run anew after it, with an
-    `end` event of its own."""
-    return next((event for event in log if event.get('event') == 'end' and event.get('status') != 'failed'), None)
+    It is the last `end` that is not a failure before the first pass over the finished manuscript
+    (--open-findings, --typeset-only, the closing pass). Such a pass begins with an event of its own
+    and ends the run anew, with an `end` event of its own. A run that was stopped and continued has
+    its failures before this event. So has a run that ended with its manuscript failing
+    (left_failing) and was continued from there: the `end` that left the manuscript failing stands
+    before the one with which the continued run came to its end."""
+    ended = None
+    for event in log:
+        if event.get('event') in ('open findings', 'closing', 'typeset only'):
+            break
+        if event.get('event') == 'end' and event.get('status') != 'failed':
+            ended = event
+    return ended
 
 
 def left_failing(ended):
     """Whether an `end` event lists the machine checks or the typesetting as open after their repairs.
 
-    When the event is that of the run that wrote the manuscript (written_end), that run ended before its
-    readings and its comparisons were complete, and no option takes the manuscript up. When it is that of a
-    later pass over a finished manuscript, --typeset-only can repeat the machine checks and
-    typesetting. Earlier verdicts may be out of date."""
+    For the writing run (written_end), --resume retries the checks and runs any remaining stages
+    (produce). For a later pass, --typeset-only can repeat the checks and typesetting. Earlier
+    verdicts may be out of date."""
     return any(item['check'] in (MACHINE, TYPESETTING) for item in ended.get('open') or [])
 
 
@@ -6351,8 +6467,8 @@ def close_open(instance, out, tex=None, choice=None, parallel=PARALLEL, gate=Non
 def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_page=None, gate=None):
     """Typeset the manuscript a previous run left in `out`, with the same checks and repairs.
 
-    The run that wrote the manuscript has to have carried its reading and its comparison to their end,
-    since typesetting does not repeat them, and what that comparison left open stays open.
+    The writing run must have ended without leaving machine checks or typesetting open.
+    This pass keeps open comparison findings and does not repeat the readings or comparisons.
     If a repair changes any part, `finish` reports the missing comparisons for all numbered statements.
     When a repair has changed a part, the elements without a number are looked for in the manuscript
     as it then stands (Paper.place). `title_page` is a file that names the authors; the manuscript is
@@ -6368,13 +6484,11 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     run = Paper(instance, out, tex, choice or {}, parallel, gate=gate)
     if run.recipe is None:
         raise Stop('no TeX command is available: none of ' + ', '.join(ENGINES) + ' is on PATH, and --tex was not given')
-    # The first end in the log that is not a failure is that of the run that wrote the manuscript; a run that was
-    # stopped and continued has its failures before it. The machine checks and the typesetting are made again
-    # here, and the readings and the comparisons are not.
+    # A resumed writing run can have more than one end before the first follow-up pass.
     produced = written_end(run.log) or {}
     if produced.get('status') not in ('complete', 'no_tex', 'open_findings') or left_failing(produced):
-        raise Stop(f'The original run in {out} did not finish the readings and comparisons. '
-                   '--typeset-only requires a finished manuscript.')
+        raise Stop(f'--typeset-only requires the writing run in {out} to end without leaving machine checks '
+                   'or typesetting open.')
     # What is open now is what the last end that is not a failure lists: --open-findings may have acted on what the
     # run left. The machine checks and the typesetting are made again here, so what they left before is not kept.
     last = max(number for number, event in enumerate(run.log) if event['event'] == 'end' and event.get('status') != 'failed')

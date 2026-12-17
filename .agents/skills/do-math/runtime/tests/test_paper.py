@@ -711,6 +711,11 @@ class MaterialsTests(PaperCase):
                 self.assertEqual([e['name'] for e in requested['elements'] if e.get('outside')], ['Small.expand'])
                 self.assertEqual(requested['elements'][0]['used_by'], [])
                 files = paper.record_files(requested)
+                named = {e['name']: e for e in requested['elements']}
+                self.assertIn('`Small.expand`', named['Small.sq_step']['proof'])
+                self.assertEqual(paper.replacement_note(named['Small.sq_step'], named['Small.expand'], named),
+                                 ' The direct proof dependencies listed for this element do not include `Small.expand`. '
+                                 'The materials do not link the two as proofs of one statement.')
                 self.assertEqual(files['elements/Small.sq_step.md'], paper.record_files(plain)['elements/Small.sq_step.md'])
                 self.assertIn(paper.OUTSIDE, files[path])
                 self.assertIn('A draft request brought this element', files[path])
@@ -726,14 +731,19 @@ class MaterialsTests(PaperCase):
         materials = paper.extract(self.read_from, cited)
         by_name = {e['name']: e for e in materials['elements']}
         self.assertEqual(by_name['Small.oddSum_succ']['used_by'], ['Small.root'])
-        # So the plan cannot write the step into the cited result, which has no proof in the paper; into the proof of
-        # the root it can.
+        # A plan can still write the step into the cited result, which has no proof in the paper: the plan is
+        # accepted, and the brief of the section that states the result says that the materials trace no dependency
+        # of that result on the step. Of the root, whose proof the materials follow, it says no such thing.
         plan = copy.deepcopy(PLAN)
         plan['statements'][1]['proof'] = 'cited'
-        self.assertIn('do not connect Small.oddSum_mono to Small.oddSum_succ',
-                      ' '.join(paper.check_plan(materials, plan, KEYS)))
+        self.assertEqual(paper.check_plan(materials, plan, KEYS), [])
+        layout = paper.Layout(materials, plan)
+        apart = 'The dependencies traced for the paper do not connect lemma `lem:increasing` to this element.'
+        self.assertIn(apart, layout.role('Small.oddSum_succ', 'tools'))
+        self.assertNotIn('do not connect', layout.role('Small.oddSum_succ', 'proof'))
         plan['others'][1]['into'] = ['Small.root']
         self.assertEqual(paper.check_plan(materials, plan, KEYS), [])
+        self.assertNotIn('do not connect', paper.Layout(materials, plan).role('Small.oddSum_succ', 'proof'))
 
     def test_a_definition_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # A run of the command can begin while a runner still publishes, and the runner puts the modules of a
@@ -777,14 +787,14 @@ class PlanTests(PaperCase):
             plan['others'] = [item for item in plan['others'] if item['element'] != 'Small.oddSum_succ']
             plan['statements'].insert(1, {'element': 'Small.oddSum_succ', 'kind': 'lemma', 'label': 'lem:next', 'section': 'tools'})
         self.assertIn('Small.oddSum_succ has the weight step and is numbered', self.problems(number_the_step))
-        # What is not stated has in its place what its proof names.
-        self.assertIn('Small.sq_step does not stand in its place',
-                      self.problems(lambda plan: self.other(plan, 'Small.oddSum_mono_weak').update(by='Small.sq_step')))
+        # What is not stated has another element of the paper in its place, with the reason. Whether that element
+        # gives what the omitted one says is the planner's to judge, so a replacement that the proof of the omitted
+        # element does not name is accepted, and so is an absorption into a statement that does not rest on the
+        # element (test_a_replacement_or_an_absorption_that_the_materials_do_not_show_is_accepted_and_the_brief_says_so).
+        self.assertEqual(self.problems(lambda plan: self.other(plan, 'Small.oddSum_mono_weak').update(by='Small.sq_step')), '')
         self.assertIn('an element that is not stated need a "reason"',
                       self.problems(lambda plan: self.other(plan, 'Small.oddSum_mono_weak').pop('reason')))
-        # An absorbed element goes into a statement that rests on it.
-        self.assertIn('do not connect Small.sq_step to Small.oddSum_succ',
-                      self.problems(lambda plan: self.other(plan, 'Small.oddSum_succ').update(into=['Small.sq_step'])))
+        self.assertEqual(self.problems(lambda plan: self.other(plan, 'Small.oddSum_succ').update(into=['Small.sq_step'])), '')
         # Only a result with a source is cited, and a result with a source is not proved again.
         self.assertIn('Small.oddSum_succ has no source designated in its record', self.problems(
             lambda plan: self.other(plan, 'Small.oddSum_succ').update(treatment='cited', section='tools')))
@@ -853,6 +863,64 @@ class PlanTests(PaperCase):
                  'Small.expand: "section" must identify the section that cites this result')):
             self.assertIn(words, self.problems(change))
 
+    def test_the_checks_of_a_plan_speak_of_the_digest_and_the_briefs_only_where_writers_follow_it(self):
+        # The plan and the repair of a draft plan go to section writers, through briefs made with the digest. The
+        # session that resolves the findings of the assembled paper revises the plan and the parts itself.
+        told = ('The digest lists the dependencies the materials trace. Where they do not connect the statement '
+                'to the element, the brief tells the writer so.')
+        for writers in (True, False):
+            with self.subTest(writers=writers):
+                instructions = paper.plan_revision_instructions(PLAN, self.found, writers=writers)
+                (self.assertIn if writers else self.assertNotIn)(told, instructions)
+                self.assertIn('To absorb an element into a numbered statement, check where the statement or its proof '
+                              'uses it.', instructions)
+                self.assertIn('Show how each section contributes to the argument.', instructions)
+                self.assertIn('For a replacement, explain in "reason" why the other element can take its place.', instructions)
+                self.assertNotIn('check in both records', instructions)
+                self.assertNotIn('the brief tells the writer who relies on it', instructions)
+                if not writers:
+                    self.assertNotIn('writer', instructions)
+                    self.assertNotIn('brief', instructions)
+                self.assertIn('To replace a definition, check that the two definitions agree. A theorem mentioning '
+                              'both can show this. If you omit a statement of agreement, name the definition you '
+                              'use in its place.', instructions)
+                self.assertNotIn('no element states the agreement', instructions)
+        self.assertEqual(paper.plan_accepts(), paper.plan_accepts(writers=True))
+        self.assertNotIn('{', paper.plan_accepts(writers=False))
+
+    def test_a_replacement_or_an_absorption_that_the_materials_do_not_show_is_accepted_and_the_brief_says_so(self):
+        # The method leaves to the planner whether one element can stand for another. The script sees only what the
+        # dependencies of the materials show, which is less: a result can follow from a stronger one that its own
+        # proof never used. So the plan is not sent back for it, and the writer who relies on the replacement is told
+        # what the materials do and do not show.
+        shown = 'The direct proof dependencies listed for this element do not include `Small.sq_step`.'
+        self.assertNotIn(shown, paper.render_brief(self.found, PLAN, PLAN['sections'][2]))
+        plan = copy.deepcopy(PLAN)
+        self.other(plan, 'Small.oddSum_mono_weak').update(by='Small.sq_step')
+        self.assertEqual(paper.check_plan(self.found, plan, KEYS), [])
+        # The proof of the root names the omitted result, so the section that writes that proof has its record.
+        brief = paper.render_brief(self.found, plan, plan['sections'][2])
+        self.assertIn('The plan substitutes `Small.sq_step` for this element (lemma `lem:square`, stated in section '
+                      '`tools`). Use the replacement in any proof that relied on the omitted result. Explain how the '
+                      'needed case follows unless it is immediate. ' + shown +
+                      ' The materials do not link the two as proofs of one statement.', brief)
+        # An element that the plan writes into the proof of a statement which does not rest on it.
+        plan = copy.deepcopy(PLAN)
+        self.other(plan, 'Small.oddSum_succ').update(into=['Small.sq_step'])
+        self.assertEqual(paper.check_plan(self.found, plan, KEYS), [])
+        self.assertIn('The plan includes this element in the proof of lemma `lem:square` without a separate number. '
+                      'The dependencies traced for the paper do not connect lemma `lem:square` to this element.',
+                      paper.render_brief(self.found, plan, plan['sections'][1]))
+        self.assertNotIn('do not connect', paper.render_brief(self.found, PLAN, PLAN['sections'][1]))
+        # A record can state the agreement even where no theorem mentions both definitions.
+        twin = {**next(e for e in self.found['elements'] if e['name'] == 'Small.oddSum'), 'name': 'Small.oddSum_twin'}
+        elements = {'Small.oddSum': twin | {'name': 'Small.oddSum'}, 'Small.oddSum_twin': twin}
+        twin['description'] = 'Small.oddSum_twin is an abbreviation for Small.oddSum.'
+        self.assertEqual(paper.replacement_note(twin, elements['Small.oddSum'], elements),
+                         ' The dependency check did not confirm a link between this definition and `Small.oddSum`.')
+        elements['agreement'] = {'kind': 'statement', 'mentions': ['Small.oddSum', 'Small.oddSum_twin']}
+        self.assertEqual(paper.replacement_note(twin, elements['Small.oddSum'], elements), '')
+
     def test_a_title_of_the_plan_names_no_lean_name_and_does_not_mention_lean(self):
         # A repair keeps the plan, so a title that mentions Lean has to go back to a planning session.
         self.assertIn('the title has Lean. Remove references to Lean, Mathlib and canon declarations',
@@ -906,9 +974,8 @@ class PlanTests(PaperCase):
         entry = lambda plan: plan['notation'][0]
         # The sum is defined in the introduction, and elements of the two other sections mention it.
         unnamed = self.problems(lambda plan: entry(plan).pop('elements'))
-        self.assertIn('The briefs for sections intro, tools, proof share the definition Small.oddSum. Give its '
-                      'symbol or name and its meaning in "notation". List the definition under "elements" in that '
-                      'entry so all writers use the same notation.', unnamed)
+        self.assertIn('Sections intro, tools, proof share the definition Small.oddSum. Give its symbol or name and '
+                      'meaning in "notation" and list the definition under "elements" there.', unnamed)
         self.assertIn('"notation" is an array of objects, each with a "symbol" and a "meaning"',
                       self.problems(lambda plan: plan.pop('notation')))
         self.assertIn('"notation" is an array of objects', self.problems(lambda plan: entry(plan).pop('meaning')))
@@ -1056,23 +1123,29 @@ class ManuscriptTests(PaperCase):
         brief = paper.render_brief(self.found, plan, plan['sections'][1])
         self.assertIn('Cite `euclid` at the point of use in place of a proof.', brief)
 
-    def test_a_statement_that_is_an_instance_of_a_cited_theorem_carries_the_citation_in_its_proof(self):
-        check = lambda instances: ' | '.join(finding['problem'] for finding in paper.machine_findings(
-            self.found, PLAN, PARTS, instances))
-        # The part that proves the lemma cites the work, so the check passes; for a work it does not cite, it fails.
-        self.assertEqual(check([('lem:square', 'euclid', 'tools')]), '')
-        self.assertIn('part tools: the proof of lem:square requires \\cite{other}, which is missing. '
-                      'Check the specialisation in the brief and show how the cited theorem applies.',
-                      check([('lem:square', 'other', 'tools')]))
-        # A known work cited only in another section does not satisfy this proof's requirement.
+    def test_a_proposed_specialisation_is_no_finding_and_the_correspondence_says_whether_its_work_is_cited(self):
+        # The draft can propose to prove a statement from a cited general theorem. The writer checks the proposal
+        # against the record and can prove the statement otherwise, so a proof without that citation is no problem of
+        # the manuscript. The correspondence file names the proposed theorem at the statement and says whether the
+        # part that holds the proof cites the work.
+        instance = {'element': 'Small.sq_step', 'key': 'euclid', 'where': 'Book II, Proposition 4',
+                    'states': 'For natural numbers $a$ and $b$, $(a+b)^2 = a^2 + 2ab + b^2$.',
+                    'specialisation': 'Take $a = k$ and $b = 1$.'}
+        run = paper.Paper(self.read_from, self.out, TEX, {})
+        run.materials = self.found
+        run.take_plan(PLAN, STUDY)
+        run.sketched = {'instances': [instance]}
+        self.out.mkdir()
         citation = r'\cite[Book II, Proposition 4]{euclid}'
-        parts = {**PARTS, 'tools': TOOLS.replace(citation, ''), 'proof': PROOF + citation + '\n'}
-        self.assertIn('euclid', self.found['bibliography_keys'])
-        findings = paper.machine_findings(self.found, PLAN, parts, [('lem:square', 'euclid', 'tools')])
-        self.assertIn({'part': 'tools',
-                       'problem': 'part tools: the proof of lem:square requires \\cite{euclid}, which is missing. '
-                                  'Check the specialisation in the brief and show how the cited theorem applies.'},
-                      findings)
+        # A work cited only in another section is not cited where the lemma is proved.
+        elsewhere = {**PARTS, 'tools': TOOLS.replace(citation, ''), 'proof': PROOF + citation + '\n'}
+        for parts, cited in ((PARTS, True), (elsewhere, False)):
+            run.parts = dict(parts)
+            problems = ' | '.join(finding['problem'] for finding in paper.machine_findings(self.found, PLAN, parts))
+            self.assertNotIn('lem:square', problems)
+            _, _, rows = run.assemble()
+            row = next(row for row in rows if row['label'] == 'lem:square')
+            self.assertEqual(row['instance_of'], {'key': 'euclid', 'where': 'Book II, Proposition 4', 'key_cited': cited})
 
     def test_the_manuscript_of_the_plan_passes_and_is_assembled_in_its_order(self):
         self.assertEqual(self.problems(), '')
@@ -2068,15 +2141,121 @@ class RunTests(PaperCase):
         script = good()
         script['write:proof'] = [{'output/proof.tex': PROOF + '\\undefinedmacro\n'}]
         script['repair:typeset'] = [{'output/proof.tex': PROOF + f'\\undefinedmacro % attempt {n}\n'} for n in range(9)]
-        self.assertEqual(self.run_paper(script), 2)
+        with patch.object(paper, 'print', create=True) as shown:
+            self.assertEqual(self.run_paper(script), 2)
+        shown.assert_any_call('The writing run failed machine checks or typesetting. '
+                              '--resume retries with the saved plan and materials.')
         self.assertEqual(len(self.calls('repair')), 3)  # One session per round, up to three rounds.
         self.assertEqual(self.calls('read') + self.calls('compare'), [])
         end = self.events('end')[0]
-        self.assertEqual((end['status'], end['open'][0]['check']), ('open_findings', 'typesetting'))
+        self.assertEqual((end['status'], end['open'][0]['check'], end['open'][0]['after_repairs']),
+                         ('open_findings', 'typesetting', paper.REPAIR_ROUNDS))
         self.assertTrue((self.out / 'paper.tex').is_file())
         self.assertFalse((self.out / 'paper.pdf').exists())
+        # The writing run left typesetting open, so no pass over a finished manuscript takes it up.
+        with self.assertRaisesRegex(paper.Stop, r'--typeset-only requires the writing run in .* to end without '
+                                                r'leaving machine checks or typesetting open\.'):
+            self.run_paper(script, only=True)
+        with self.assertRaisesRegex(paper.Stop, r'The writing run in .* failed machine checks or typesetting\. '
+                                                r'--resume retries with the saved plan and materials\.'):
+            self.run_paper(script, open_findings='all')
+        # The run itself is continued: the manuscript is settled anew, with the repairs of one settling, and the
+        # stages that the run had not reached are made.
+        launched = len(self.calls())
+        again = good()
+        again['repair:typeset'] = [{'output/proof.tex': PROOF}]
+        self.assertEqual(self.run_paper(again, resume=True), 0)
+        self.assertEqual(self.kinds(launched), [('repair', 'typeset'), ('read', None), ('likeness', None),
+                                                ('likeness', None), *COMPARED, *COVERED, *PLACED])
+        self.assertEqual([event['status'] for event in self.events('end')], ['open_findings', 'complete'])
+        self.assertTrue((self.out / 'paper.pdf').is_file())
+        # The end of the run that wrote the manuscript is now the second one, so the passes over a finished
+        # manuscript take it up.
+        log = read_json(self.out / 'log.json')
+        self.assertIs(paper.written_end(log), log[-1])
+        self.assertEqual(self.run_paper(good(), only=True), 0)
+        with self.assertRaisesRegex(paper.Stop, 'There is nothing to resume'):
+            self.run_paper(good(), resume=True)
 
-    def test_a_manuscript_that_a_repair_after_a_reading_leaves_failing_ends_the_run_there_without_a_pdf(self):
+    def test_a_repair_session_that_keeps_every_part_is_accepted_and_the_problem_is_reported_with_its_reason(self):
+        # The cause of a problem can lie outside the parts, as in the bibliography, which the command supplies. The
+        # session then keeps the parts and says why. It is not sent back for that, and no further repair is asked
+        # for on the manuscript that was checked: the problem is reported with the reason. A session that changes a
+        # part returns the part alone, as the scripts of the other tests do.
+        script = good()
+        script['write:proof'] = [{'output/proof.tex': PROOF + '\\undefinedmacro\n'}]
+        script['repair:typeset'] = [{'@answers': 'kept'}]
+        self.assertEqual(self.run_paper(script), 2)
+        repair, = self.calls('repair')
+        self.assertIn('The command supplies the title and bibliography separately.', repair['prompt'])
+        for task in (paper.SECTION_KINDS['machine'], paper.WHOLE_KINDS['machine']):
+            self.assertNotIn('leave the parts unchanged', task)
+        self.assertIn('If you leave every part unchanged, write `output/response.json` to say why.', repair['prompt'])
+        self.assertNotIn('Also write `output/response.json`.', repair['prompt'])
+        findings = read_json(self.folder(repair) / 'findings.json')
+        event, = self.events('repair')
+        self.assertEqual((event['of'], event['changed'], [(a['finding'], a['action']) for a in event['response']]),
+                         ('typeset', [], [(number, 'kept') for number in range(1, len(findings) + 1)]))
+        end = self.events('end')[0]
+        self.assertEqual((end['status'], end['open'][0]['check'], end['open'][0]['after_repairs']),
+                         ('open_findings', paper.TYPESETTING, 1))
+        self.assertEqual(end['open'][0]['problems'],
+                         [f'{problem} (the editor left the parts unchanged: kept {number})'
+                          for number, problem in enumerate(findings, 1)])
+        self.assertEqual(self.part('proof'), PROOF + '\\undefinedmacro\n')
+        # A line that is too wide and that its session keeps stays in the paper, and the run goes on with it.
+        self.out = self.root / 'paper-wide'
+        script = good()
+        script['write:proof'] = [{'output/proof.tex': PROOF + '\\[ a = b \\] % wide\n'}]
+        script['repair:wide'] = [{'@answers': 'kept'}]
+        launched = len(self.calls())
+        self.assertEqual(self.run_paper(script), 2)
+        self.assertEqual([c['section'] for c in self.calls('repair')[1:]], ['wide-proof'])
+        prompt = self.calls('repair')[1]['prompt']
+        self.assertIn('If you leave every part unchanged, write `output/response.json` to say why.', prompt)
+        self.assertIn('Give an array with one object for each assigned finding in order. '
+                      'Number the findings from 1 within this assignment.', prompt)
+        self.assertNotIn('The command records each reason with its problem.', prompt)
+        self.assertNotIn('If no such change removes', prompt)
+        self.assertNotIn('A line that stays is printed as it is.', prompt)
+        end = self.events('end')[0]
+        self.assertEqual((end['status'], [(item['check'], item['after_repairs']) for item in end['open']]),
+                         ('open_findings', [(paper.WIDE, 1)]))
+        self.assertRegex(end['open'][0]['problems'][0], r'^paper\.tex, line \d+: TeX set a line 69pt wider than the text '
+                                                        r'block \(the editor left the parts unchanged: kept 1\)$')
+        self.assertTrue((self.out / 'paper.pdf').is_file())
+        self.assertFalse((self.out / 'typeset' / 'parts').exists())
+        self.assertEqual([kind for kind, _ in self.kinds(launched)].count('read'), 1)
+        # A session that changes no part and gives no reason for each finding is sent back, whether it wrote nothing
+        # or answered that it revised.
+        self.out = self.root / 'paper-claimed'
+        script['repair:wide-proof'] = [{}, {'@answers': 'revised'}]
+        with self.assertRaisesRegex(paper.Stop, r'No usable output for repair \(wide-proof\) after 2 attempts'):
+            self.run_paper(script)
+        first, second = self.calls('repair')[2:]
+        rejected = ('In the previous submission no part was changed and `output/response.json` did not match the '
+                    'required format (expected 1 response).')
+        self.assertIn(rejected, second['prompt'])
+        self.assertNotIn(rejected, first['prompt'])
+        self.assertEqual(rejected, self.events('check')[-1]['problems'][0])
+
+    def test_two_problems_with_one_text_are_each_reported_with_the_reason_given_for_it(self):
+        # TeX writes an error to its log and to the console, and the command reads both, so one error makes two
+        # problems with the same text. The session answers each under its number, and each keeps its own answer.
+        script = good()
+        script['write:proof'] = [{'output/proof.tex': PROOF + '\\loggedmacro\n'}]
+        script['repair:typeset'] = [{'@answers': 'kept'}]
+        self.assertEqual(self.run_paper(script), 2)
+        repair, = self.calls('repair')
+        findings = read_json(self.folder(repair) / 'findings.json')
+        self.assertEqual(len(findings), 3)
+        self.assertEqual(findings[1], findings[2])
+        end = self.events('end')[0]
+        self.assertEqual(end['open'][0]['problems'],
+                         [f'{problem} (the editor left the parts unchanged: kept {number})'
+                          for number, problem in enumerate(findings, 1)])
+
+    def test_a_repair_after_a_reading_that_leaves_the_manuscript_failing_is_put_back_and_the_run_goes_on(self):
         script = good()
         script['read'] = [{'output/reading.json': json.dumps(FOUND)}]
         # The repair of what the reader found writes a macro that TeX does not know, and the repairs of the
@@ -2086,15 +2265,78 @@ class RunTests(PaperCase):
         script['repair:typeset'] = [{'output/tools.tex': TOOLS.replace('Expand the right-hand side.',
                                                                        f'Expand. \\undefinedmacro % attempt {n}')}
                                     for n in range(9)]
-        self.assertEqual(self.run_paper(script), 2)
-        # The run ends inside the stage of the reading: no reading beside real papers and no comparison is made.
-        self.assertEqual(self.kinds(4), [('read', None), ('repair', 'reading')] + [('repair', 'typeset')] * paper.REPAIR_ROUNDS)
+        script['resolve'] = keeps(1)
+        self.assertEqual(self.run_paper(script), 0)
+        # The manuscript passed its checks before the repair, so the parts are put back as they stood then. The same
+        # text would go to the next reader, so the readings end, and the run goes on with the stages that follow.
+        self.assertEqual(self.kinds(4), [('read', None), ('repair', 'reading')] + [('repair', 'typeset')] * paper.REPAIR_ROUNDS
+                         + [('likeness', None)] * paper.LIKENESS_CLEAN + COMPARED + [('resolve', None)] + COVERED)
+        undone, = self.events('repair undone')
+        self.assertEqual((undone['parts'], undone['check']), (['tools'], paper.TYPESETTING))
+        self.assertIn('Undefined control sequence', ' '.join(undone['problems']))
+        self.assertEqual(self.part('tools'), TOOLS)
+        self.assertFalse((self.out / 'typeset' / 'parts').exists())
+        # What the reader found stays open with the reason, and goes to the session that resolves such findings.
+        given = read_json(self.folder(self.calls('resolve')[0]) / 'findings.json')['findings']
+        reason = given[0]['reported']['open_because']
+        self.assertTrue(reason.startswith(paper.FAILING), reason)
+        self.assertIn('Undefined control sequence', reason)
+        self.assertEqual({key: given[0]['reported'][key] for key in FOUND['findings'][0]}, FOUND['findings'][0])
         end = self.events('end')[0]
-        self.assertEqual((end['status'], [item['check'] for item in end['open']]),
-                         ('open_findings', [paper.TYPESETTING, paper.UNCOMPARED]))
-        self.assertEqual(read_json(self.out / 'state.json')['done'], {'reading': False})
-        # The manuscript was typeset before it was read. That PDF is gone: none stands beside a manuscript that fails.
-        self.assertFalse((self.out / 'paper.pdf').exists())
+        self.assertEqual((end['status'], end['open'], [(item['check'], item['reason']) for item in end['kept']]),
+                         ('complete', [], [(paper.READING, 'kept 1')]))
+        state = read_json(self.out / 'state.json')
+        self.assertEqual((set(state['done'].values()), state['rewritten']), ({True}, False))
+        self.assertTrue((self.out / 'paper.pdf').is_file())
+        self.assert_standard_comparisons()
+
+    def test_a_repair_after_a_comparison_that_leaves_the_manuscript_failing_is_put_back_and_the_difference_stays_open(self):
+        # A statement that differs from its element is repaired, and the repair writes a macro that TeX does not know.
+        differs = [dict(row) for row in SAME]
+        differs[2].update(verdict='differs', difference='The manuscript has k^2 + 2k = (k + 1)^2.')
+        script = good()
+        script['compare:tools'] = [{'output/comparison.json': json.dumps(differs[1:])}]
+        script['repair:comparison'] = [{'output/tools.tex': TOOLS.replace('k^2 + (2k + 1)', 'k^2 + (2k + 1) \\undefinedmacro'),
+                                        'output/response.json': answered('The term is restored.')}]
+        script['repair:typeset'] = [{'output/tools.tex': TOOLS.replace('k^2 + (2k + 1)', f'k^2 + (2k + 1) \\undefinedmacro % {n}')}
+                                    for n in range(9)]
+        self.assertEqual(self.run_paper(script), 2)
+        # The parts are put back. The manuscript is the text that was compared, so it keeps its verdicts, is not
+        # compared or read again, and the difference stays open with what became of its repair.
+        self.assertEqual(self.part('tools'), TOOLS)
+        self.assertEqual(([(c['kind'], c['section']) for c in self.calls('compare')], len(self.calls('read'))), (COMPARED, 1))
+        self.assertNotIn('the command requests a fresh reading of the manuscript', self.calls('repair')[0]['prompt'])
+        self.assertEqual([(e['parts'], e['check']) for e in self.events('repair undone')], [(['tools'], paper.TYPESETTING)])
+        end = self.events('end')[0]
+        self.assertEqual((end['status'], [(item['check'], item['after_repairs']) for item in end['open']]),
+                         ('open_findings', [(paper.COMPARISON, 1)]))
+        problem, = end['open'][0]['problems']
+        self.assertEqual((problem['label'], problem['difference']), ('lem:square', differs[2]['difference']))
+        self.assertTrue(problem['open_because'].startswith(paper.FAILING), problem['open_because'])
+        rows = read_json(self.out / 'correspondence.json')['statements']
+        self.assertEqual([row['comparison']['verdict'] for row in rows], ['same', 'same', 'differs'])
+        self.assertEqual(read_json(self.out / 'state.json')['rewritten'], False)
+        self.assertTrue((self.out / 'paper.pdf').is_file())
+
+    def test_a_repair_after_a_reading_beside_papers_that_leaves_the_manuscript_failing_is_put_back_as_well(self):
+        # A departure from the papers is repaired, and that repair leaves the abstract failing. The parts are put back,
+        # the next readings read the text as it was, and no reading of the manuscript by itself follows: no rewriting
+        # is left in it.
+        script = good()
+        script['likeness'] = [{'output/likeness.json': json.dumps(departed('The abstract says less than theirs.'))},
+                              {'output/likeness.json': json.dumps(LIKE)}]
+        script['repair:likeness'] = [{'output/abstract.tex': ABSTRACT + '\\undefinedmacro\n',
+                                      'output/response.json': answered('The abstract says more now.')}]
+        script['repair:typeset'] = [{'output/abstract.tex': ABSTRACT + f'\\undefinedmacro % {n}\n'}
+                                    for n in range(9)]
+        self.assertEqual(self.run_paper(script), 0)
+        self.assertEqual(self.kinds(4), [('read', None), ('likeness', None), ('repair', 'likeness')]
+                         + [('repair', 'typeset')] * paper.REPAIR_ROUNDS + [('likeness', None)] * paper.LIKENESS_CLEAN
+                         + COMPARED + COVERED)
+        self.assertEqual(self.part('abstract'), ABSTRACT)
+        self.assertEqual(len(self.events('repair undone')), 1)
+        end = self.events('end')[0]
+        self.assertEqual((end['status'], end['open']), ('complete', []))
 
     def test_the_reading_loop_is_bounded(self):
         script = good()
@@ -2207,7 +2449,7 @@ class RunTests(PaperCase):
         self.assertTrue((self.out / 'paper.pdf').is_file())
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open'][0]['problems'][0]['label']), ('open_findings', 'lem:square'))
-        # A manuscript whose machine checks stayed open was neither read nor compared, and is not typeset alone.
+        # Machine checks left open in the writing run also rule out a separate typesetting pass.
         self.out = self.root / 'paper-unread'
         script = good()
         script['write:tools'] = [{'output/tools.tex': TOOLS + 'This is Small.oddSum_succ.\n'}]
@@ -2217,12 +2459,37 @@ class RunTests(PaperCase):
         with patch('paper.shutil.which', return_value=None):
             self.assertEqual(self.run_paper(script, tex=None), 2)
         self.assertEqual(len(self.calls('read')), readings)
-        with self.assertRaisesRegex(paper.Stop, 'did not finish the readings and comparisons'):
+        with self.assertRaisesRegex(paper.Stop, r'--typeset-only requires the writing run in .* to end without '
+                                                r'leaving machine checks or typesetting open\.'):
             self.run_paper(script, only=True)
-        # --open-findings does not take the run up either: what it left open is no finding of a comparison.
-        with self.assertRaisesRegex(paper.Stop, r'failed machine checks or typesetting after repairs\. The '
-                                                r'readings and comparisons did not finish'):
+        with self.assertRaisesRegex(paper.Stop, r'The writing run in .* failed machine checks or typesetting\. '
+                                                r'--resume retries with the saved plan and materials\.'):
             self.run_paper(script, open_findings='all')
+
+    def test_typesetting_can_fail_on_resume_after_the_readings_and_comparisons_are_done(self):
+        # Stop after saving the completed stages but before recording the first end.
+        with patch('paper.shutil.which', return_value=None):
+            with patch.object(paper.Paper, 'finish', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.run_paper(good(), tex=None)
+        self.assertEqual(self.events('end'), [])
+        done = read_json(self.out / 'state.json')['done']
+        self.assertEqual(done, {name: True for name, _ in paper.STAGES})
+        failing = [sys.executable, '-c', 'print("! Emergency stop."); raise SystemExit(1)']
+        script = good()
+        script['repair:typeset'] = [{'@answers': 'kept'}]
+        with patch.object(paper, 'print', create=True) as shown:
+            self.assertEqual(self.run_paper(script, tex=failing, resume=True), 2)
+        self.assertEqual(read_json(self.out / 'state.json')['done'], done)
+        shown.assert_any_call('The writing run failed machine checks or typesetting. '
+                              '--resume retries with the saved plan and materials.')
+        with self.assertRaises(paper.Stop) as refused:
+            self.run_paper(script, open_findings='all')
+        self.assertEqual(str(refused.exception), f'The writing run in {self.out} failed machine checks or typesetting. '
+                         '--resume retries with the saved plan and materials.')
+        with self.assertRaises(paper.Stop) as refused:
+            self.run_paper(script, only=True)
+        self.assertEqual(str(refused.exception), f'--typeset-only requires the writing run in {self.out} to end '
+                         'without leaving machine checks or typesetting open.')
 
     def test_a_finished_manuscript_that_a_later_typesetting_leaves_failing_is_typeset_again(self):
         self.taken_up('complete', lambda: self.assertEqual(self.run_paper(good()), 0))
@@ -2235,16 +2502,23 @@ class RunTests(PaperCase):
         self.assertEqual(self.run_paper(script, tex=failing, only=True, gate=gate), 2)
         self.assertEqual([item['check'] for item in self.events('end')[-1]['open']], [paper.TYPESETTING, paper.UNCOMPARED])
         self.assertTrue(gate.acquire.called)
+        script['repair:typeset'] = [{'@answers': 'kept'}]
+        with patch.object(paper, 'print', create=True) as shown:
+            self.assertEqual(self.run_paper(script, tex=failing, only=True), 2)
+        shown.assert_any_call('A later pass failed on a finished manuscript. --typeset-only repeats the checks '
+                              'and typesetting with the saved plan and materials.')
         # The pass that left the manuscript failing only typeset it, and the log says so: typeset_only was tried.
         self.assertFalse(paper.typeset_untried(read_json(self.out / 'log.json')))
-        # The run that wrote the manuscript had finished its readings and its comparisons, so the manuscript is kept:
-        # --resume and --open-findings refuse the folder and name --typeset-only, which typesets it again.
-        with self.assertRaisesRegex(paper.Stop, r'A later pass failed machine checks or typesetting after '
-                                                r'repairs\. Retry with --typeset-only'):
+        # The failure was in a later pass. Even listing open findings has to wait for successful typesetting.
+        retry = r'--typeset-only repeats the checks and typesetting with the saved plan and materials\.'
+        with self.assertRaisesRegex(paper.Stop, r'A later pass failed machine checks or typesetting after repairs\. ' + retry):
             self.run_paper(script, resume=True)
         with self.assertRaisesRegex(paper.Stop, r'A later pass on the finished manuscript in .* failed machine '
-                                                r'checks or typesetting after repairs\. Retry with --typeset-only'):
+                                                r'checks or typesetting after repairs\. ' + retry) as refused:
             self.run_paper(script, open_findings='all')
+        with self.assertRaises(paper.Stop) as preview:
+            paper.act_on_open(self.read_from, self.out, tex=TEX, dry=True)
+        self.assertEqual(str(preview.exception), str(refused.exception))
         self.assertEqual(self.run_paper(script, only=True), 2)
         self.assertEqual([item['check'] for item in self.events('end')[-1]['open']], [paper.UNCOMPARED])
         self.assertTrue((self.out / 'paper.pdf').is_file())
@@ -3235,6 +3509,33 @@ class SideBySideTests(PaperCase):
         self.assertTrue((self.out / 'paper.pdf').is_file())
         self.assertFalse((self.out / 'typeset' / 'parts').exists())
 
+    def test_a_run_stopped_after_a_repair_of_what_a_reader_found_still_puts_the_parts_back_when_it_is_continued(self):
+        script = good()
+        script['read'] = [{'output/reading.json': json.dumps(FOUND)}]
+        broken = TOOLS.replace('Expand the right-hand side.', 'Expand. \\undefinedmacro')
+        # The repair of what the reader found writes a macro that TeX does not know, and the session that is to repair
+        # the typesetting leaves nothing, twice: the run stops with the part as the first repair left it. The parts as
+        # they stood before that repair are files of the run.
+        script['repair:reading'] = [{'output/tools.tex': broken, 'output/response.json': answered('The expansion is written out.')}]
+        script['repair:typeset'] = [{}]
+        self.stop(script)
+        self.assertEqual(self.part('tools'), broken)
+        self.assertEqual((self.out / 'typeset' / 'parts' / 'tools.tex').read_text(encoding='utf-8'), TOOLS)
+        # The continued run repairs the typesetting up to its bound, and the macro stays. The part is then put back as
+        # it stood before the repair of what the reader found, as in a run that was not stopped, and the stage of the
+        # reading is made again from its start, on the text as it was.
+        again = good()
+        again['repair:typeset'] = [{'output/tools.tex': broken + f'% attempt {n}\n'} for n in range(9)]
+        launched = len(self.calls())
+        self.assertEqual(self.run_paper(again, resume=True), 0)
+        self.assertEqual(self.kinds(launched), [('repair', 'typeset')] * paper.REPAIR_ROUNDS
+                         + [('read', None), ('likeness', None), ('likeness', None), *COMPARED, *COVERED])
+        self.assertEqual([e['parts'] for e in self.events('repair undone')], [['tools']])
+        self.assertEqual(self.part('tools'), TOOLS)
+        self.assertFalse((self.out / 'typeset' / 'parts').exists())
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open']), ('complete', []))
+
     def test_a_run_stopped_in_the_first_reading_is_continued_with_that_reading_and_with_no_failure_of_an_earlier_settling(self):
         script = good()
         script['read'] = [{}]
@@ -3698,6 +3999,13 @@ class OpenFindingsTests(PaperCase):
         # Typesetting later keeps what is open after this pass, and not what the run itself had left.
         self.assertEqual(self.run_paper(good(), only=True), 2)
         self.assertEqual(self.events('end')[-1]['open'], end['open'])
+
+    def test_only_the_selected_statement_is_compared_if_this_pass_leaves_the_parts_unchanged(self):
+        script = self.changed_while_typesetting_later()
+        self.assertEqual(self.run_paper(script, open_findings='1'), 2)
+        self.assertEqual(self.events('comparison')[-1]['statements'], [LABELS[0]])
+        rows = read_json(self.out / 'correspondence.json')['statements']
+        self.assertEqual([row['comparison']['verdict'] for row in rows], ['same', 'not compared', 'not compared'])
 
     def test_a_statement_without_a_verdict_is_compared_and_one_that_differs_then_says_that_no_repair_followed(self):
         # A run without TeX, and a typesetting later whose repair of the LaTeX changes a lemma: the run then leaves
@@ -4711,8 +5019,12 @@ class FromDraftTests(PaperCase):
         self.assertEqual(read_json(writer / 'plan.json')['citations'], CITATIONS)
         self.assertIn('State `Small.sq_step` as lemma `lem:square`. Give the proof immediately afterwards.', brief)
         self.assertIn('## Applying a general theorem from the literature', brief)
+        self.assertIn('The section "Results from the literature" in `paper-method.md` explains how to assess '
+                      'these proposals.', brief)
+        self.assertNotIn('Check each proposed application', brief)
+        self.assertNotIn('prove the result from the records', brief)
         method = (writer / 'paper-method.md').read_text(encoding='utf-8')
-        self.assertIn('request searches for sources', method)
+        self.assertIn('## Requests for sources in a draft', method)
         self.assertIn('show how the particular result follows', method)
         self.assertIn('- lemma `lem:square`, which states `Small.sq_step`. Proposed source: '
                       '`\\cite[Book II, Proposition 4]{euclid}`.', brief)
@@ -4722,7 +5034,7 @@ class FromDraftTests(PaperCase):
         # The correspondence file names the theorem at the statement and lists the element.
         correspondence = read_json(self.out / 'correspondence.json')
         row = next(row for row in correspondence['statements'] if row['label'] == 'lem:square')
-        self.assertEqual(row['instance_of'], {'key': 'euclid', 'where': 'Book II, Proposition 4'})
+        self.assertEqual(row['instance_of'], {'key': 'euclid', 'where': 'Book II, Proposition 4', 'key_cited': True})
         self.assertEqual(correspondence['instances'], [{'element': 'Small.sq_step', 'key': 'euclid',
                                                         'where': 'Book II, Proposition 4'}])
         self.assertNotIn('instance_of', correspondence['statements'][0])

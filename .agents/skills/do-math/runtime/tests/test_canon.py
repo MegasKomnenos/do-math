@@ -6,6 +6,7 @@ the present behaviour of the code. Pure functions are tested on hand-written inp
 folder. What needs a compiled canon runs on the shared small instance, through a real broker with the
 stand-in compiler of tests/canon_lean.py.
 """
+from contextlib import contextmanager
 import copy
 import hashlib
 import json
@@ -22,19 +23,21 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import canon_tool
+import lean_broker
 from canon import (Canon, CanonError, add_imports, apply_lean, apply_rearrangement, apply_written,
-                   beyond_allowed, build_outcome, candidate_records, check_applied, copy_canon, copy_tree,
-                   name_forms, retired_text, token_difference,
+                   beyond_allowed, bibliography_entry, bibliography_lock, build_outcome, candidate_records,
+                   check_applied, confirmed_pairs, copy_canon, copy_tree, entry_hash,
+                   name_forms, retired_text, standing_pairs, statement_relations, token_difference,
                    declaration_text, drop_modules, empty_index, extraction_source, header_scan, history_entry,
-                   library_modules, load_change, merge_bibliography, module_file, name_parts, name_path, supporting_files,
+                   library_modules, load_change, merge_bibliography, module_file, name_parts, name_path,
                    parse_approach, parse_record, parse_rows, path_name, path_part, read_approaches,
-                   read_record, record_file, remove_derived, replace_span, required_pairs, sha256_text,
-                   split_review, statement_differences, sync_tree, tree_hash, update_index, with_importers,
-                   with_review)
+                   read_record, record_file, remove_derived, replace_bibliography_entry, replace_span,
+                   required_pairs, sha256_text, split_review, statement_differences, supporting_files, sync_tree,
+                   tree_hash, update_index, with_importers, with_review)
 from check import Invalid, check_session, prepared_candidate
 from lean_broker import Paths, job_record
 from runtime_support import process_identity, read_json, remove_file, remove_tree, write_json
-from support import PASS, InstanceCase, module_text, record_text
+from support import PASS, InstanceCase, module_text, record_text, theorem
 
 
 def write(path, text):
@@ -615,13 +618,19 @@ class LoadChangeTests(TempCase):
         folder.mkdir()
         write_json(folder / 'change.json', {'title': 'A remark', 'description': 'Nothing but its manifest.'})
         change = load_change(folder)
-        for key in ('replace', 'questions', 'resolutions', 'retire', 'replace_bibliography', 'modules', 'records',
-                    'approaches', 'understanding'):
+        for key in ('replace', 'questions', 'resolutions', 'retire', 'modules', 'records', 'approaches', 'understanding'):
             self.assertEqual(change[key], [], key)
 
     def test_imports_of_a_replacement_are_optional(self):
         change = load_change(self.candidate(replace=[{'declaration': 'Small.root', 'file': 'replace/root.lean'}]))
         self.assertEqual(change['replace'][0]['imports'], [])
+
+    def test_the_file_of_a_replacement_is_optional(self):
+        folder = self.candidate(replace=[{'declaration': 'Small.root'}])
+        (folder / 'records/Small/root.md').unlink()
+        change = load_change(folder)
+        self.assertEqual(change['replace'], [{'declaration': 'Small.root', 'imports': []}])
+        self.assertNotIn('Small/root.md', change['records'])
 
     def test_manifest_refusals(self):
         replacement = {'declaration': 'Small.root', 'file': 'replace/root.lean'}
@@ -634,16 +643,18 @@ class LoadChangeTests(TempCase):
             'missing description': ({'description': ...}, 'nonempty "description"'),
             'blank description': ({'description': '\n'}, 'nonempty "description"'),
             'replace that is no array': ({'replace': replacement}, '"replace" is an array'),
-            'replacement that is no object': ({'replace': ['Small.root']}, 'a replacement has "declaration", "file"'),
+            'replacement that is no object': ({'replace': ['Small.root']},
+                                              'a replacement has "declaration" and optionally "file" and "imports"'),
             'replacement with an unknown key': ({'replace': [{**replacement, 'reason': 'shorter'}]},
-                                                'a replacement has "declaration", "file"'),
+                                                'a replacement has "declaration" and optionally "file" and "imports"'),
             'replacement without a declaration': ({'replace': [{'file': 'replace/root.lean'}]},
                                                   'a replacement needs "declaration"'),
             'repeated declaration': ({'replace': [replacement, dict(replacement)]},
                                      '"replace" lists Small.root twice'),
             'declaration that is no name': ({'replace': [{**replacement, 'declaration': 'Small..root'}]},
                                             'not a declaration name'),
-            'replacement without a file': ({'replace': [{'declaration': 'Small.root'}]}, 'nonempty relative path'),
+            'replacement whose file is no path': ({'replace': [{'declaration': 'Small.root', 'file': None}]},
+                                                  'nonempty relative path'),
             'replacement file that does not exist': ({'replace': [{**replacement, 'file': 'replace/absent.lean'}]},
                                                      'replace/absent.lean is not a file inside the folder'),
             'absolute replacement file': ({'replace': [{**replacement, 'file': '/replace/root.lean'}]},
@@ -669,14 +680,6 @@ class LoadChangeTests(TempCase):
             'retired declaration that is no text': ({'retire': [{**retirement, 'alternative': 7}]},
                                                     'of a retirement are nonempty text'),
             'retirement with a blank reason': ({'retire': [{**retirement, 'reason': ' '}]}, 'of a retirement are nonempty text'),
-            'bibliography keys that are no array': ({'replace_bibliography': 'knuth1997'},
-                                                    '"replace_bibliography" is an array of bibliography keys'),
-            'bibliography key that is no text': ({'replace_bibliography': [7]},
-                                                 '"replace_bibliography" is an array of bibliography keys'),
-            'blank bibliography key': ({'replace_bibliography': [' ']},
-                                       '"replace_bibliography" is an array of bibliography keys'),
-            'repeated bibliography key': ({'replace_bibliography': ['knuth1997', 'Knuth1997']},
-                                          '"replace_bibliography" lists a key twice'),
         }
         write(self.root / 'outside.lean', INFORMAL)  # so that leaving the folder is the only fault of that case
         for label, (change, message) in cases.items():
@@ -762,6 +765,69 @@ class LoadChangeTests(TempCase):
                           ('same', 'Small.«dotted.name»', 'Small.root')])
         self.assertEqual(required_pairs({}), [])
 
+    def test_the_pairs_lean_confirmed_and_those_the_build_of_a_candidate_asks_about_again(self):
+        # The index holds Lean's answers under the kind and the two names. The pairs Lean confirmed are those
+        # between two of its entries that hold True, and the build of a candidate asks again about each of them
+        # that has a declaration in a module it extracts again or removes.
+        index = index_of(entry('Small.first'), entry('Small.second'), entry('Small.third'), entry('Small.«a|b»'))
+        for name, module in (('Small.first', 'Small.A'), ('Small.second', 'Small.B'), ('Small.third', 'Small.C'),
+                             ('Small.«a|b»', 'Small.C')):
+            index['entries'][name]['module'] = module
+        index['pairs'] = {'same|Small.first|Small.second': True, 'negation|Small.third|Small.first': True,
+                          # Lean denied this one, and the next names a declaration the index no longer has.
+                          'same|Small.third|Small.second': False, 'same|Small.retired|Small.first': True,
+                          # A name can hold the character that joins the key.
+                          'same|Small.«a|b»|Small.second': True}
+        first, third, quoted = (('same', 'Small.first', 'Small.second'), ('negation', 'Small.third', 'Small.first'),
+                                ('same', 'Small.«a|b»', 'Small.second'))
+        self.assertEqual(confirmed_pairs(index), [first, third, quoted])
+        self.assertEqual(standing_pairs(index, ['Small.A']), [first, third])
+        self.assertEqual(standing_pairs(index, ['Small.B', 'Small.New']), [first, quoted])
+        self.assertEqual(standing_pairs(index, ['Small.C']), [third, quoted])
+        self.assertEqual(standing_pairs(index, ['Small.New']), [])
+        self.assertEqual(standing_pairs(index, []), [])
+        self.assertEqual(confirmed_pairs(empty_index()), [])
+
+    def test_standing_pairs_use_index_names_for_imports_and_quoted_names_in_lean(self):
+        a, b = 'Small.alt/-✝-/', 'Small.T✝'
+        index = index_of(entry(a), entry(b))
+        index['entries'][a]['module'] = 'Small.Other'
+        index['pairs'] = {f'negation|{a}|{b}': True}
+        lean = self.root / 'lean'
+        for module in ('M', 'Other'):
+            write(lean / 'Small' / (module + '.lean'), 'module\n')
+        with patch('lean_broker.build', return_value={'build': 'b'}):
+            canon_tool.start_build(self.root, lean, 'Small', 'test', 64, ['Small.M'], [], index=index,
+                                   standing=standing_pairs(index, ['Small.M']))
+        source = (lean / 'DoMathExtract.lean').read_text(encoding='utf-8')
+        self.assertIn('import Small.Other\n', source)
+        self.assertIn('("negation", `Small.«alt/-✝-/», `Small.«T✝»)', source)
+        answers = {f'negation|{a}|{b}': False}
+        self.assertEqual(statement_relations(index, index, b, answers),
+                         [{'claim': 'refutes', 'declaration': a, 'target': b, 'confirmed': False}])
+
+    def test_the_claims_of_a_reported_declaration_carry_lean_s_answer_for_the_library_with_the_change(self):
+        # `Small.alt` proves the root and `Small.other` refutes `Small.alt`; Lean confirmed both for the canon.
+        # `Small.gone` proved `Small.alt` too, and the change retires it. Only fresh answers for surviving
+        # pairs count, even when the merged index still holds the old answer.
+        old = index_of(entry('Small.alt'), entry('Small.root'), entry('Small.other'), entry('Small.gone'),
+                       entry('Small.apart'))
+        old['pairs'] = {'same|Small.alt|Small.root': True, 'negation|Small.other|Small.alt': True,
+                        'same|Small.gone|Small.alt': True, 'same|Small.apart|Small.root': True,
+                        'same|Small.other|Small.root': False}
+        new = index_of(entry('Small.alt'), entry('Small.root'), entry('Small.other'), entry('Small.apart'))
+        proves = {'claim': 'proves', 'declaration': 'Small.alt', 'target': 'Small.root'}
+        refutes = {'claim': 'refutes', 'declaration': 'Small.other', 'target': 'Small.alt'}
+        answers = {**old['pairs'], 'negation|Small.other|Small.alt': False}
+        new['pairs'] = answers.copy()
+        self.assertEqual(statement_relations(old, new, 'Small.alt', answers),
+                         [{**proves, 'confirmed': True}, {**refutes, 'confirmed': False}])
+        del answers['same|Small.alt|Small.root']
+        for name in ('Small.alt', 'Small.other'):
+            self.assertEqual(statement_relations(old, new, name, answers), [{**refutes, 'confirmed': False}])
+        self.assertEqual(statement_relations(old, new, 'Small.alt', {}), [])
+        self.assertEqual(statement_relations(old, new, 'Small.lone', answers), [])
+
 
 # --------------------------------------------------------------------------------------- applying the Lean part
 
@@ -820,8 +886,10 @@ class ApplyLeanTests(TempCase):
             write(folder / 'lean' / relative, text)
         entries = []
         for number, (name, text) in enumerate((replace or {}).items()):
-            write(folder / f'replace/{number}.lean', text + '\n')
-            entries.append({'declaration': name, 'file': f'replace/{number}.lean', 'imports': (imports or {}).get(name, [])})
+            entries.append({'declaration': name, 'imports': (imports or {}).get(name, [])})
+            if text is not None:  # None: a replacement that names no file
+                write(folder / f'replace/{number}.lean', text + '\n')
+                entries[-1]['file'] = f'replace/{number}.lean'
         write_json(folder / 'change.json', {'title': 'A change', 'description': 'What it does.', 'replace': entries})
         return folder, load_change(folder)
 
@@ -889,6 +957,41 @@ class ApplyLeanTests(TempCase):
         folder, change = self.candidate(replace={'Small.second': SECOND})
         self.assertEqual(apply_lean(self.lean, folder, change, self.index), ['Small.Lib'])
         self.assertEqual(self.file.read_bytes(), before)
+
+    def test_a_replacement_that_names_no_file_keeps_the_declaration_and_is_held_to_its_base_like_any_other(self):
+        # The candidate names no file for `second` and keeps its Lean text. The file keeps its bytes,
+        # as where a candidate copies the declaration out of the canon (the test above), and the module is named
+        # among those the candidate replaces in, so it is compiled with the candidate.
+        self.file.write_bytes(LIB.replace('\n', '\r\n').encode('utf-8'))
+        before = self.file.read_bytes()
+        bases = {'Small.second': self.index['entries']['Small.second']['source_sha']}
+        folder, change = self.candidate(replace={'Small.second': None, 'Small.third': NEW_THIRD})
+        self.assertFalse((folder / 'replace/0.lean').exists())
+        self.assertEqual(apply_lean(self.lean, folder, change, self.index, bases), ['Small.Lib'])
+        self.assertEqual(self.text(), LIB.replace(THIRD, NEW_THIRD))
+        write(self.file, before.decode('utf-8'))
+        folder, change = self.candidate(replace={'Small.second': None})
+        self.assertEqual(apply_lean(self.lean, folder, change, self.index, bases), ['Small.Lib'])
+        self.assertEqual(self.file.read_bytes(), before)
+        # Its imports are added as those of any replacement are.
+        folder, change = self.candidate(replace={'Small.second': None}, imports={'Small.second': ['Small.Step']})
+        apply_lean(self.lean, folder, change, self.index, bases)
+        self.assertEqual(self.text(), LIB.replace('public import Small.Defs\n',
+                                                  'public import Small.Defs\npublic import Small.Step\n'))
+        # Another publication gave `second` another Lean proof after the candidate was prepared: the declaration
+        # that the candidate meant to keep is no longer the one the canon holds, and it is refused as a
+        # replacement with a file is.
+        published = LIB.replace(SECOND, NEW_SECOND)
+        write(self.file, published)
+        current = source_index(published, {'Small.first': FIRST, 'Small.second': NEW_SECOND, 'Small.third': THIRD})
+        folder, change = self.candidate(replace={'Small.second': None})
+        with self.assertRaisesRegex(CanonError, r'Another publication replaced the proof of Small\.second'):
+            apply_lean(self.lean, folder, change, current, bases)
+        self.assertEqual(self.text(), published)
+        # And a name the canon does not have is refused as well.
+        folder, change = self.candidate(replace={'Small.fourth': None})
+        with self.assertRaisesRegex(CanonError, r'Small\.fourth is missing from the canon'):
+            apply_lean(self.lean, folder, change, self.index)
 
     def test_a_stale_index_is_a_conflict(self):
         # The file was changed without the index: the text at the recorded span is not the recorded one.
@@ -1674,7 +1777,7 @@ class StatementDifferenceTests(unittest.TestCase):
 
     def test_a_changed_statement_of_the_root(self):
         self.now['entries']['S.root']['statement_hash'] = 'restated'
-        self.assertEqual(self.differences(), ['the statement of S.root differs from the one in the first commit'])
+        self.assertEqual(self.differences(), ['the statement hash of S.root differs from the one in the first commit'])
 
     def test_a_changed_definition_under_the_statement(self):
         for name in ('S.object', 'S.base', 'S.shape'):  # named by the statement, by a body, by a type
@@ -1686,7 +1789,7 @@ class StatementDifferenceTests(unittest.TestCase):
 
     def test_a_changed_statement_of_a_theorem_that_a_definition_names(self):
         self.now['entries']['S.exists']['statement_hash'] = 'restated'
-        self.assertEqual(self.differences(), ['the statement of S.exists differs from the one in the first commit'])
+        self.assertEqual(self.differences(), ['the statement hash of S.exists differs from the one in the first commit'])
 
     def test_a_declaration_under_the_statement_that_is_in_one_canon_only(self):
         del self.now['entries']['S.base']
@@ -1698,6 +1801,8 @@ class StatementDifferenceTests(unittest.TestCase):
         self.assertEqual(self.differences(),
                          ['S.instance is part of the statement or its dependencies but is '
                           'missing from the first commit'])
+        self.assertEqual(statement_differences(self.first, self.now, 'S.root', earlier=None),
+                         ['S.instance is part of the statement or its dependencies but is missing from the earlier library'])
 
     def test_a_changed_kind(self):
         self.now['entries']['S.base']['kind'] = 'opaque'
@@ -1759,29 +1864,132 @@ class CheckAppliedTests(unittest.TestCase):
 
     def test_a_clean_candidate(self):
         self.assertEqual(self.check(), {'added': ['Small.step'], 'replaced': ['Small.root'],
-                                        'records': ['Small.root', 'Small.step'], 'errors': [], 'retired': []})
+                                        'records': ['Small.root', 'Small.step'], 'errors': [],
+                                        'statement_reports': [], 'retired': []})
 
     def test_a_candidate_that_changes_nothing(self):
         self.assertEqual(check_applied(self.old, self.old, {'replace': [], 'retire': []}, {}, lambda name: True, ALLOWED),
-                         {'added': [], 'replaced': [], 'records': [], 'errors': [], 'retired': []})
+                         {'added': [], 'replaced': [], 'records': [], 'errors': [], 'statement_reports': [],
+                          'retired': []})
 
-    def test_a_statement_changed_in_place(self):
-        self.new['entries']['Small.root']['statement_hash'] = 'another statement'
-        self.refused('the statement of Small.root changed in place; a different statement enters under a new name')
+    def test_a_statement_hash_changed_with_the_text_of_a_replacement(self):
+        self.old['entries']['Small.root']['match_hash'] = self.new['entries']['Small.root']['match_hash'] = '0-7'
+        self.new['entries']['Small.root'].update(statement_hash='another statement',
+                                                 statement='Small.root : restated')
+        result = self.check()
+        self.assertEqual(result['statement_reports'], [])
+        error, = result['errors']
+        self.assertEqual(error, (
+            'Small.root (theorem): the text of the declaration is changed, and its statement hash is '
+            'statement-of-Small.root in the canon and another statement with this change. It stands in Small.M. '
+            'The hash that leaves binder names out (match_hash) is the same in both. Statement as printed in the '
+            'canon: `Small.root : statement`. Statement as printed with this change: `Small.root : restated`. '
+            'A declaration keeps its statement under its name, binder names included, since the statement hash '
+            'is taken with them. A different statement enters under a new name.'))
+        # The term itself differs.
+        self.new['entries']['Small.root']['match_hash'] = '0-8'
+        self.refused(r'The hash that leaves binder names out \(match_hash\) differs as well\.')
 
-    def test_a_statement_changed_in_place_without_a_replacement(self):
+    def test_a_statement_hash_changed_with_a_text_the_candidate_does_not_replace(self):
         self.new['entries']['Small.oddSum'].update(statement_hash='another statement', source_sha='edited')
-        self.refused('the statement of Small.oddSum changed in place')
+        self.refused(r'Small\.oddSum \(def\): the text of the declaration is changed, and its statement hash is '
+                     r'statement-of-Small\.oddSum in the canon and another statement with this change\. .* The hash '
+                     r'that leaves binder names out \(match_hash\) is not recorded: the index keeps this hash for '
+                     r'theorems only\. Lean prints the statement the same way in both: `Small\.oddSum : statement`\. '
+                     r'A declaration keeps its statement under its name')
 
-    def test_a_statement_that_elaborates_differently_although_its_text_is_unchanged(self):
+    def reported(self, name, **more):
+        """The report of the one declaration whose unchanged text has another statement hash after the change."""
+        before, after = self.old['entries'][name], self.new['entries'][name]
+        return {'declaration': name, 'kind': after['kind'], 'module_before': before['module'],
+                'module_after': after['module'], 'source_text': 'unchanged',
+                'statement_before': before['statement'], 'statement_after': after['statement'],
+                'statement_hash_before': before['statement_hash'], 'statement_hash_after': after['statement_hash'],
+                **more}
+
+    def test_a_statement_hash_that_changes_although_the_text_is_unchanged_is_reported(self):
         # The candidate did not touch the declaration. Something it brought into the scope of the declaration's
-        # module made Lean read the same text otherwise, which shows when that module is extracted again.
-        self.new['entries']['Small.oddSum']['statement_hash'] = 'another statement'
-        self.refused('the statement of Small.oddSum elaborates differently with this change although its text is unchanged')
+        # module made Lean read the same text otherwise, or name a binder otherwise, which shows when that module
+        # is extracted again. The candidate is not refused for it.
+        self.old['entries']['Small.lemma'] = entry('Small.lemma')
+        self.add(entry('Small.lemma'))
+        self.existing['Small.lemma'] = parse_record(STEP_RECORD)
+        for name, hashes, said in (
+                ('Small.lemma', ('0-7', '0-7'), 'same'), ('Small.lemma', ('0-7', '0-8'), 'different'),
+                ('Small.lemma', (None, '0-8'), "not recorded: the canon's index entry has none"),
+                ('Small.oddSum', (None, None), 'not recorded: the index keeps this hash for theorems only')):
+            with self.subTest(name=name, said=said):
+                old, new = copy.deepcopy(self.old), copy.deepcopy(self.new)
+                for index, value in zip((self.old, self.new), hashes):
+                    if value:
+                        index['entries'][name]['match_hash'] = value
+                self.new['entries'][name]['statement_hash'] = 'another statement'
+                result = self.check()
+                self.assertEqual(result['errors'], [])
+                self.assertEqual(result['statement_reports'], [self.reported(name, match_hash=said)])
+                self.assertEqual(result['added'], ['Small.step'])
+                self.old, self.new = old, new
+
+    def test_a_reported_declaration_is_still_checked_for_what_its_proof_and_its_body_name(self):
+        # A theorem the candidate does not replace, of which Lean made another proof as well.
+        self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root'], axioms=['sorryAx'])
+        self.add(entry('Small.user', uses=['Small.root', 'Small.step'], axioms=['sorryAx']))
+        self.new['entries']['Small.user']['statement_hash'] = 'another statement'
+        result = self.check()
+        self.assertEqual([report['declaration'] for report in result['statement_reports']], ['Small.user'])
+        error, = result['errors']
+        self.assertRegex(error, r'The source of Small\.user is unchanged\. Lean now reports different dependencies')
+        # A definition whose body names another declaration now.
+        self.new['entries']['Small.user']['uses'] = ['Small.root']
+        self.new['entries']['Small.oddSum'].update(statement_hash='another statement', uses=['Small.step'])
+        result = self.check()
+        self.assertEqual([report['declaration'] for report in result['statement_reports']],
+                         ['Small.oddSum', 'Small.user'])
+        error, = result['errors']
+        self.assertRegex(error, r'The dependencies of the definition Small\.oddSum changed\. '
+                                r'Dependencies added — Small\.step\.')
+
+    def test_a_statement_hash_under_the_root_s_statement_stays_fixed(self):
+        # The root and what its statement rests on, here the definition its statement names.
+        self.old['entries']['Small.lemma'] = entry('Small.lemma', statement_uses=['Small.oddSum'])
+        self.add(entry('Small.lemma', statement_uses=['Small.oddSum']))
+        self.existing['Small.lemma'] = parse_record(STEP_RECORD)
+        self.change['replace'] = []
+        self.new['entries']['Small.root'] = copy.deepcopy(self.old['entries']['Small.root'])
+        self.add(entry('Small.step', uses=['Small.root'], statement_uses=['Small.oddSum']))
+
+        def check(name):
+            self.new['entries'][name]['statement_hash'] = 'another statement'
+            for item in self.new['entries'].values():
+                if item['name'] == 'Small.step':
+                    item.update(module='Small.New', file='Small/New.lean')
+            return check_applied(self.old, self.new, self.change, self.records, lambda name: self.existing.get(name),
+                                 ALLOWED, root='Small.root')
+
+        self.records = {'Small/step': parse_record(STEP_RECORD)}
+        for name, why in (('Small.root', r'Small\.root is the root\.'),
+                          ('Small.oddSum', r'The statement of the root Small\.root rests on Small\.oddSum\.')):
+            with self.subTest(name):
+                saved = copy.deepcopy(self.new)
+                result = check(name)
+                self.assertEqual(result['statement_reports'], [])
+                error, = result['errors']
+                self.assertRegex(error, rf'^{re.escape(name)} \((theorem|def)\): the text of the declaration is '
+                                        r'unchanged, and its statement hash is ')
+                self.assertRegex(error, r'statement`\. ' + why + ' The instance keeps the root as it was posed, and the comparisons '
+                                        'that guard it are made by this hash, so the statement hash of the root '
+                                        'and of every declaration its statement rests on has to stay the one the '
+                                        r'canon holds\.$')
+                self.new = saved
+        # A theorem that only shares a definition with the root is reported like any other.
+        result = check('Small.lemma')
+        self.assertEqual(result['errors'], [])
+        self.assertEqual([report['declaration'] for report in result['statement_reports']], ['Small.lemma'])
 
     def test_a_changed_kind(self):
         self.new['entries']['Small.oddSum']['kind'] = 'opaque'
-        self.refused('the statement of Small.oddSum changed in place')
+        self.refused(r'^Small\.oddSum is declared as def in the canon and as opaque with this change\. '
+                     r'A declaration keeps its kind under its name\.$')
 
     def test_a_source_changed_without_a_replacement(self):
         self.new['entries']['Small.oddSum']['source_sha'] = 'edited'
@@ -1793,7 +2001,12 @@ class CheckAppliedTests(unittest.TestCase):
         self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root'], axioms=['sorryAx'])
         self.add(entry('Small.user', uses=['Small.root', 'Small.step'], axioms=['sorryAx']))
         self.refused(r'The source of Small\.user is unchanged\. Lean now reports different dependencies or '
-                     r'a different completion status for its proof\.')
+                     r'a different completion status for its proof\. Dependencies added — Small\.step\. '
+                     r'An added import can change what a tactic finds\.')
+        # Its proof left open, with the same dependencies.
+        self.new['entries']['Small.user'].update(uses=['Small.root'], lean_proof='sorry')
+        self.refused(r'completion status for its proof\. Lean proof in the canon — complete\. With this change — '
+                     r'open, with sorry\. An added import')
 
     def test_a_proof_proved_in_lean_from_the_allowed_axioms_gives_way_only_to_another_such_proof(self):
         # The root is proved in Lean from the allowed axioms, and the candidate puts a written proof in its place.
@@ -1948,7 +2161,10 @@ class CheckAppliedTests(unittest.TestCase):
         self.add(entry('Small.value', 'def', uses=['Small.root']))
         self.assertEqual(self.check(organizer=True)['errors'], [])
         self.new['entries']['Small.value']['uses'] = ['Small.step']
-        self.refused('dependencies of the definition Small.value changed', organizer=True)
+        self.refused(r'The dependencies of the definition Small\.value changed\. Dependencies added — Small\.step\. '
+                     r'Dependencies removed — Small\.root\. Check which lemma or instance Lean selected after the '
+                     r'change to the imports\. The body of a definition is part of every statement built on it, so '
+                     r'the definition has to keep the dependencies it has in the canon\.$', organizer=True)
 
     def test_an_added_definition_that_is_complete(self):
         self.add(entry('Small.total', 'def'))
@@ -1966,6 +2182,22 @@ class CheckAppliedTests(unittest.TestCase):
         self.refused('Small.step: Lean did not confirm that its statement is the statement of Small.root')
         self.new['pairs'] = {'negation|Small.step|Small.root': True, 'same|Small.root|Small.step': True}
         self.refused('Small.step: Lean did not confirm that its statement is the statement of Small.root')
+
+    def test_a_reported_pair_is_checked_when_the_candidate_carries_the_claim(self):
+        self.old['entries']['Small.alt'] = entry('Small.alt')
+        self.add(entry('Small.alt'))
+        self.new['entries']['Small.alt']['statement_hash'] = 'another hash'
+        self.existing['Small.alt'] = parse_record(record_text('Another proof.', proves='Small.root'))
+        key = 'same|Small.alt|Small.root'
+        self.old['pairs'][key] = True
+        self.new['pairs'][key] = False
+        self.assertEqual(self.check()['errors'], [])
+        self.records['Small/alt'] = self.existing['Small.alt']
+        checked = self.check()
+        self.assertEqual(checked['errors'],
+                         ['Small.alt: Lean did not confirm that its statement is the statement of Small.root'])
+        report, = checked['statement_reports']
+        self.assertEqual(report['declaration'], 'Small.alt')
 
     def test_proves_that_lean_confirmed(self):
         self.records['Small/step'] = parse_record(record_text('Another proof.', proves='Small.root'))
@@ -2040,7 +2272,7 @@ class CheckAppliedTests(unittest.TestCase):
         self.add(entry('Small.agree', uses=['Small.step'], axioms=['propext', 'Quot.sound']))
         self.records = {'Small/agree': parse_record(STEP_RECORD)}
         self.assertEqual(self.check(organizer=True), {'added': ['Small.agree'], 'replaced': [], 'records': ['Small.agree'],
-                                                      'errors': [], 'retired': []})
+                                                      'errors': [], 'statement_reports': [], 'retired': []})
 
     def test_an_organizer_theorem_with_sorry_is_refused(self):
         self.old, self.change = copy.deepcopy(self.new), {'replace': [], 'retire': []}
@@ -2065,7 +2297,7 @@ class CheckAppliedTests(unittest.TestCase):
     def test_a_valid_retirement(self):
         self.organizer_base()
         self.assertEqual(self.check(organizer=True), {
-            'added': [], 'replaced': [], 'records': [], 'errors': [],
+            'added': [], 'replaced': [], 'records': [], 'errors': [], 'statement_reports': [],
             'retired': [{'alternative': 'Small.root_alt', 'into': 'Small.root'}]})
 
     def test_a_retirement_whose_alternative_is_still_there(self):
@@ -2086,14 +2318,17 @@ class CheckAppliedTests(unittest.TestCase):
         self.organizer_base()
         self.new['entries']['Small.root']['uses'] = []
         self.refused(r'Transferring the proof of Small\.root_alt to Small\.root changes its dependencies '
-                     'or whether it is complete in Lean', organizer=True)
+                     r'or whether it is complete in Lean\. Dependencies removed — Small\.step\. The proof that '
+                     r'stands under Small\.root after the transfer has to be the proof of Small\.root_alt, with '
+                     r'the same dependencies and the same completeness\.$', organizer=True)
 
     def test_a_retirement_that_left_the_proof_open(self):
         self.organizer_base()
         self.new['entries']['Small.root'].update(lean_proof='sorry', axioms=['sorryAx'])
         errors = self.check(organizer=True)['errors']
         self.assertTrue(any(re.search(r'Transferring the proof of Small\.root_alt to Small\.root changes its '
-                                      'dependencies or whether it is complete in Lean', e)
+                                      r'dependencies or whether it is complete in Lean\. Lean proof in the canon — '
+                                      r'complete\. With this change — open, with sorry\.', e)
                             for e in errors), errors)
 
     def test_a_retirement_that_takes_from_the_statement_s_own_declaration_its_proof_from_the_allowed_axioms(self):
@@ -2174,8 +2409,14 @@ class CheckAppliedTests(unittest.TestCase):
         moved = self.new['entries']['Small.step']
         moved.update(module='Small.Later', file='Small/Later.lean', span=[9, 0, 11, 5])
         self.assertEqual(self.check(organizer=True)['errors'], [])
+        # A moved declaration whose statement hash changed is reported to the organizer with both modules.
         moved['statement_hash'] = 'another statement'
-        self.refused('the statement of Small.step elaborates differently with this change', organizer=True)
+        result = self.check(organizer=True)
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(result['statement_reports'], [self.reported(
+            'Small.step', match_hash="not recorded: the canon's index entry has none")])
+        self.assertEqual((result['statement_reports'][0]['module_before'], result['statement_reports'][0]['module_after']),
+                         ('Small.M', 'Small.Later'))
 
     def test_a_rearrangement_does_not_rewrite_a_definition(self):
         self.organizer_base()
@@ -2186,7 +2427,10 @@ class CheckAppliedTests(unittest.TestCase):
     def test_a_rearrangement_does_not_change_whether_a_proof_is_complete(self):
         self.organizer_base()
         self.new['entries']['Small.step'].update(lean_proof='sorry', axioms=['sorryAx'])
-        self.refused(r'The dependencies of Small\.step or the completeness of its Lean proof changed', organizer=True)
+        self.refused(r'The dependencies of Small\.step or the completeness of its Lean proof changed\. Lean proof in '
+                     r'the canon — complete\. With this change — open, with sorry\. A rearrangement leaves each '
+                     r'argument as the canon has it\. It can redirect references to a retired proof or to a private '
+                     r'theorem this change makes public$', organizer=True)
 
     def test_a_rearrangement_does_not_change_what_a_proof_names(self):
         for uses in (['Small.oddSum'], ['Small.root']):
@@ -2204,7 +2448,8 @@ class CheckAppliedTests(unittest.TestCase):
         self.assertEqual(self.check(organizer=True)['errors'], [])
         # Turned into a reference to anything else, the proof was changed.
         self.new['entries']['Small.user']['uses'] = ['Small.step']
-        self.refused(r'The dependencies of Small\.user or the completeness of its Lean proof changed', organizer=True)
+        self.refused(r'The dependencies of Small\.user or the completeness of its Lean proof changed\. '
+                     r'Dependencies removed — Small\.root\. A rearrangement', organizer=True)
 
     def test_an_organizer_does_not_change_the_written_proof_of_a_declaration_it_names_in_replace(self):
         # An organizer names a declaration in "replace" to turn a reference to a retired declaration. No review
@@ -2250,7 +2495,8 @@ class CheckAppliedTests(unittest.TestCase):
     def test_an_organizer_makes_a_private_theorem_public_where_it_stands(self):
         self.promotion()
         self.assertEqual(self.check(organizer=True, in_place=('Small.lift',)),
-                         {'added': ['Small.lift'], 'replaced': [], 'records': ['Small.lift'], 'errors': [], 'retired': []})
+                         {'added': ['Small.lift'], 'replaced': [], 'records': ['Small.lift'], 'errors': [],
+                          'statement_reports': [], 'retired': []})
         # Under another name it is a new declaration in a module the canon has.
         self.old['hidden']['_private.Small.M.0.Small.lift']['user'] = 'Small.other'
         errors = self.check(organizer=True, in_place=('Small.lift',))['errors']
@@ -2342,6 +2588,7 @@ class WrittenPartTests(TempCase):
         super().setUp()
         self.canon = Canon(self.root / 'instance')
         self.canon.root.mkdir(parents=True)
+        (self.canon.instance / 'runner').mkdir()  # where the lock of the bibliography stands (canon.bibliography_lock)
         self.candidate = self.root / 'candidate'
         self.candidate.mkdir()
         write_json(self.candidate / 'change.json', {'title': 'A change', 'description': 'What it does.'})
@@ -2581,68 +2828,6 @@ class WrittenPartTests(TempCase):
         self.assertEqual(self.files(self.canon.root), [])
         self.assertFalse(self.canon.history.exists())
 
-    KNUTH = '@book{knuth1997,\n  title = {The Art of Computer Programming}\n}'
-    GAUSS = '@article{gauss1801,\n  title = {Disquisitiones}\n}'
-    CORRECTED = '@book{knuth1997,\n  title = {The Art of Computer Programming},\n  year = {1997}\n}'
-
-    def corrects(self, *keys, entry=None):
-        """A candidate that names `keys` under replace_bibliography and brings CORRECTED, or `entry`, as its
-        bibliography, against a canon that holds KNUTH and GAUSS in this order."""
-        write(self.canon.bibliography, self.KNUTH + '\n\n' + self.GAUSS + '\n')
-        write_json(self.candidate / 'change.json', {'title': 'A change', 'description': 'What it does.',
-                                                    'replace_bibliography': list(keys)})
-        write(self.candidate / 'bibliography.bib', (entry or self.CORRECTED) + '\n')
-        return load_change(self.candidate)
-
-    def test_a_named_bibliography_entry_is_replaced_where_it_stands(self):
-        change = self.corrects('knuth1997')
-        apply_written(self.canon, self.candidate, change, {'records': [], 'bibliography': ['knuth1997']}, 12, 'c-new', None)
-        self.assertEqual(self.canon.bibliography.read_text(encoding='utf-8'), self.CORRECTED + '\n\n' + self.GAUSS + '\n')
-        self.assertEqual(self.files(self.canon.history), ['bibliography/knuth1997/000012-entry.md'])
-        left = (self.canon.history / 'bibliography/knuth1997/000012-entry.md').read_text(encoding='utf-8')
-        self.assertIn('knuth1997: entry replaced at revision 12 by c-new', left.split('\n')[0])
-        self.assertIn('`bibliography.bib`', left)
-        self.assertIn('-  year = {1997}', left)
-        # A publication that repeats the step after the runner was ended finds the corrected entry in place.
-        before = self.canon.bibliography.read_bytes()
-        apply_written(self.canon, self.candidate, change, {'records': [], 'bibliography': ['knuth1997']}, 12, 'c-new', None)
-        self.assertEqual(self.canon.bibliography.read_bytes(), before)
-        self.assertEqual(self.files(self.canon.history), ['bibliography/knuth1997/000012-entry.md'])
-
-    def test_a_bibliography_entry_that_review_declined_stays_as_published(self):
-        change = self.corrects('knuth1997')
-        before = self.canon.bibliography.read_bytes()
-        apply_written(self.canon, self.candidate, change, {'records': [], 'bibliography': []}, 12, 'c-new', None)
-        self.assertEqual(self.canon.bibliography.read_bytes(), before)
-        self.assertFalse(self.canon.history.exists())
-
-    def test_supporting_files_names_the_published_entries_a_candidate_replaces(self):
-        change = self.corrects('knuth1997')
-        _, text, replaced = supporting_files(self.canon, self.candidate, change)
-        self.assertEqual(replaced, {'knuth1997': (self.KNUTH, self.CORRECTED)})
-        self.assertTrue(text.startswith(self.CORRECTED))
-        # The receipt holds the published entry, and the publication compares it with the one in place.
-        supporting_files(self.canon, self.candidate, change, {'knuth1997': self.KNUTH})
-        with self.assertRaisesRegex(CanonError, 'under knuth1997 changed after this candidate was prepared'):
-            supporting_files(self.canon, self.candidate, change, {'knuth1997': self.KNUTH + ' '})
-        # Another publication made the same correction meanwhile: nothing is left to replace.
-        write(self.canon.bibliography, self.CORRECTED + '\n\n' + self.GAUSS + '\n')
-        self.assertEqual(supporting_files(self.canon, self.candidate, change, {'knuth1997': self.KNUTH})[1:], (None, {}))
-
-    def test_a_bibliography_replacement_names_a_published_key_and_brings_its_entry(self):
-        with self.assertRaisesRegex(CanonError, 'Conflicting bibliography key knuth1997.*replace_bibliography'):
-            supporting_files(self.canon, self.candidate, self.corrects())
-        with self.assertRaisesRegex(CanonError, 'names euler1748, but canon/bibliography.bib has no entry'):
-            supporting_files(self.canon, self.candidate,
-                             self.corrects('euler1748', entry='@book{euler1748,\n  title = {Introductio}\n}'))
-        with self.assertRaisesRegex(CanonError, 'names gauss1801, but bibliography.bib in the candidate has no entry'):
-            supporting_files(self.canon, self.candidate, self.corrects('gauss1801', entry=self.KNUTH))
-        with self.assertRaisesRegex(CanonError, 'as published — knuth1997'):
-            supporting_files(self.canon, self.candidate, self.corrects('Knuth1997'))
-        (self.candidate / 'bibliography.bib').unlink()
-        with self.assertRaisesRegex(CanonError, 'bibliography.bib in the candidate has no entry'):
-            supporting_files(self.canon, self.candidate, load_change(self.candidate))
-
     def test_merge_bibliography_creates_the_file(self):
         self.assertFalse(self.canon.bibliography.exists())
         merge_bibliography(self.canon.bibliography,
@@ -2661,15 +2846,145 @@ class WrittenPartTests(TempCase):
     def test_merge_bibliography_without_a_new_key_writes_nothing(self):
         first = '@book{knuth1997,\n  title = {TAOCP}\n}'
         write(self.canon.bibliography, first)
-        with self.assertRaisesRegex(CanonError, 'Conflicting bibliography key knuth1997'):
+        with self.assertRaisesRegex(CanonError, r'^Conflicting bibliography key knuth1997\.$'):
             merge_bibliography(self.canon.bibliography, '@book{knuth1997, title = {Changed}}\n')
-        with self.assertRaisesRegex(CanonError, 'Conflicting bibliography key new'):
+        with self.assertRaisesRegex(CanonError, r'^Conflicting bibliography key Knuth1997\.$'):
+            merge_bibliography(self.canon.bibliography, first.replace('knuth1997', 'Knuth1997'))
+        with self.assertRaisesRegex(CanonError, r'^Conflicting bibliography key new\.$'):
             merge_bibliography(self.canon.bibliography, '@misc{new, title={A}}\n@misc{new, title={B}}')
         merge_bibliography(self.canon.bibliography, first)
         self.assertEqual(self.canon.bibliography.read_text(encoding='utf-8'), first)
         (self.root / 'empty').mkdir()
         merge_bibliography(self.root / 'empty/bibliography.bib', '% nothing\n')
         self.assertFalse((self.root / 'empty/bibliography.bib').exists())
+
+    def test_an_entry_replaced_after_the_publication_began_stands_when_the_candidate_is_installed(self):
+        # The candidate carries the entry as the canon had it when the candidate was prepared and when its
+        # publication began, and brings a new one. Before the publication writes the file, the command replaced
+        # the published entry. The installation compares nothing again: the canon's entry stands and the new key
+        # is added.
+        carried = '@book{knuth1997,\n  title = {TAOCP}\n}'
+        write(self.candidate / 'bibliography.bib', carried + '\n\n@misc{oeis, note = {A000290}}\n')
+        corrected = '@book{knuth1997,\n  title = {The Art of Computer Programming}\n}'
+        write(self.canon.bibliography, corrected + '\n')
+        with self.assertRaisesRegex(CanonError, 'Conflicting bibliography key knuth1997'):
+            supporting_files(self.canon, self.candidate, load_change(self.candidate))
+        self.apply([])
+        self.assertEqual(self.canon.bibliography.read_text(encoding='utf-8'),
+                         corrected + '\n\n@misc{oeis, note = {A000290}}\n')
+
+    def test_the_installation_waits_for_the_lock_of_the_bibliography(self):
+        write(self.candidate / 'bibliography.bib', '@misc{oeis, note = {A000290}}\n')
+        with bibliography_lock(self.canon), patch('canon.BIBLIOGRAPHY_LOCK_SECONDS', 0.2):
+            with self.assertRaisesRegex(RuntimeError, 'Another process is writing the bibliography'):
+                self.apply([])
+        self.assertFalse(self.canon.bibliography.exists())
+        self.apply([])
+        self.assertEqual(self.canon.bibliography.read_text(encoding='utf-8'), '@misc{oeis, note = {A000290}}\n')
+
+    # -- one published entry replaced (the `bibliography` command) ------------------------------------------
+
+    KNUTH = '@book{knuth1997,\n  title = {TAOCP}\n}'
+    CORRECTED = '@book{knuth1997,\n  title = {The Art of Computer Programming},\n  year = {1997}\n}'
+
+    def replace(self, key, sha256, text, name='entry.bib'):
+        return replace_bibliography_entry(self.canon, key, sha256, write(self.root / name, text))
+
+    def test_an_entry_is_read_with_its_hash(self):
+        self.assertIsNone(bibliography_entry(self.canon, 'knuth1997'))
+        # The hash is of the entry with every line end as LF, whatever the file holds.
+        self.canon.bibliography.write_bytes(('% sources\r\n\r\n' + self.KNUTH.replace('\n', '\r\n')
+                                             + '\r\n\r\n@misc{oeis, note = {A000290}}\r\n').encode('utf-8'))
+        self.assertEqual(bibliography_entry(self.canon, 'knuth1997'), self.KNUTH)
+        self.assertEqual(entry_hash(self.KNUTH.replace('\n', '\r\n')), sha256_text(self.KNUTH))
+        self.assertEqual(bibliography_entry(self.canon, 'oeis'), '@misc{oeis, note = {A000290}}')
+        self.assertIsNone(bibliography_entry(self.canon, 'Knuth1997'))
+
+    def test_an_entry_is_replaced_when_its_hash_is_the_one_given(self):
+        before = '% sources\r\n\r\n' + self.KNUTH.replace('\n', '\r\n') + '\r\n\r\n@misc{oeis, note = {A000290}}\r\n'
+        self.canon.bibliography.write_bytes(before.encode('utf-8'))
+        moved = self.moves(lambda: self.assertEqual(
+            self.replace('knuth1997', sha256_text(self.KNUTH), '\n' + self.CORRECTED.replace('\n', '\r\n') + '\n\n'),
+            {'replaced': True, 'key': 'knuth1997', 'sha256': sha256_text(self.CORRECTED)}))
+        # Every byte outside the entry is the one the file had, and the file takes its place in one move.
+        self.assertEqual(self.canon.bibliography.read_bytes().decode('utf-8'),
+                         before.replace(self.KNUTH.replace('\n', '\r\n'), self.CORRECTED))
+        self.assertEqual(moved[-1][0], 'bibliography.bib')
+        self.assertEqual(sorted(path.name for path in (self.canon.instance / 'runner').iterdir()), ['bibliography.lock'])
+        self.assertEqual(sorted(path.name for path in self.canon.root.iterdir()), ['bibliography.bib'])
+        self.assertEqual(bibliography_entry(self.canon, 'knuth1997'), self.CORRECTED)
+
+    def refused_replacement(self, check, reason, key='knuth1997', sha256=None, text=None, current=True):
+        """A replacement that fails at `check` and leaves every byte of the bibliography as it was."""
+        held = self.canon.bibliography.read_bytes() if self.canon.bibliography.exists() else None
+        result = self.replace(key, sha256_text(self.KNUTH) if sha256 is None else sha256,
+                              self.CORRECTED if text is None else text)
+        self.assertEqual({name: value for name, value in result.items() if name != 'reason'},
+                         {'replaced': False, 'key': key, 'failed': check,
+                          **({'sha256': sha256_text(self.KNUTH)} if current else {})})
+        self.assertRegex(result['reason'], reason)
+        self.assertEqual(self.canon.bibliography.read_bytes() if self.canon.bibliography.exists() else None, held)
+        self.assertFalse((self.canon.instance / 'runner/bibliography.staged').exists())
+        return result
+
+    def test_a_replacement_that_fails_leaves_the_bibliography_as_it_was(self):
+        self.refused_replacement('key', r'^The bibliography has no entry under the key knuth1997\.$', current=False)
+        write(self.canon.bibliography, self.KNUTH + '\n\n@misc{oeis, note = {A000290}}\n')
+        self.refused_replacement('key', r'^The bibliography has no entry under the key Knuth1997\. '
+                                        r'It has one under knuth1997\.$', key='Knuth1997', current=False)
+        stale = sha256_text(self.CORRECTED)
+        self.refused_replacement('sha256', rf'^The entry that the bibliography holds under knuth1997 has the hash '
+                                           rf'{sha256_text(self.KNUTH)}, and the hash given is {stale}\.$', sha256=stale)
+        self.refused_replacement('replacement', r'^The replacement has the key oeis\. An entry is replaced under '
+                                                r'its own key, knuth1997\.$', text='@misc{oeis, note = {A000290}}')
+        # The last two end in a line that begins with @ and gives no key. The bibliography is cut before such a
+        # line as before an entry, so the entry read back would be without it and have another hash than the
+        # one returned for the replacement.
+        for text in ('title = {TAOCP}', '% a note\n' + self.CORRECTED, self.CORRECTED + '\n@misc{other, note = {x}}\n',
+                     self.CORRECTED + '\n@comment{a note}\n', self.CORRECTED + '\n  @string{jan = "January"}'):
+            with self.subTest(text=text):
+                self.refused_replacement('replacement', r'^The replacement has to be one BibTeX entry\. It begins '
+                                                        r'with @, the entry type and the key, as in '
+                                                        r'@article\{knuth1997, and no later line of it begins with '
+                                                        r'@\.$', text=text)
+        for text in (self.CORRECTED[:-1], self.CORRECTED + '}'):
+            with self.subTest(text=text):
+                self.refused_replacement('replacement', r'^The braces of the replacement do not close\.$', text=text)
+        result = replace_bibliography_entry(self.canon, 'knuth1997', sha256_text(self.KNUTH), self.root / 'absent.bib')
+        self.assertEqual((result['replaced'], result['failed'], result['sha256']),
+                         (False, 'replacement', sha256_text(self.KNUTH)))
+        self.assertRegex(result['reason'], r'^The replacement file could not be read \(')
+        # The entry is the one read: nothing above changed it.
+        self.assertEqual(bibliography_entry(self.canon, 'knuth1997'), self.KNUTH)
+
+    def test_a_replacement_whose_writing_fails_leaves_the_bibliography_as_it_was(self):
+        write(self.canon.bibliography, self.KNUTH + '\n')
+        # The one step that changes the file is refused.
+        with patch('canon.replace_file', side_effect=PermissionError('the file is in use')):
+            self.refused_replacement('write', r'^The bibliography was not changed \(the file is in use\)\.$')
+        # The new file cannot be written.
+        with patch('canon.write_text', side_effect=OSError('the disk is full')):
+            self.refused_replacement('write', r'^The bibliography was not changed \(the disk is full\)\.$')
+        # Another writer holds the lock. The entry was not read, so the result carries no hash.
+        with bibliography_lock(self.canon), patch('canon.BIBLIOGRAPHY_LOCK_SECONDS', 0.2):
+            self.refused_replacement('write', r'^The bibliography was not changed \(Another process is writing the '
+                                              r'bibliography and still holds its lock\.\)\.$', current=False)
+        self.assertEqual(self.replace('knuth1997', sha256_text(self.KNUTH), self.CORRECTED)['replaced'], True)
+
+    def test_a_replacement_is_a_success_once_the_file_is_replaced(self):
+        @contextmanager
+        def unreleased(canon):
+            with bibliography_lock(canon):
+                yield
+            raise OSError('the lock could not be released')
+
+        write(self.canon.bibliography, self.KNUTH + '\n')
+        # The release of the lock fails after the file took its place: the entry is the new one, and so is the
+        # result.
+        with patch('canon.bibliography_lock', unreleased):
+            result = self.replace('knuth1997', sha256_text(self.KNUTH), self.CORRECTED)
+        self.assertEqual(result, {'replaced': True, 'key': 'knuth1997', 'sha256': sha256_text(self.CORRECTED)})
+        self.assertEqual(bibliography_entry(self.canon, 'knuth1997'), self.CORRECTED)
 
     def test_read_record(self):
         write(record_file(self.canon, 'Small.root'), ROOT_RECORD)
@@ -2735,9 +3050,18 @@ class CandidateToolTests(InstanceCase):
         write(output / 'evidence/Small/root/sums.py', 'print(sum(range(1, 8, 2)))\n')
         cache = write(output / 'evidence/Small/root/__pycache__/sums.cpython-312.pyc', 'The compiled form of a module.')
         before = Canon(self.instance).load_index()
-        self.configure(lean={'calibration_expect_mb': 72})  # the estimate where the command line gives none
+        # The command line gives no estimate of memory, so the broker's client takes one for the build from what
+        # the broker has measured (lean_broker.default_estimate). What it gave is read here.
+        self.configure(lean={'calibration_expect_mb': 72})
+        figures, default_estimate = [], lean_broker.default_estimate
+
+        def estimated(*arguments):
+            figures.append((arguments[3], default_estimate(*arguments)))
+            return figures[-1][1]
+
         # With no time to wait, the command returns while the build runs: exit code 124, and no receipt yet.
-        code, answer = self.tool('prepare', session, '--timeout', 0)
+        with patch('lean_broker.default_estimate', side_effect=estimated):
+            code, answer = self.tool('prepare', session, '--timeout', 0)
         self.assertEqual((code, answer['waiting']), (124, True))
         self.assertFalse((output / 'prepared.json').exists())
         started = read_json(session / 'work/prepare/state.json')['build']
@@ -2763,6 +3087,9 @@ class CandidateToolTests(InstanceCase):
         receipt = read_json(output / 'prepared.json')
         self.assertTrue(receipt['ok'])
         self.assertEqual(receipt['errors'], [])
+        # No statement hash changed under an unchanged text: the receipt says so, and the summary has no such key.
+        self.assertEqual(receipt['statement_reports'], [])
+        self.assertNotIn('statement_reports', summary)
         self.assertEqual(receipt['tree'], tree_hash(output, skip=('prepared.json',)))
         self.assertEqual(receipt['revision'], before['revision'])
         self.assertEqual(receipt['changed_modules'], ['Small.Root', 'Small.Step'])
@@ -2784,10 +3111,14 @@ class CandidateToolTests(InstanceCase):
         self.assertTrue(step['statement_hash'] and step['statement'])
         source = (Canon(self.instance).lean / 'Small/Root.lean').read_text(encoding='utf-8')
         self.assertEqual(receipt['bases'], {'Small.root': sha256_text(declaration_text(source, before['entries']['Small.root']['span']))})
-        # The build is the session's own and finished. The command line gave no estimate of memory, so the build
-        # was asked for with the one the instance's settings hold. The printed summary agrees with the receipt.
+        # The build is the session's own and finished. It carries the figure from the broker's measurements. The
+        # broker compiled the canon when the instance was made, so it has measured compiles with these imports, and
+        # the figure of the settings, which stands for imports that it has not measured, is not the one used.
+        # The command gave the client no figure of its own for such imports: the client read the settings.
+        (unmeasured, figure), = figures
         record = job_record(Paths(self.instance), receipt['build'])
-        self.assertEqual((record['status'], record['session'], record['expect_mb']), ('finished', session.name, 72))
+        self.assertEqual((record['status'], record['session'], record['expect_mb']), ('finished', session.name, figure))
+        self.assertEqual((unmeasured, figure == 72), (None, False))
         self.assertEqual({key: summary[key] for key in ('ok', 'build', 'added', 'replaced', 'records', 'errors')},
                          {key: receipt[key] for key in ('ok', 'build', 'added', 'replaced', 'records', 'errors')})
         self.assertEqual(summary['axioms'], {'Small.oddSum_succ': [], 'Small.root': ['sorryAx']})
@@ -2818,27 +3149,41 @@ class CandidateToolTests(InstanceCase):
         self.assertEqual((outcome['ok'], outcome['build']), (True, receipt['build']))
         self.assertEqual(outcome, build_outcome(self.instance, receipt['build']))
 
-    def test_prepare_asks_for_its_build_with_the_default_estimate_where_the_settings_name_none(self):
-        # `lean.calibration_expect_mb` is optional in settings.json: the runner and the broker give a file without
-        # it the default (settings.validate, reference/lean-broker.md). The command reads the file itself, and a
-        # command line without --expect-mb asks for its build with that default.
-        from runtime_support import LEAN_DEFAULTS
+    def test_prepare_and_verify_help_give_the_unit_and_the_guide_for_the_memory_estimate(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        for command in ('prepare', 'verify'):
+            with self.subTest(command=command):
+                shown = StringIO()
+                with redirect_stdout(shown), self.assertRaises(SystemExit) as exit_:
+                    canon_tool.main([command, '--help'])
+                self.assertEqual(exit_.exception.code, 0)
+                self.assertIn('the peak private memory you expect the largest single compile to reach, '
+                              'as a positive integer in MiB (see context/reference/lean.md)',
+                              ' '.join(shown.getvalue().split()))
+
+    def test_prepare_gives_its_build_the_estimate_of_the_command_line_and_none_where_it_has_none(self):
+        # The client computes the default when no estimate is given and rejects nonpositive estimates.
         session = self.session('peer')
         self.fill(session / 'output', **self.induction())
         self.with_line(session / 'output', 'Small.Step')
-        config = read_json(self.instance / 'settings.json')
-        del config['lean']['calibration_expect_mb']
-        write_json(self.instance / 'settings.json', config)
         asked, start_build = [], canon_tool.start_build
 
         def started(*arguments, **options):
             asked.append(arguments[4])
             return start_build(*arguments, **options)
 
-        # With no time to wait, the command returns while the build runs; what it asked the build with is read here.
         with patch('canon_tool.start_build', side_effect=started):
-            self.tool('prepare', session, '--timeout', 0)
-        self.assertEqual(asked, [LEAN_DEFAULTS['calibration_expect_mb']])
+            code, answer = self.tool('prepare', session, '--expect-mb', 0, '--timeout', 0)
+            self.assertEqual((code, answer), (1, {'error': (
+                'The memory estimate must be a positive integer in MiB. It comes from --expect-mb. Without that '
+                'option it comes from the broker\'s measurements of such compiles or, where there are none, from '
+                'lean.calibration_expect_mb in the instance\'s settings.')}))
+            self.assertEqual(list(Paths(self.instance).queue.glob('b*.json')), [])
+            # With no time to wait, the command returns while the build runs; what it asked the build with is read here.
+            self.assertEqual(self.tool('prepare', session, '--timeout', 0)[0], 124)
+        self.assertEqual(asked, [0, None])
 
     def test_a_candidate_without_lean_needs_no_build(self):
         reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit', short='odd sum',
@@ -3098,6 +3443,46 @@ class CandidateToolTests(InstanceCase):
         self.assertEqual(re.findall(r'^import (\S+)$', extraction.read_text(encoding='utf-8'), re.MULTILINE),
                          ['Lean', 'Small.Again', 'Small.Root'])
 
+    def test_a_build_asks_lean_again_about_the_confirmed_claims_of_the_declarations_it_reads_again(self):
+        # `Small.halfAgain` is published as another proof of `Small.halfStep`, and Lean confirmed that in the
+        # build of that publication. The answer is of the two statements as Lean read them then. A later candidate
+        # whose build reads one of the two declarations again asks Lean about the pair again, whether or not a
+        # record of the candidate makes the claim.
+        statement = '(n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1)'
+        claim = record_text('The step of the sum by another argument.', weight='unit', proof='Unfold the sum once.',
+                            proves='Small.halfStep')
+        self.publish(self.candidate(modules={'Small/Step.lean': module_text(theorem('halfStep', statement))},
+                                    records={'Small/halfStep.md': record_text('The step of the sum.')}))
+        self.publish(self.candidate(modules={'Small/Again.lean': module_text(theorem('halfAgain', statement))},
+                                    records={'Small/halfAgain.md': claim}))
+        pair = ('same', 'Small.halfAgain', 'Small.halfStep')
+        self.assertIs(Canon(self.instance).load_index()['pairs']['|'.join(pair)], True)
+        asked, start_build = [], canon_tool.start_build
+
+        def started(*arguments, **options):
+            asked.append(arguments[6] + options['standing'])
+            return start_build(*arguments, **options)
+
+        reworded = claim.replace('Unfold the sum once.', 'Unfold the sum at its last term.')
+        candidates = (
+            # The Lean proof of the declaration that makes the claim is replaced, and the canon's record stays.
+            (dict(replace={'Small.halfAgain': theorem('halfAgain', statement, proof='rfl')}), [pair]),
+            # Its written proof alone is replaced, with no Lean file. The candidate's record makes the claim, and
+            # the pair is asked about once.
+            (dict(replace={'Small.halfAgain': None}, records={'Small/halfAgain.md': reworded}), [pair]),
+            # The Lean proof of the statement the claim is about is replaced.
+            (dict(replace={'Small.halfStep': theorem('halfStep', statement, proof='rfl')}), [pair]),
+            # A new module reads neither declaration again.
+            (dict(modules={'Small/More.lean': module_text(theorem('more', ': oddSum 1 = 1'))},
+                  records={'Small/more.md': record_text('The first odd number is one.')}), []))
+        for parts, expected in candidates:
+            with self.subTest(parts=sorted(parts)), patch('canon_tool.start_build', side_effect=started):
+                del asked[:]
+                result = self.prepare(self.candidate(prepare=False, **parts))
+                self.assertEqual(asked, [expected])
+                # The statements keep their hashes, so nothing is reported, and nothing is refused for the answer.
+                self.assertEqual((result['ok'], result['statement_reports']), (True, []))
+
     def test_prepare_is_for_a_peer_or_an_organizer(self):
         for role in ('attempt', 'explore', 'formalizer', 'review'):
             session = self.session(role)
@@ -3127,6 +3512,35 @@ class CandidateToolTests(InstanceCase):
         self.assertEqual(len(receipt['errors']), 2, receipt['errors'])
         self.assertIn('declarations disappeared from the canon: Small.root', errors)
         self.assertIn('Small.agree is not proved in Lean from the allowed axioms: sorryAx', errors)
+
+    def test_prepare_reports_a_statement_hash_that_changed_under_an_unchanged_text(self):
+        # A theorem whose statement has a binder without a name, which Lean names after the module. An organizer
+        # moves it to another module and leaves its text as it is.
+        half = theorem('halfStep', '(n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + (2 * n + 1)')
+        self.publish(self.candidate(modules={'Small/Step.lean': module_text(half)},
+                                    records={'Small/halfStep.md': record_text('The step of the sum.')}))
+        held = Canon(self.instance).load_index()['entries']['Small.halfStep']
+        session = self.session('organizer', {'batch': []})
+        output = session / 'output'
+        write_json(output / 'organization.json', {**PASS, 'description_revision': 0, 'delete': ['Small.Step']})
+        write_json(output / 'change.json', {})
+        write(output / 'rewrite/lean/Small/Sums/Step.lean', module_text(half))
+        self.with_line(output, 'Small.Sums.Step')
+        code, summary = self.tool('prepare', session, '--timeout', 120)
+        # The change is in order, and the summary carries the report beside `ok`.
+        self.assertEqual((code, summary['ok'], summary['errors']), (0, True, []), summary)
+        report, = summary['statement_reports']
+        self.assertEqual(report, {
+            'declaration': 'Small.halfStep', 'kind': 'theorem', 'module_before': 'Small.Step',
+            'module_after': 'Small.Sums.Step', 'source_text': 'unchanged',
+            'statement_before': held['statement'], 'statement_after': held['statement'],
+            'statement_hash_before': held['statement_hash'], 'statement_hash_after': report['statement_hash_after'],
+            'match_hash': 'same', 'relations': []})
+        self.assertNotEqual(report['statement_hash_after'], held['statement_hash'])
+        receipt = read_json(output / 'prepared.json')
+        self.assertEqual((receipt['ok'], receipt['statement_reports']), (True, [report]))
+        # The transport check reads `ok` and passes a receipt that carries a report.
+        self.assertEqual(prepared_candidate(output)['statement_reports'], [report])
 
     def test_an_organizer_that_prepares_before_it_has_written_organization_json_is_told_to_write_it(self):
         # The command reads organization.json for what a rearrangement deletes. Where the file is not there yet,
@@ -3182,14 +3596,21 @@ class CandidateToolTests(InstanceCase):
 
         session = self.session('review', {'kind': 'candidate', 'candidate': str(folder)})
         frozen = tree_hash(folder)
-        code, summary = self.tool('verify', session, '--expect-mb', 96, '--timeout', 120)
+        with patch('canon_tool.check_applied', wraps=canon_tool.check_applied) as checked:
+            code, summary = self.tool('verify', session, '--expect-mb', 96, '--timeout', 120)
         self.assertEqual(code, 0, summary)
+        # The check is given the root of the instance, as `prepare` and the publication give it.
+        root = read_json(self.instance / 'instance.json')['root']
+        self.assertTrue(root)
+        self.assertEqual(checked.call_args.kwargs['root'], root)
         outcome = read_json(session / 'work/verify/outcome.json')
         self.assertTrue(outcome['ok'])
         self.assertEqual(outcome['tree'], tree_hash(folder, skip=('prepared.json',)))
         self.assertEqual((outcome['changed_modules'], outcome['added'], outcome['replaced']),
                          (['Small.Root', 'Small.Step'], ['Small.oddSum_succ'], ['Small.root']))
         self.assertEqual(outcome['entries'], read_json(folder / 'prepared.json')['entries'])
+        # The result holds what the check reported of statement hashes, as the receipt does: here nothing.
+        self.assertEqual(outcome['statement_reports'], [])
         self.assertEqual(summary['build'], outcome['build'])
         self.assertEqual(summary['axioms'], {'Small.oddSum_succ': [], 'Small.root': ['sorryAx']})
         record = job_record(paths, outcome['build'])

@@ -107,11 +107,36 @@ Run `index --proofs` to see the protected modules. The list comes from the insta
 
 For a theorem in a protected file, give the new proof a separate name in a new module. Elsewhere, you can try a replacement in your copy by changing the proof while preserving the name and statement.
 
-An import you add for one proof can affect other declarations. When a peer proposes a change, the runner checks that existing statements stay fixed and that each definition body still uses the same canon declarations. For every proof outside the proposed replacements, it checks that the proof uses the same canon declarations and keeps its Lean status (`complete` or `sorry`). These checks also cover modules that import the changed files.
+An import you add for one proof can affect other declarations, even in modules that import the file you edited. For a peer’s candidate, the runner checks that each definition body still uses the same canon declarations. For proofs outside the proposed replacements, it checks that the references to canon declarations and the Lean status (`complete` or `sorry`) stay the same.
+
+If a replacement changes the text of a declaration, the runner refuses a change in its [statement hash](lean.md#when-the-same-text-gets-a-different-statement-hash). Even renaming a binder in the statement can change the hash.
 
 Check how the change affects declarations that use this theorem. A replacement must preserve settlement and formal settlement. Every declaration that was formal must stay formal. If a replacement would lose any of those guarantees, offer the proof under a separate name.
 
 To propose a different argument for an existing theorem, a peer follows [the candidate procedure](change-format.md) for official review. In an unprotected file, an organizer can make a private theorem public in place under the rules in [Organizer output](organizer-output.md).
+
+#### When the same text gets a different statement hash
+
+The index keeps a **statement hash** for each declaration. It covers Lean’s internal type string and the universe parameter count. The string includes binder names and what Lean inferred, such as the instance behind `<`.
+
+For a Lean change, `commands.prepare` and `commands.verify` extract index entries for the changed modules and those that import them, directly or indirectly. They compare the hashes of existing declarations in those modules with the hashes in the canon.
+
+The runner refuses a changed hash for the root and every declaration its statement rests on. It follows references through statements and the bodies of definitions. For other declarations, if the text stays the same but the hash changes, the commands list the difference under `statement_reports`. A report isn’t an error.
+
+A report names the declaration and its kind and gives the module and hash before and after the change. What could account for the difference?
+
+* **Lean reads the text as another term.** A new import can supply a different instance or give a notation another meaning.
+* **Only a generated name changed.** Lean supplies a name for an unnamed binder such as `[Finite α]`. The name can depend on the module path and what precedes the declaration. Moving the declaration or replacing an earlier proof can change the name without changing the proposition.
+
+For a theorem, the index also pairs the universe parameter count with a hash of the term, ignoring binder names and numbering universe parameters in declaration order. In the report, `match_hash` says `different` if either part differs. The value `same` suggests only names changed, though distinct terms can share a hash. For `not recorded`, the report gives the reason.
+
+The signatures in `statement_before` and `statement_after` can look identical even when Lean chose different instances. In a scratch file, `set_option pp.all true in #check @<name>` shows the instances and universe levels for comparison with the other version.
+
+Under `relations`, each `claim` (`proves` or `refutes`) pairs a `declaration` with a `target`. The reported declaration can be either one. A pair appears only if the canon’s index marks it as confirmed and both declarations remain after the change. For each pair, `confirmed` is Lean’s answer in this build.
+
+The index can retain a pair after a record drops the claim. Publication updates only the answers for claims in the records it installs. If a record left in place still makes a claim reported as `confirmed: false`, the index keeps the earlier answer. The claim then stands without Lean’s confirmation for the changed library.
+
+The peer and reviewer judge independently whether a candidate preserves the statements. At publication the runner compares each report by declaration name and new hash. For a peer’s candidate, that combination must appear in `prepared.json` or in the reviewer’s last completed `verify` result for the same candidate. A missing match sends the work back to a peer on the same pipeline with the reason in `task.previous_error`. [Organizer output](organizer-output.md#when-the-same-text-gets-a-different-statement-hash) covers proposals that go to publication without official review.
 
 ### Keep kernel checking in force
 
@@ -150,43 +175,38 @@ If you imported all of `Mathlib` or `Mathlib.Tactic` while looking for a result,
 
 If a search found the proof, consider using the explicit term it returned or the `simp only [...]` suggested by `simp?`. Readers can see which lemmas worked and Lean can skip the search next time. If a tactic considers many hypotheses, try giving it just the ones it needs, for example with `linarith only`.
 
-If Lean will compute a mathematical result, follow the [tools guide](tools.md) to weigh and record the computation and its alternatives before you run or delegate it. For example, `decide` can enumerate cases inside a proof and consume substantial memory. For an ordinary compilation check, you can go straight to the memory estimate.
+If Lean will compute a mathematical result, follow the [tools guide](tools.md) to weigh and record the computation and its alternatives before you run or delegate it. For example, `decide` can enumerate cases inside a proof and consume substantial memory. An ordinary compilation check needs no such comparison.
 
-### Estimate peak memory
+### How much memory the broker reserves
 
-The broker uses your estimate to decide which jobs can run together. An overestimate can delay other work. An underestimate can leave the machine short of memory. The broker imposes no time or memory limit on a running compile.
+The broker reserves memory for each compile and uses the reservations to decide which jobs can run together. A reservation that’s too large can delay other work. One that’s too small lets the broker start more compiles beside it than the machine can hold. The broker checks the machine’s free memory before it starts a compile, but it imposes no time or memory limit on a running compile.
 
-Estimate the peak private memory use of **one compile**, including all its processes. On Windows, the measure is private commit charge. On Linux, it’s anonymous memory. Choose a figure you’re about 90% confident the compile won’t exceed.
+Each request carries a single estimate in MiB for the peak private memory use of **one compile**, including all its processes. On Windows, the measure is private commit charge. On Linux, it’s anonymous memory.
 
-Give `--expect-mb` a positive integer in MiB. For a build, use the largest individual estimate among the modules likely to compile. The broker accounts for concurrency separately.
+The broker measures the memory Lean needs just to load a file’s **direct external imports**, or infers it from similar measurements. It calls this the **baseline**. A file importing only `Tri.Defs` could still load much of Mathlib through it. That extra cost falls outside the baseline.
 
-Start with a recent successful compile of a comparable file. Run `python <broker> status <instance>` and look under `finished` for a job with `kind: compile`, `status: finished` and `exit_code: 0`. A calibration job measures imports alone. A failed compile may never have reached the expensive step.
+The broker groups measurements by Lean environment, launch mode, direct external imports and `reads`. It assigns `public` to a `module` file without `import all` and `full` to all other files. For each group the broker keeps the last 20 measurements of how far a compile’s peak rose above the baseline, counting a lower peak as zero.
 
-Use the job’s `id` with `python <broker> result <instance> <job-ID>` to check the source path, imports and thread count. Start with `measured.peak_mb` and allow for differences in imports, proof work and threads. Even on a successful run, brief peaks can fall between samples. A peak of zero means there was no usable measurement.
+Without `--expect-mb`, the client sorts those rises from smallest to largest. With $n$ measurements it takes the rise at position $\lceil 0.9n\rceil$, counting from one, adds the baseline and rounds up to a whole MiB. Without a usable estimate for a target, it uses `lean.calibration_expect_mb` from the instance’s settings. For a build, the largest estimate among the named targets applies to every compile. The client doesn’t look up the modules they import. The broker reserves at least the baseline for each compile.
 
-If you have no comparable compile, start by estimating the memory Lean needs just to load the file’s **direct external imports**. The broker calls this the **baseline**. It leaves out local modules and any libraries loaded only through them. For example, a file importing only `Tri.Defs` could still load much of Mathlib through it.
+A short rewrite and a large reduction can have the same imports and very different peaks. With ten measurements, for example, the estimate uses the second largest rise. A single unusually heavy compile can exceed it. Failed compiles can contribute measurements even if they never reached the expensive step.
 
-1. In the `status` report, `calibration` gives the path to the broker’s import measurements. If `state_request_answered` is false or the version is unknown, the saved data may describe a different environment.
-2. In the calibration file, look under `entries` for the same set of `imports`. If your Lean file begins with `module` and has no `import all`, look for `reads` set to `public`. Otherwise, use `full`.
-3. Compare the entry with the broker’s `status` report. The `version` and `environment_key` must match those in the report. The entry’s `direct` flag must match `launcher.direct` in the report. A true value means the broker runs Lean directly in an environment it obtained from Lake.
-4. Use the matching entry’s `baseline_mb`. If `estimated` is true, the broker inferred this figure from other measurements.
+When you have better evidence, give `--expect-mb` a positive integer you’re about 90% confident the compile won’t exceed. For a build, use the largest such figure among the modules likely to compile.
 
-If there’s no usable baseline, use a measurement for similar imports. If neither is available, start with `config.calibration_expect_mb` from broker status or `settings.lean.calibration_expect_mb` from your pack. When reporting the estimate, say which source you used.
+The broker’s receipt gives the estimate as `expect_mb`. Use `result` with the job ID to see `reserve`. In a single job’s final summary, `measured.estimate_ratio`, when present, gives the sampled peak divided by `expect_mb`.
 
-Add an allowance for local imports and for elaborating the file itself. Recent `excess_mb` values in the same entry show how far the sampled peaks rose above the baseline. Peaks below it count as zero. Check `status` and `result` to see which measurements came from successful compiles of similar files. The figures can include failed compiles.
-
-A short rewrite and a large reduction can have identical imports and very different peaks. Depending on `config.threads`, Lean can work on several declarations in parallel. Splitting a long proof into lemmas may make it easier to diagnose without lowering peak memory use.
-
-For example, a baseline of 1100 MiB plus 350 MiB for local imports and proof work gives 1450 MiB. If another module needs 2100 MiB and that’s the largest estimate, use `--expect-mb 2100` for the build.
+Brief peaks can fall between samples, and a measured peak of zero means there was no usable measurement. Depending on `config.threads`, Lean can work on several declarations in parallel. Splitting a long proof into lemmas may make it easier to diagnose without lowering peak memory use.
 
 ## Submit the files and collect the result
 
 Use `build` for files that import local modules. Give the absolute path to your copy as `<module-root>` and specify one or more targets relative to it. For a single file with only external imports, you can use `run` with the file’s absolute path.
 
 ```text
-python <broker> build <instance> <module-root> Tri/Sums/Bound.lean --session <id> --expect-mb <MiB>
-python <broker> run <instance> <file.lean> --session <id> --expect-mb <MiB>
+python <broker> build <instance> <module-root> Tri/Sums/Bound.lean --session <id>
+python <broker> run <instance> <file.lean> --session <id>
 ```
+
+Both commands accept [`--expect-mb <MiB>`](#how-much-memory-the-broker-reserves).
 
 By default, `build` can reuse a successful compilation from this instance, even one from a different checkout. If a target comes from the cache, you may see the original compiler output. There’s no new job or measurement. Add `--fresh-targets` to recompile the named targets. The broker can still reuse their dependencies.
 
@@ -233,11 +253,11 @@ If you resubmit the same work from the same session while it’s running or queu
 
 ### Locate a failure
 
-The client relays compiler output only for targets. If an import failed, the target may never have run, so the error can be missing from that output.
+When you wait for a build, the client first relays compiler output from failed modules outside the targets, then from the targets in the order you gave them. A module that waited for a failed import was never compiled and has no output. Its row in the summary names that import under `reason`.
 
 In the build summary, `modules` lists individual compilations and `cached` lists reused modules. Run `result` with the build ID to see both kinds under `modules`, indexed by name. Start with the target. If its `reason` names a failed dependency, follow that module’s row back to the original failure.
 
-* If the row has a `job` ID, look it up with `result`. Read `reason` and check `stdout.log` and `stderr.log` under `<instance>/runner/lean/jobs/<job>/` if present. A job may fail before Lean starts and leave no compiler logs.
+* If the row has a `job` ID, look it up with `result`. Read `reason` and check `stdout.log` and `stderr.log` under `<instance>/runner/lean/jobs/<job>/` if present. You’ll also find the output of successful compiles outside the targets there. A job may fail before Lean starts and leave no compiler logs.
 * If there’s no job ID, check the module’s `reason`. If the broker refused the whole build, check the build’s own `reason`.
 
 For a single file submitted with `run` or `submit`, look in the folder named by `dir` in the final summary. If you have only the receipt, look up its ID with `result`. If the record says `duplicate`, use the original job ID in `duplicate_of` to find the logs under `<instance>/runner/lean/jobs/<job>/`. Otherwise, use `dir` from the receipt.
@@ -282,7 +302,7 @@ A build in your working copy covers only the files it reached. A **candidate che
 * **Peers and organizers proposing a change** run `commands.prepare` as described in [the candidate guide](change-format.md). For a Lean change, the command builds the library with the proposal applied. Read the full result in `output/prepared.json`.
 * **Lead reviewers** run `commands.verify` themselves when a frozen candidate offers a complete Lean proof, even if they expect to decline it. A new verification build requests fresh compilations of the changed targets and can reuse dependencies. Read the full result in `work/verify/outcome.json`.
 
-Use the supplied arrays. Both commands accept `--expect-mb` and `--timeout`. The default estimate comes from `calibration_expect_mb`. Allow for `DoMathExtract`, a target that loads proofs to build the structural index. It can require more memory than any other file.
+Use the supplied arrays. Both commands accept [`--expect-mb`](#how-much-memory-the-broker-reserves) and `--timeout`. The extraction target `DoMathExtract` loads proofs to build the structural index and can require more memory than any other file.
 
 ### Collect the candidate receipt
 
@@ -291,6 +311,8 @@ Read the command’s response before relying on the receipt on disk.
 * On exit 124 with `"waiting": true`, **repeat the same candidate command**. A broker `wait` alone can’t finish the checks or write the receipt. An older receipt may still be on disk.
 * On failure, read `errors` or the client’s `error`. If you see only the end of a diagnostic, open the logs it names.
 * On success, confirm `ok: true` and inspect `build`. An edit to a question account alone needs no build. A proof replacement triggers a build even when only the written argument changed.
+
+`ok` says only that `errors` is empty. The full result always includes [`statement_reports`](lean.md#when-the-same-text-gets-a-different-statement-hash). The summary shows that list when it has entries, even on success.
 
 If Lean runs a separate [comparison of theorem statements](change-format.md#compare-the-result-with-what-you-meant-to-submit), the original `build` ID still identifies the check of the candidate.
 
@@ -357,7 +379,7 @@ The next researcher needs to know exactly which files you checked and what remai
 
 Identify each file and its declarations. Give the checkout revision where applicable. Include the final build or job ID, the outcome and the relevant compiler and axiom output. Mark unfinished files and edits made since the check. Explain which checks remain open and why.
 
-For the last compile of each file, record the estimate, `measured.peak_mb` and `measured.seconds` where available. For a build, look in the module rows for measurements. When a job reports `measured.estimate_ratio`, that value is the sampled peak divided by the estimate. Explain notable differences and mark cached or unmeasured results as such.
+For the last compile of each file, record `measured.peak_mb` and `measured.seconds` where available. For a build, look in the module rows for measurements. Mark cached or unmeasured results as such.
 
 If you’re examining work or compiling on another researcher’s behalf, return your findings and the locations of your evidence as your briefing directs. Keep your files in your assigned folder.
 

@@ -118,9 +118,11 @@ class PipelineTests(InstanceCase):
         self.assertCountEqual([(Path(call['cwd']).resolve(), call['turn'], call['resumed']) for call in calls],
                               expected_calls)
         self.assertEqual(sum(s['role'] == 'attempt' for s in runner.state['sessions'].values()), 1)
-        # Each producer and peer ended at the configured limit of resumptions, not through a failed resumption.
+        # Each session ended at the configured limit of resumptions, not through a failed resumption. The limit
+        # here allows no resumed turn, so no session was asked for the decision on which it would end, and the
+        # runner took the output of each peer, review and organizer when it passed the transport check.
         self.assertEqual({s['end_check']['authorization']['basis'] for s in runner.state['sessions'].values()
-                          if s['role'] in ('attempt', 'explore', 'formalizer', 'peer') and s['status'] != 'failed'}, {'resumption_limit'})
+                          if s['status'] != 'failed'}, {'resumption_limit'})
         # The real dispatch assigns q0 to an explorer, and the question that its peer proposes reaches the
         # frontier through the actual checks and review. The organizer writes the understanding so far of q0.
         held = [read_json(self.instance / 'sessions' / sid / 'declaration.json')['question']

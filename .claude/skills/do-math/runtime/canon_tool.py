@@ -3,7 +3,8 @@
 For a reading command, give the session folder just after the command name.
 Operators can use the instance folder instead. Use index to browse, list
 to follow dependencies and view to check a particular result. These commands
-read the stored index and judgments without starting Lean.
+read the stored index and judgments without starting Lean. Use bibliography
+to read one published bibliography entry with its hash or to replace it.
 """
 import argparse
 import json
@@ -13,17 +14,17 @@ import time
 
 import canon_index
 from canon import (supporting_files, BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, RevisionChanged, apply_lean, apply_rearrangement,
-                   build_outcome, check_applied, check_definition_modules, copy_canon,
-                   confirm_matches, declaration_text, definition_modules, drop_modules, history_files,
+                   bibliography_entry, build_outcome, check_applied, check_definition_modules, copy_canon,
+                   confirm_matches, declaration_text, definition_modules, drop_modules, entry_hash, history_files,
                    load_candidate, match_plan, name_path, needs_lean_tree, path_name,
-                   read_approaches, read_question_account, read_record, remove_derived,
-                   required_pairs, REVIEW_SECTION, sha256_text, start_build, text_bases, tree_hash, update_index,
-                   wait_build, with_importers, with_review, written_base)
+                   read_approaches, read_question_account, read_record, remove_derived, replace_bibliography_entry,
+                   required_pairs, REVIEW_SECTION, sha256_text, standing_pairs, start_build, statement_relations,
+                   text_bases, tree_hash, update_index, wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINS, canonical_question, concern_targets, event_names, frontier_lines, frontier_notes, is_statement,
                        library_counts, line_standing, proof_premises, proof_version, question_aliases, question_lines, question_outcome,
                        question_proposal_lines, replay, resolved_question_lines, root_words, status_parts)
-from runtime_support import LEAN_DEFAULTS, read_json, require_current_instance, write_json
+from runtime_support import read_json, require_current_instance, write_json
 from settings import allowed_axioms
 
 
@@ -540,7 +541,6 @@ def whole_change(change):
             f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: "
             f"{', '.join(change['replaced']) or '(none)'}",
             *([f"  Records supplied without replacing a proof: {', '.join(other_records)}"] if other_records else []),
-            *([f"  Bibliography entries replaced: {', '.join(change['bibliography'])}"] if change['bibliography'] else []),
             # What the publication held back because the canon had changed there since the candidate was prepared;
             # the description above is that of the whole candidate.
             *([f"  Deferred because of conflicting publications: "
@@ -611,7 +611,7 @@ def modules_after(candidate, modules, deleted, added=None):
     return (set(modules) | set(added) | set(module_names(candidate / 'rewrite/lean'))) - set(deleted)
 
 
-def description_errors(candidate, change, index, role, described, added, modules, instance, session):
+def description_errors(change, index, role, described, added, modules, results, invalid):
     """What `prepare` finds wrong with the descriptions of a change; empty when they are in order.
 
     Asked where `prepare` builds the candidate (build_candidate).
@@ -619,12 +619,14 @@ def description_errors(candidate, change, index, role, described, added, modules
     nothing else; an organizer may carry the line of any module and the description of any folder that
     exist after its change. A report of descriptions/reports.json names a folder or module and an element
     of the canon. And every
-    description the change carries has passed the blind descent test on the text it has now: a module line
+    description the change carries has taken the blind descent test on the text it has now: a module line
     on one purpose at least and a folder description on three different purposes, as the command
-    `descent-test` records them in descriptions/tests.json. That file counts only as the receipt of a test
-    that this session, `session`, had taken (canon_index.taken_results). A result that says the reader was
-    unavailable stands where a passed one would, and a description with such results only is published as
-    untested (canon_index.apply_descriptions).
+    `descent-test` records them in descriptions/tests.json. `results` are the results of that file and
+    `invalid` says why the file does not count as the receipt of a test, where it does not
+    (canon_index.taken_results). A result counts as a test taken whatever the reader chose, and so does one
+    that says the reader was unavailable. Which items the reader named is for the session to weigh
+    (descent_reports), and a description published without a passed result is recorded as untested, unless
+    the canon already holds the same text as tested (canon_index.apply_descriptions, canon_index.gather).
 
     Everything here is read from the files of the candidate, the index of the canon and the folder of the
     test, so a candidate that fails is refused before anything is compiled."""
@@ -653,30 +655,45 @@ def description_errors(candidate, change, index, role, described, added, modules
             errors.append(f'{canon_index.REPORTS} names no folder or module of the canon: ' + report['description'])
         if report['element'] not in index['entries']:
             errors.append(f'{canon_index.REPORTS} names no element of the canon: ' + report['element'])
-    results, refused = canon_index.taken_results(candidate, instance, session)
-    if refused:
+    if invalid:
         # Said once, for the file: every description would otherwise be reported as one without a test.
-        return errors + [refused]
+        return errors + [f'Invalid receipt in descriptions/tests.json: {invalid}. Run descent-test to generate '
+                         'a new receipt. Check its results, then run prepare again.']
     for kind, key in canon_index.KINDS.items():
         required = canon_index.TESTS_REQUIRED[kind]
         for name, text in sorted(described[key].items()):
-            label = path(kind, name)
-            taken = canon_index.results_for(results, kind, name, text)
             # Different purposes: one purpose written three times asks the reader one thing.
-            purposes = len({result.get('purpose') for result in taken})
+            purposes = len({result.get('purpose') for result in canon_index.results_for(results, kind, name, text)})
             if purposes < required:
                 example = json.dumps({'target': f'{name} ({kind})', 'purpose': '...'}, ensure_ascii=False)
-                errors.append(f'{label} needs at least {required} distinct '
+                errors.append(f'{path(kind, name)} needs at least {required} distinct '
                               f'{"purpose" if required == 1 else "purposes"} for the blind descent test. '
                               f'The receipt covers {purposes} for the current text. In descriptions/purposes.json, '
                               f'give each purpose as {example}. Run descent-test.')
-            for result in taken:
-                if result.get('passed') is not True and not result.get('unavailable'):
-                    opened = ', '.join(str(item) for item in result.get('opened') or []) or 'nothing'
-                    errors.append(f'{label} failed the blind descent test for "{result.get("purpose")}". '
-                                  f'The reader chose {opened}. If the {kind} lacks what the purpose asks for, '
-                                  'correct the purpose. Otherwise revise the description. Run descent-test again.')
     return errors
+
+
+def descent_reports(described, results):
+    """The purposes on which the reader of the blind descent test did not name the description under test, for
+    the descriptions a change carries with the texts they have now.
+
+    Each is a result of the receipt as the test left it (search.descent_work): `target` and `kind` name the
+    description, `level` the listing the reader was shown, `purpose` what it was asked to find, and `opened`
+    the items it named, none where it named none. A result that says the reader was unavailable is none of
+    these. `prepare` holds them in the receipt and prints them in its summary under `descent_reports`. They
+    are no errors and leave `ok` as it is.
+
+    Each miss reflects one reader's response at one level. The response does not say why the reader
+    passed over the target."""
+    return [{'target': name, 'kind': kind, 'level': result.get('level'), 'purpose': result.get('purpose'),
+             'opened': result.get('opened') or []}
+            for kind, key in canon_index.KINDS.items() for name, text in sorted(described[key].items())
+            for result in canon_index.results_for(results, kind, name, text)
+            if result.get('passed') is not True and not result.get('unavailable')]
+
+
+# The extra questions for statement reports affect only the builds saved by prepare and verify.
+CANDIDATE_EXTRACTION = EXTRACTION + '-quoted-standing-pairs'
 
 
 def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout, role, fresh=False,
@@ -685,20 +702,23 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
 
     Returns None while the build runs, so that the caller can come back for it; the build is kept
     with the candidate's file identity, and is started again only when the candidate changed, the canon
-    was published to, the build was made with another extraction than this code's (canon.EXTRACTION), or
+    was published to, the extraction changed (CANDIDATE_EXTRACTION), or
     the build ended without compiling.
 
     With `descriptions`, the descriptions of the change are checked as well (description_errors) and the
     result names them, with the revision of the canon they are prepared against, and, for a change that
     carries a description of a module or folder the canon already has, with the reports now listed against
-    the descriptions it carries (`open_reports`). `prepare` asks for that. Review's `verify` does not: nothing
-    is asked of the descriptions there, and the result has no such keys. The publication applies a candidate
-    itself (Runner.advance_build) and asks for no line either.
+    the descriptions it carries (`open_reports`). It also holds, under `descent_reports`, the purposes on
+    which the reader of the blind descent test did not name a description the change carries (descent_reports).
+    They are no errors and leave `ok` as it is, as the statement reports below do. `prepare` asks for all
+    that. Review's `verify` does not: nothing is asked of the descriptions there, and the result has no such
+    keys. The publication applies a candidate itself (Runner.advance_build) and asks for no line either.
 
-    The evidence files and the bibliography are checked against the canon for `prepare` alone
-    (canon.supporting_files), and its result holds, under `bibliography_bases`, the published entry under each
-    key of the change's "replace_bibliography". Review's `verify` compiles and leaves these files to the
-    publication, so its result holds none."""
+    `prepare` saves `statement_reports` in the receipt and `verify` in the review's result. Each report
+    gives the new statement hash and this build's answers about pairs the canon's index marked as
+    confirmed (canon.statement_relations). The report leaves `ok` unchanged. Each build separately
+    checks the claims in the records it applies (canon.check_applied). Publication compares the declaration
+    and new hash with those in the saved reports (Runner.advance_build)."""
     canon = Canon(instance)
     meta = read_json(Path(instance) / 'instance.json')
     candidate, folder = Path(candidate), Path(folder)
@@ -709,8 +729,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         before = read_revision(instance, command)
     index = canon.load_index()
     result = {'ok': False, 'tree': tree, 'revision': index['revision'], 'build': None, 'errors': [],
-              'changed_modules': [], 'added': [], 'replaced': [], 'records': [], 'retired': [], 'entries': {},
-              'bases': {}, 'written_bases': {}, 'text_bases': {}, 'bibliography_bases': {}}
+              'statement_reports': [], 'changed_modules': [], 'added': [], 'replaced': [], 'records': [],
+              'retired': [], 'entries': {}, 'bases': {}, 'written_bases': {}, 'text_bases': {}}
     organizer = role == 'organizer'
     if organizer and not (candidate / 'organization.json').is_file():
         # Said in words: reading the missing file would answer the session with the system's error text and a path.
@@ -720,17 +740,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                          'proposed change, and the receipt covers the file.')
     try:
         change, records, described = load_candidate(candidate)
-        # The published bibliography entries that the candidate replaces, as they stand now. The receipt keeps
-        # them, so that the publication can tell an entry that another publication changed meanwhile
-        # (canon.merged_bibliography), and review reads there what each corrected entry takes the place of.
-        sources = {}
         if not fresh:
-            sources = supporting_files(canon, candidate, change)[2]
-            same = [key for key in change['replace_bibliography'] if key not in sources]
-            if same:
-                raise CanonError(f'"replace_bibliography" names {", ".join(same)}, but the entry in your '
-                                 'bibliography.bib is identical to the published one. Correct the entry or '
-                                 'remove the key from the list.')
+            supporting_files(canon, candidate, change)
     except (CanonError, OSError, ValueError) as exc:
         result['errors'] = [str(exc)]
         return result
@@ -786,7 +797,9 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                     {'description': report['description'], 'element': report['element'], 'purpose': report['purpose'],
                      'from': report['from'], 'answered_at_this_revision': answered(report)}
                     for report in listed if report['description'] in carried]
-        refused = description_errors(candidate, change, index, role, described, added, left, instance, session_id)
+        results, invalid = canon_index.taken_results(candidate, instance)
+        result['descent_reports'] = descent_reports(described, results)
+        refused = description_errors(change, index, role, described, added, left, results, invalid)
         if refused:
             # Before the build: a correction changes the files of the candidate, and the build is made again
             # for the changed candidate in any case.
@@ -809,9 +822,10 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     lean_root = folder / 'lean'
     touches_lean = needs_lean_tree(candidate, change, deleted)
     new_index = index
+    answers = {}
     if touches_lean:
         kept = (state.get('tree') == tree and state.get('revision') == index['revision']
-                and state.get('fresh') == fresh and state.get('extraction') == EXTRACTION)
+                and state.get('fresh') == fresh and state.get('extraction') == CANDIDATE_EXTRACTION)
         if kept:
             # A build is kept while it runs, once it has compiled, and where Lean rejected a module of it: the same
             # files would be rejected again, so the same command, run again after it returned with exit code 124,
@@ -843,11 +857,15 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                 return result
             # A module that imports a changed one is compiled in a new environment, so its index is taken again too.
             extracted = with_importers(lean_root, meta['library'], changed)
+            # Lean is asked about what the candidate's records claim, and again about each claim it confirmed
+            # for the canon that has a declaration in a module read again or removed: the statement reports
+            # carry those answers (canon.standing_pairs).
+            asked = required_pairs(records)
+            standing = [pair for pair in standing_pairs(index, [*extracted, *removed]) if pair not in asked]
             build = start_build(instance, lean_root, meta['library'], session_id, expect_mb, extracted,
-                                required_pairs(records), fresh=fresh, targets=changed if fresh else None,
-                                index=index)
+                                asked, fresh=fresh, targets=changed if fresh else None, index=index, standing=standing)
             state = {'tree': tree, 'revision': index['revision'], 'fresh': fresh, 'build': build,
-                     'changed': changed, 'extracted': extracted, 'removed': removed, 'extraction': EXTRACTION}
+                     'changed': changed, 'extracted': extracted, 'removed': removed, 'extraction': CANDIDATE_EXTRACTION}
             write_json(state_path, state)
         outcome = wait_build(instance, state['build'], timeout)
         if outcome is None:
@@ -859,7 +877,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                                 + (f": {e['reason']}" if e.get('reason') else '')
                                 + ('\n' + e['output'] if e.get('output') else '') for e in outcome['errors']]
             return result
-        new_index = update_index(drop_modules(index, state['removed']), outcome['rows'], outcome['pairs'],
+        answers = outcome['pairs']
+        new_index = update_index(drop_modules(index, state['removed']), outcome['rows'], answers,
                                  lean_root, index['revision'], state['extracted'])
     # An organizer's change is compared with the text of the canon whose index was read above
     # (canon.organizer_text_errors).
@@ -867,7 +886,9 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         model = replay(instance, index)
     checked = check_applied(index, new_index, change, records, lambda name: read_record(canon, name),
                             allowed_axioms(instance), organizer=organizer, model=model,
-                            sources=(canon.lean, lean_root) if touches_lean else None)
+                            sources=(canon.lean, lean_root) if touches_lean else None, root=meta['root'])
+    for report in checked['statement_reports']:
+        report['relations'] = statement_relations(index, new_index, report['declaration'], answers)
     if checked['added'] and not checked['errors']:
         # Keep the comparison separate so a timeout can resume it and verification always
         # cites the build that actually compiled the changed targets afresh.
@@ -899,15 +920,17 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
 
     # A retirement displaces the destination's Lean proof even when only a module rewrite changes it.
     lean_names = checked['replaced'] + [item['into'] for item in checked['retired']]
-    result.update(ok=not checked['errors'], errors=checked['errors'], added=checked['added'],
+    # `ok` says that nothing is refused. What the check reports of statement hashes stands beside it for the
+    # session to judge and takes no part in it (canon.check_applied).
+    result.update(ok=not checked['errors'], errors=checked['errors'],
+                  statement_reports=checked['statement_reports'], added=checked['added'],
                   replaced=checked['replaced'], records=checked['records'], retired=checked['retired'],
                   entries={name: entry_info(new_index, name, written(name))
                            for name in checked['added'] + checked['replaced'] if name in new_index['entries']},
                   bases={name: index['entries'][name]['source_sha'] for name in lean_names
                          if name in index['entries']},
                   written_bases=written_before,
-                  text_bases=texts_before,
-                  bibliography_bases={key: old for key, (old, _) in sources.items()})
+                  text_bases=texts_before)
     if command:
         read_revision(instance, command, before, model)
     return result
@@ -927,8 +950,15 @@ def report(result):
     text of a question, sees in this list that another publication filled the place after the peer read it,
     which no other line of the summary shows. A record is left out, since its place follows from the name of
     its declaration. A result that ended before its check holds no such places, and an empty list would then
-    read as a candidate that replaces no text, so the key is there only with `ok`. For a candidate that
-    corrects published bibliography entries, `replaced_bibliography` names their keys."""
+    read as a candidate that replaces no text, so the key is there only with `ok`.
+
+    Where the check found any, the summary holds `statement_reports` as the result has them: the declarations
+    whose unchanged text Lean gives another statement hash with the candidate, each with what the index holds
+    of it before and after (canon.statement_report) and what Lean answers about the claims it is part of
+    (`relations`, build_candidate). In the same way it holds `descent_reports` for a change
+    with descriptions: the purposes of the blind descent test on which the reader did not name the description
+    under test, each with the items the reader named (descent_reports). Both stand beside `ok` and `errors` and
+    change neither."""
     if result is None:
         print(json.dumps({'waiting': True, 'hint': 'The build continues. Repeat the same candidate command to collect the result.'}))
         return 124
@@ -937,11 +967,9 @@ def report(result):
     if result['ok']:
         summary['replaced_texts'] = sorted(path for path, held in result['text_bases'].items()
                                            if held is not None and not path.startswith('records/'))
-    for key in ('matching_statements', 'match_check_failed'):
+    for key in ('statement_reports', 'descent_reports', 'matching_statements', 'match_check_failed'):
         if result.get(key):
             summary[key] = result[key]
-    if result['ok'] and result['bibliography_bases']:
-        summary['replaced_bibliography'] = sorted(result['bibliography_bases'])
     if 'open_reports' in result:
         # Only for a change that carries a description of a module or folder the canon already has
         # (build_candidate).
@@ -984,6 +1012,37 @@ def verify(session, expect_mb, timeout):
     return report(result)
 
 
+def bibliography(session, key, sha256=None, replacement=None):
+    """One entry of the canon's bibliography, printed with its hash or replaced; returns the exit code.
+
+    Without a replacement the command prints a line with the key and the hash of the entry and, after an empty
+    line, the entry as the bibliography holds it. With `replacement`, a file that holds the new entry, and
+    `sha256`, the hash the entry was read with, it replaces the entry if it still has that hash and prints the
+    result as JSON: `replaced`, the key, and under `sha256` the hash of the entry the bibliography holds after
+    the command. A failure adds under `failed` the check that did not hold and under `reason` what was found,
+    and leaves the bibliography as it was (canon.replace_bibliography_entry). The exit code is 0 for an entry
+    printed or replaced and 1 otherwise.
+
+    Any session runs it, and so does the operator with the instance folder (context). The command reads the
+    file as it stands and replays nothing: the file is replaced in one step, so a reader sees one complete
+    version of it, and the hash ties a replacement to the entry that was read. It touches the published
+    bibliography alone, and no file of a candidate."""
+    _, _, instance = context(session)
+    canon = Canon(instance)
+    if (sha256 is None) != (replacement is None):
+        raise CanonError('To replace an entry, give --sha256 with the hash printed for the entry and '
+                         '--replacement with the file that holds the new entry. To read an entry, give neither.')
+    if replacement is None:
+        entry = bibliography_entry(canon, key)
+        if entry is None:
+            raise CanonError(f'The bibliography has no entry under the key {key}.')
+        sys.stdout.buffer.write(f'{key} · sha256 {entry_hash(entry)}\n\n{entry}\n'.encode('utf-8'))
+        return 0
+    result = replace_bibliography_entry(canon, key, sha256.strip().lower(), replacement)
+    print(json.dumps(result, ensure_ascii=True, indent=2))
+    return 0 if result['replaced'] else 1
+
+
 def checkout(session, target):
     """A copy of the canon's module root for a session to build its own Lean files against."""
     session, inp, instance = context(session)
@@ -1009,6 +1068,7 @@ def main(argv=None):
         'question': 'see why researchers asked a question and what they’ve learned so far',
         'questions': 'list resolved questions or proposals that reviewers returned or declined',
         'log': 'inspect published changes and the organizer’s summaries',
+        'bibliography': 'read a published bibliography entry with its hash, or replace the entry',
         'checkout': 'copy the Lean sources into your session folder',
         'prepare': 'check your proposed change and save the receipt',
         'verify': 'check a frozen candidate in the reviewing session',
@@ -1063,12 +1123,20 @@ def main(argv=None):
             p.add_argument('change', nargs='?', help='print the full entry for this change ID')
             p.add_argument('--last', type=int, default=20, help='how many recent changes to show (at least one)')
             p.add_argument('--full', action='store_true', help='show details of each selected change (default selection is the last 20)')
+        if name == 'bibliography':
+            p.add_argument('key', help='key of the entry in canon/bibliography.bib')
+            p.add_argument('--sha256', metavar='HASH',
+                           help='hash this command printed for the entry. With --replacement, the entry is '
+                                'replaced only if it still has this hash.')
+            p.add_argument('--replacement', type=Path, metavar='FILE',
+                           help='file holding the complete new entry under the same key')
         if name == 'checkout':
             p.add_argument('target', type=Path, help='new or empty destination inside your session folder. '
                                                        'Relative paths start in the session folder.')
         if name in ('prepare', 'verify'):
             p.add_argument('--expect-mb', type=int, default=None,
-                           help='estimated peak private memory in MiB for the largest single compile (see context/reference/lean.md)')
+                           help='the peak private memory you expect the largest single compile to reach, as a '
+                                'positive integer in MiB (see context/reference/lean.md)')
             # Without it the command waits until the build has ended, as a search waits for its answer
             # (reference/change-format.md, "Preparing the candidate").
             p.add_argument('--timeout', type=float, default=None,
@@ -1076,7 +1144,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command in ('prepare', 'verify', 'checkout') and (args.session / 'instance.json').is_file():
-            raise CanonError(args.command + ' works in a session folder; the instance folder serves the reading commands only')
+            raise CanonError(args.command + ' works in a session folder; the instance folder serves the reading '
+                             'commands and bibliography')
         if args.command == 'descent-test':
             # The blind descent test of the descriptions in a peer's or an organizer's output folder. It runs
             # light sessions and is the search program's (search.py), which is loaded only for this command, so
@@ -1087,15 +1156,13 @@ def main(argv=None):
                 raise CanonError(f'the blind descent test cannot be run: runtime/search.py could not be loaded ({exc})') from None
             return search.descent_test_command(args.session)
         if args.command in ('prepare', 'verify'):
-            _, _, instance = context(args.session)
-            # A key that settings.json leaves out has its default, and so has the whole of `lean`, as they have
-            # for the runner and the broker (settings.validate).
-            lean = {**LEAN_DEFAULTS, **read_json(instance / 'settings.json').get('lean', {})}
-            expect = args.expect_mb or lean['calibration_expect_mb']
-            return (prepare if args.command == 'prepare' else verify)(args.session, expect, args.timeout)
+            # The broker's client validates the estimate or computes the default (lean_broker.build).
+            return (prepare if args.command == 'prepare' else verify)(args.session, args.expect_mb, args.timeout)
         if args.command == 'checkout':
             print(json.dumps(checkout(args.session, args.target)))
             return 0
+        if args.command == 'bibliography':
+            return bibliography(args.session, args.key, args.sha256, args.replacement)
         _, _, instance = context(args.session)
         before = read_revision(instance, args.command)
         # Read once: the model is made from the index, and `view` takes an element's place in the source from it.

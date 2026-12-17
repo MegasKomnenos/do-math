@@ -132,13 +132,17 @@ Follow `log.json`, `state.json` and the files under `sessions/`. The plan gives 
 
 After assembly and machine checks, readers assess the manuscript on its own and alongside published papers. Other readers compare the numbered statements with their records and Lean declarations. Editors then address outstanding findings.
 
-The **coverage** check asks whether the library supports the claims in the running text. The **placement** check asks whether unnumbered elements appear in the arguments or citations where the writers meant to use them. A reader checks placement when revisions change a section or the plan for using those elements.
+The **coverage** check asks whether the library supports the claims in the running text. The **placement** check asks whether unnumbered elements appear in the arguments or citations where the writers meant to use them.
 
 For a repair confined to particular passages, a reader checks the edits in context. Look for a `changes` event. It records which edits the reader judged sound and whether the edits together addressed each finding.
 
 The `undone` list identifies the edits the command selected for reversal, including any linked to an unsound edit through the same findings. If the remaining edits fail the checks, the command can undo those too. Check `paper.tex` to see which changes survived. The reader assessed only the edited passages.
 
-A `resolve` event records how an editor addressed findings from the readings. If the revised manuscript still fails the machine checks or typesetting after repairs, the command restores the previous plan and sections. Look for `resolve undone` and check why the changes were reversed.
+In a `repair` event, `changed` lists revised parts, counting the abstract separately. See `response` for answers and `note` for reasons the editors kept the text. For machine checks, typesetting and wide lines, an editor responds only if they left all their parts unchanged. For wide lines, `finding` numbers only the problems sent to editors.
+
+A `repair undone` event lists the parts the command restored, the check that failed and the problems it found.
+
+A `resolve` event records how an editor addressed findings from the readings. If the revised manuscript still fails the machine checks or typesetting after repairs, the command restores the previous plan and parts. Look for `resolve undone` and check why the changes were reversed.
 
 ### Investigate a delay or a missing check
 
@@ -162,8 +166,8 @@ Read the exit code and stderr alongside the **last event** in `log.json`, if pre
 |---|---|
 | 0 | A successful preview creates no paper. For production, check whether the status is `draft` or `complete`. A completed paper has no reported open findings. Check for skipped comparisons and findings the editors addressed by keeping the text. |
 | 1 | Read the refusal or failure message and correct the cause. If the folder contains `materials.json` and the last pass never finished, [continue the interrupted work](#continue-interrupted-work). If the pass finished, use its recorded outcome to choose the next command. A fresh run needs a new or empty folder. |
-| 2 | A syntax error prints `usage:` and starts nothing. Otherwise, check `open` in the `open_findings` end event for a failure of `machine checks of the manuscript` or `typesetting`. Other findings can remain open with or without a PDF. |
-| 3 | The status is `no_tex`. This pass completed the manuscript without attempting typesetting because no TeX command was available. Use `--typeset-only` when TeX becomes available. If other findings remain open, the command returns 2 instead. |
+| 2 | A syntax error prints `usage:` and starts nothing. Otherwise, the status is `open_findings`. [Check for failures](#act-on-findings-after-a-finished-run) under `open`, listed as `machine checks of the manuscript` or `typesetting`. |
+| 3 | With `no_tex`, the manuscript is ready but no TeX command was available. Use [`--typeset-only`](#typeset-a-finished-manuscript) when TeX becomes available. If other findings remain open, the command returns 2 instead. |
 
 ### What a later command keeps
 
@@ -181,26 +185,24 @@ With `--resume` or `--open-findings`, the command compares the saved root, main 
 
 A new conflict can leave the recorded details of a proof unchanged. Before proceeding, [check the current status](#check-the-standing-of-a-separate-theorem) of the main theorem and any theorems used to close gaps. Explain any change to the user, including which claims the research no longer supports.
 
-Even after a successful comparison, you may be working from an outdated source. The command keeps the bibliography, the organizer’s account of `q0` and the root’s literature notes saved in `materials.json`. Check for corrections to those texts and consider how they affect the article. If the comparison fails or the paper needs the corrected materials, preserve the earlier run and start in a new folder.
+Even when the comparison succeeds, the command keeps the bibliography, the account of `q0` and the root’s literature notes saved in `materials.json`. Check for later edits to these texts, including [corrections to bibliography entries](contributions.md#correct-a-published-bibliography-entry). If the comparison fails or the paper needs updated materials, preserve the run and start in a new folder.
 
 ### Continue interrupted work
 
-First confirm that the earlier command has stopped. If `materials.json` is present, preview the continuation with `python $paper $instance --out $out --resume --dry-run`. Include the [resource and model options](#what-a-later-command-keeps) you want to retain. Then omit `--dry-run` to proceed.
+First confirm that the earlier command has stopped. Keep the entire folder, including `parts/`. If it contains `materials.json`, preview the continuation with `python $paper $instance --out $out --resume --dry-run`. Include the [resource and model options](#what-a-later-command-keeps) you want to retain. Repeat without `--dry-run` to proceed.
 
-Use the same procedure for an interrupted draft or an interrupted pass over open findings. Keep the entire folder, including `parts/`. The command reuses completed work and can repeat unfinished stages.
-
-Omit `--open-findings` and `--typeset-only` when using `--resume`. If the last event shows that the pass finished, choose the appropriate follow-up command below.
+Use the same procedure for an interrupted draft or pass over open findings. The command reuses completed work and can repeat unfinished stages. Omit `--open-findings` and `--typeset-only` with `--resume`.
 
 ### Act on findings after a finished run
 
-First check for problems that prevent work on individual findings. A `no_tex` status means the manuscript was ready but no TeX engine was available. Follow [the typesetting procedure](#typeset-a-finished-manuscript) when one becomes available.
+If `open` in the last `end` event lists failed machine checks or typesetting, read the problems and any reasons the editors gave. A retry uses the saved materials and plan. If the fix requires changing either, [start in a new folder](#check-for-changes-in-the-canon) and keep this run intact.
 
-If the last `end` event lists failed machine checks or typesetting under `open`, find the **first** `end` event with a status other than `failed`. It describes the original writing run. The next step depends on when the problem arose.
+To retry the failed checks with the same inputs, look in `log.json` for an `open findings` or `typeset only` event.
 
-* If that first event lists either failure, the original run exhausted its repair attempts before the readings and comparisons finished. No follow-up option can complete that manuscript. Address the cause and start in a new folder.
-* If only a later pass lists those failures, the manuscript was already complete enough for follow-up work. Retry `--typeset-only` before addressing the remaining findings.
+* **Neither event appears.** [Continue the writing run with `--resume`](#continue-interrupted-work). The command repeats the checks and typesetting with a fresh allowance of repairs. If they succeed, it runs any remaining stages.
+* **Either event appears.** A later pass failed on a finished manuscript. [Retry with `--typeset-only`](#typeset-a-finished-manuscript).
 
-If other findings remain, list them before choosing what to repair.
+You can list the other findings by number only when `open` contains neither failure.
 
 ```powershell
 python $paper $instance --out $out --open-findings --dry-run
@@ -212,19 +214,21 @@ Replace the example numbers below with the user’s selection from the current l
 python $paper $instance --out $out --open-findings "2,5-7"
 ```
 
-For a numbered statement that differs from its declaration, the command requests a correction. For one that lacks a verdict, it requests a comparison. An editor can remove or reword an unsupported assertion or move its derivation into the proof that uses it.
+For a selected numbered statement that differs from its declaration, the command requests a correction. An editor can remove or reword an unsupported assertion or move its derivation into the proof that uses it.
 
-Even a pass on one finding can uncover others. The command checks coverage again in changed sections. A convention introduced in one paragraph can affect theorems several sections later. If the manuscript changed after the last comparison, the command checks all numbered statements against the final text once more.
+A new convention in one paragraph can affect theorems several sections later. If this pass leaves any part changed, the command requests fresh comparisons for all numbered statements and checks coverage again in the changed sections. Otherwise, it requests only the missing comparisons you selected.
 
-If you select a wide line or the pass changes a section, the command can typeset the manuscript again and try to fix any wide lines in the sections. Lines in the title, headings, author details and bibliography are outside the scope of these repairs and may reappear in the next report.
+If you select a wide line or the pass changes a part, the command can typeset the manuscript again and try to fix wide lines in the parts. Lines in the title, headings, author details and bibliography may reappear in the report without an editor’s note.
 
-Check the latest event for remaining issues and `open_because`. If findings remain, list them again because their numbers can change. Do not edit the manuscript by hand.
+Read any `open_because` notes in the latest `end` event. List remaining findings again because their numbers can change.
 
 ### Typeset a finished manuscript
 
 Run `python $paper $instance --out $out --typeset-only`, optionally with `--title-page` or a final `--tex` command. This mode uses the saved materials and doesn’t accept `--dry-run`.
 
-Typesetting can trigger repairs for failed machine checks, TeX errors or line width, followed by a placement check. It doesn’t repeat the full reading or compare the paper with the current canon. A manuscript edit leaves earlier statement comparisons out of date. Revised running text gets no new coverage check. Disclose that gap even if the log lists no finding for it.
+Typesetting can trigger repairs for failed machine checks, TeX errors or line width, followed by a placement check. It doesn’t repeat the full reading or compare the paper with the current canon. A change to any part leaves every numbered statement without a current comparison. You can request fresh comparisons with `--open-findings`. Revised running text gets no new coverage check. Disclose that gap even if the log lists no finding for it.
+
+The command rebuilds `paper.tex` from the files in `parts/`, overwriting any edits to `paper.tex` itself. Manual edits to the parts survive assembly but leave no log entry. Tell the user what you changed.
 
 ## Read and hand over the paper
 
@@ -260,7 +264,7 @@ Check that the proof establishes the full claim under the stated hypotheses. The
 
 Under `others`, distinguish the planned placement from what a reader found in the manuscript. An absorbed element contributes its argument inside another proof or passage. A cited element appears through a reference. Read each `in_text` note and report every `found: false`. A partial match can count as `found: true`.
 
-A reader checks placement after a change to a manuscript section or to the plan for using unnumbered elements. If the writers’ original sections remain unchanged, the command may omit that reading. An element marked `not_stated` falls outside the check.
+The command checks placement when a manuscript part or the plan for using unnumbered elements changes. Elements marked `not_stated` fall outside this check.
 
 If `in_text` is missing, there’s no observation to report. To identify a skipped placement check, look for `kind` set to `place` in the `not done` events.
 
@@ -268,9 +272,11 @@ If `in_text` is missing, there’s no observation to report. To identify a skipp
 
 Coverage includes the abstract and the text outside numbered statements and proofs. It also includes a displayed formula inside a proof when a passage outside that proof refers to it. It doesn’t verify every step of every proof.
 
-The command checks the final TeX log for unresolved citations and references. A key that resolves can still identify the wrong work. Trace each citation to its use in the argument. The `cited` field names a work the plan cites in place of a proof. For a numbered result the writers planned to prove by specializing a more general theorem, check `instance_of`. The separate `instances` list records proposed applications from the draft, limited to elements and bibliography keys in the materials.
+The command checks the final TeX log for unresolved citations and references. A key that resolves can still identify the wrong work. Trace each citation to its use in the argument.
 
-A citation key may appear in the right section because another passage cites the same work. Locate the relevant theorem in the source, compare the hypotheses and verify the specialization before reporting it as justified. If access to the source was limited, describe what you could check.
+For a numbered statement, look under `cited` for a direct source. For [proposed specializations](../reference/paper-method.md#follow-a-statement-back-to-the-research), check `instance_of.key_cited` in the statement’s entry and the separate `instances` list, which also covers unnumbered steps.
+
+Locate the theorem in the source, compare the hypotheses and verify the deduction before reporting that the application is justified. If access was limited, describe what you could check.
 
 The command compares claims about cited works with retained quotations only when the draft’s `attributions` list is nonempty. If this check didn’t run, disclose that even if the paper came from a draft. Where it ran, investigate unsupported claims and the limits on source access. Read the literature passages in the records before making stronger claims.
 

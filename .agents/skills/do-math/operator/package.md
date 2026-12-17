@@ -143,7 +143,7 @@ Restarting doesn’t recheck every earlier file. If a required file was lost or 
 
 If the paper failed, follow the current report and let `finalize.py` manage the paper on restart. **Preserve any manuscript you need before restarting.**
 
-If machine checks or typesetting failed before the readings finished, the command can delete the manuscript and write it again from the draft. If a later pass failed on a finished manuscript, the command can first retry typesetting and repairs. A further restart after that failure can replace the manuscript.
+If the writing run ends with failed machine checks or typesetting, a restart deletes the manuscript and writes it again from the draft. If the closing pass leaves either failure open, the first restart retries the checks, typesetting and repairs. If they fail again, the next restart replaces the manuscript.
 
 ## Understand what reached the package
 
@@ -175,7 +175,9 @@ The program reduces the library to the declarations it identified for the select
 
 Look in `decisions.md` for the names of restored declarations and the lines the editor deleted. The program checks that the public declarations it kept are intact. It compares the remaining lines with the source before reduction, ignoring blank lines and trailing spaces. You still need to judge whether the deletions were justified.
 
-A reviewer divides the reduced library among editors who simplify the proofs in parallel. If the combined library fails its checks, the program tries adding the parts one at a time. It can discard a part that fails or touches a file another part already changed. A later editor can rearrange the library by subject.
+A reviewer divides the reduced library among editors who simplify the proofs in parallel. The program allows up to two attempts per part. If it rejects the first submission, a new editor receives the reasons.
+
+The program builds each part’s changes separately and compares the root, the main theorem and what their statements rest on with the library before the edit. If the combined library fails its checks, the program tries adding one part at a time. It can discard a part that fails or touches a file another part already changed. A later editor can rearrange the library by subject.
 
 Check which simplifications and changes of organization survived. For each changed declaration, compare the written record with the revised Lean statement and proof. Read the independent comparisons, corrections and outstanding requests.
 
@@ -201,7 +203,7 @@ For a request to withdraw an answer or reopen a question, use the guide at the s
 
 The map follows the frozen library. The paper uses the revised draft and the MSC 2020 subject codes the selector chose for the registry (`registry.msc2020` in the selection decision).
 
-Once the library is frozen, the writers have to bring the paper into agreement with it. In the final pass, the command can remove unsupported passages and restate claims that differ from their declarations. Check what the editors removed, restated or kept, why they kept it and which mathematical or layout problems remain.
+Once the library is frozen, the writers have to bring the paper into agreement with it. In the closing pass, the command can remove unsupported passages and restate claims that differ from their declarations. Check what the editors removed, restated or kept, why they kept it and which mathematical or layout problems remain.
 
 When the visitor check runs, a separate AI session reads the proposed package as a visitor would. It sees neither the research archive itself nor the final checksum list. A writer can then revise the README’s proof outline and account of the investigation without another independent reading. Findings about other files may remain unresolved.
 

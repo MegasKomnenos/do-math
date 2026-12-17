@@ -137,7 +137,7 @@ Find the added or replaced declaration under `entries`. Compare `premises` with 
 
 For a published proof, compare the premises in the record with `rests on` in `view <element>` for that proof. Trace each application in the Lean source, including any that occur inside definitions. Do this both in a comprehensive review and when checking an existing proof alongside a proposed replacement.
 
-As a peer, follow the [proof replacement procedure](change-format.md) whenever you add, remove or edit text under `## Proof` in an existing record, even if the Lean source stays the same. The same applies to changes in `proves` or `refutes`.
+As a peer, follow the [proof replacement procedure](change-format.md#what-goes-in-a-replacement) whenever you add, remove or edit text under `## Proof` in an existing record, even if the Lean source stays the same. The same applies to changes in `proves` or `refutes`.
 
 As an organizer, preserve the written proof and any `proves` or `refutes` field. When you [retire an alternative](organizer-output.md), transfer its argument intact and preserve the relationships in the destination’s header.
 
@@ -283,7 +283,7 @@ If a folder contains material that belongs under a different subject, describe w
 
 ### The blind descent test
 
-Before preparing a candidate, test every module line and folder description you supply. The test asks an independent reader where to look for particular mathematics. The reader sees only the names and descriptions at one level of the proposed index. They see no counts, contents or indication of which item you intended.
+The blind descent test asks an independent reader where to look for particular mathematics. The reader sees only the names and descriptions at one level of the proposed index, without counts, contents or the intended destination.
 
 Each **purpose** describes something a researcher could actually find there. Use terms from the canon that the researcher would already know. Leave the intended destination out of the question and avoid copying the description. For `Tri.Bounds.Gap`, a researcher who knows the definition of `Tri.tri` might ask, “How much does the triangular number `Tri.tri n` increase when I replace $n$ by $n+1$?”
 
@@ -293,10 +293,4 @@ Supply at least one purpose for each module line you submit and at least three d
 
 If a folder and a module share a name, specify which one the reader should open. For example, use `Tri.Bounds (folder)` or `Tri.Bounds (module)` in `target`. If you submit both descriptions and omit the suffix, the test expects the reader to open both items for that purpose. Choosing just one counts as a failure for the other.
 
-Follow [the candidate instructions](change-format.md) to write the purposes file, run `descent-test` and check its receipt. One reader considers all the purposes at a given level. For each purpose, the reader names every item they would open.
-
-* **Passed** means the reader included the intended item. Look at the other choices too. If the reader also picked several unrelated items, the descriptions may still make it hard to tell where the result belongs.
-* **Failed** means the reader omitted the intended item, even if they chose nothing. Compare the description with any alternatives the reader chose. Correct a purpose that misstates the need or asks for something absent. Otherwise, revise the description to help readers with similar questions, including those who use different words. Test again after either correction.
-* **Unavailable** means the program received no usable response for that level. The purposes for the level remain untested. Check the individual outcomes even when the command succeeds. A recorded unavailable result lets preparation proceed. Retry when the reader is available again.
-
-The runner marks a description as tested when a reader found the target for at least one purpose on that text. Confirming identical text preserves the result. To see which purposes passed, check the recorded choices.
+See [The candidate change](change-format.md#the-blind-descent-test) for the file format, the command and how to interpret the results.

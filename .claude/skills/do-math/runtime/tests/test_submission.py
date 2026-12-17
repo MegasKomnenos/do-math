@@ -1,7 +1,8 @@
 """Submissions: work given to a peer without the ending of a producing task.
 
-A producing session submits a folder of its work while its task goes on (coordination.submit), and the operator
-submits material of its own (runner.main `submit`). The runner gives a copy of the folder to a peer of a pipeline
+A producing session submits a folder of its work while its task goes on, an organizer submits work that its own
+change may not carry (coordination.submit), and the operator submits material of its own (runner.main `submit`).
+The runner gives a copy of the folder to a peer of a pipeline
 of its own (Runner.take_submission), and from there the work goes the way of every other: the peer makes a
 candidate, a review judges it, and the runner publishes it. The canon is built through the real candidate, build
 and publication path of tests/support.py.
@@ -98,16 +99,16 @@ class SubmissionCase(ScenarioCase):
         engine.finish(peer.name, session)
 
     def ended_review(self, engine, key, assessment):
-        """The session sreview, which ran the review job `key` and ended with an output that passed the host's check,
-        as the runner finds it to collect: its folder."""
+        """The session sreview, which ran the review job `key` and ended on its own decision with an output that
+        passed the host's check, as the runner finds it to collect: its folder."""
         job, review = engine.state['jobs'][key], engine.session_dir('sreview')
         (review / 'output').mkdir(parents=True)
         write_json(review / 'input.json', {'instance': str(self.instance), 'session': 'sreview', 'role': 'review',
                                            'pipeline': job['pipeline'], 'task': job['task']})
         write_json(review / 'output/assessment.json', assessment)
         (review / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
-        authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
-                  'The output passed the transport check.')
+        authorize(review, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', 'task_completed',
+                  'The assessment is complete.')
         engine.state['sessions']['sreview'] = session_record(
             'sreview', 'review', key, exit_code=0, retained=True,
             retention={'cli_activity': True, 'native_activity': False})
@@ -288,7 +289,8 @@ class SubmissionTests(SubmissionCase):
         outside = self.work(self.root / 'outside')
         cases = [
             (peer, self.work(peer / 'work/part'),
-             'Only attempts, explorers and formalizers can submit a part'),
+             'Only attempts, explorers, formalizers and organizers can submit work to a peer. '
+             'Follow the peer guide to hand on your work.'),
             (ended, self.work(ended / 'work/part'),
              "The runner does not show session sended as active"),
             (producer, outside, f'{outside.resolve()} is not a folder inside your session folder {producer.resolve()}'),
@@ -612,6 +614,101 @@ class SubmissionTests(SubmissionCase):
         self.assertEqual(assigned['submitted'], [
             {'pipeline': pid, 'source': str(source), 'by': producer.name, 'role': 'attempt',
              'change': event['id']}])
+
+
+class OrganizerSubmissionTests(SubmissionCase):
+    """An organizer gives work that its own change may not carry to a peer (coordination.submit). Its assignment
+    has no pipeline, so the submission belongs to no task, as the operator's does."""
+
+    def organizer(self, engine, sid='sorganizer'):
+        """An organizer session as dispatch leaves it: its job without a pipeline and its input.json in place."""
+        key = engine.enqueue('organizer', {'batch': [], 'batch_frozen': True})
+        folder = engine.session_dir(sid)
+        for name in ('output', 'work', 'inbox'):
+            (folder / name).mkdir(parents=True)
+        write_json(folder / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': 'organizer',
+                                           'pipeline': None, 'task': engine.state['jobs'][key]['task'],
+                                           'user_inputs': []})
+        engine.state['sessions'][sid] = session_record(sid, 'organizer', key)
+        engine.state['jobs'][key].update(status='running', session=sid)
+        engine.save()
+        return folder
+
+    def test_an_organizers_submission_is_held_by_no_other_and_holds_none(self):
+        engine = Runner(self.instance, self.skill)
+        organizer = self.organizer(engine)
+        # Work of others is under way: a producing task, a submission of that task which the runner has collected,
+        # and a request of the operator that it has not.
+        producer = self.session(engine, 'sproducer')
+        code, answer = self.coordination('submit', producer, '--folder', self.work(producer / 'work/part'))
+        self.assertEqual(code, 0, answer)
+        engine.ingest_inputs()
+        part, = self.submissions(engine)
+        code, answer = self.operator('submit', self.instance, '--folder', self.work(self.root / 'material'),
+                                     '--reason', 'R.')
+        self.assertEqual(code, 0, answer)
+        first = self.work(organizer / 'work/redirect', '# A proof to redirect\n\nSmall.sumTwo restates a public theorem.\n')
+        code, answer = self.coordination('submit', organizer, '--folder', first)
+        self.assertEqual(code, 0, answer)
+        request = read_json(Path(answer['request']))
+        self.assertEqual(request, {'kind': 'submission', 'folder': request['folder'], 'reason': None,
+                                   'by': 'sorganizer', 'role': 'organizer', 'task': None})
+        # A second one does not wait for the first, uncollected or at its peer: they are no parts of one task.
+        second = self.work(organizer / 'work/link', '# Two statements to link\n\nThey say the same.\n')
+        self.assertEqual(self.coordination('submit', organizer, '--folder', second)[0], 0)
+        engine.ingest_inputs()
+        self.assertEqual(len(self.submissions(engine)), 4)
+        third = self.work(organizer / 'work/implication', '# An implication to formalize\n\nIt is in no record.\n')
+        self.assertEqual(self.coordination('submit', organizer, '--folder', third)[0], 0)
+        # The producing task is held by its own submission as before, and by none of the organizer's.
+        code, answer = self.coordination('submit', producer, '--folder', producer / 'work/part')
+        self.assertEqual(code, 1)
+        self.assertIn(f'Your submission is at the peer stage of pipeline {part}', answer['error'])
+        # The organizer's assignment is as it was, and no peer waits for what it submitted.
+        job = engine.state['jobs'][engine.state['sessions']['sorganizer']['job']]
+        self.assertEqual((job['status'], job['pipeline'], job['task']), ('running', None, {'batch': [], 'batch_frozen': True}))
+        own = [pid for pid in self.submissions(engine) if engine.state['pipelines'][pid]['submission']['by'] == 'sorganizer']
+        self.assertEqual([engine.held(engine.state['jobs'][pid + ':peer']) for pid in own], [None, None])
+
+    def test_an_organizers_submission_goes_through_its_peer_and_review_into_the_canon(self):
+        engine = Runner(self.instance, self.skill)
+        organizer = self.organizer(engine)
+        found = self.work(organizer / 'work/found', **{'notes.md': 'The induction, as far as it goes.\n'})
+        code, answer = self.coordination('submit', organizer, '--folder', found)
+        self.assertEqual(code, 0, answer)
+        engine.ingest_inputs()
+        pid, = self.submissions(engine)
+        submission = {'by': 'sorganizer', 'role': 'organizer', 'task': None, 'reason': None}
+        self.assertEqual(engine.state['pipelines'][pid]['submission'], submission)
+        source = engine.session_dir(engine.state['pipelines'][pid]['producer'])
+        self.assertEqual(tree_hashes(source / 'output'), tree_hashes(found))
+        # One peer session, told who submitted the work and in which role.
+        peer = self.dispatched_peer(engine, pid)
+        assigned = read_json(peer / 'input.json')
+        self.assertEqual((assigned['pipeline'], assigned['task']['source'], assigned['task']['source_role'],
+                          assigned['task']['submission']),
+                         (pid, str(source), 'submission', submission))
+        self.finish_submission_peer(engine, peer)
+        # One review of that peer's candidate.
+        key = pid + ':review:' + peer.name
+        review_task = engine.state['jobs'][key]['task']
+        self.assertEqual((engine.state['pipelines'][pid]['stage'], review_task['source'], review_task['peer']),
+                         ('review', str(source), str(peer)))
+        self.ended_review(engine, key, self.verdicts(Path(review_task['candidate'])))
+        engine.finish('sreview', engine.state['sessions']['sreview'])
+        self.drain(engine)
+        pipeline = engine.state['pipelines'][pid]
+        self.assertEqual(pipeline['stage'], 'done', engine.state['jobs'][key].get('last_error'))
+        event = read_json(self.instance / 'knowledge/events' / (pipeline['record'] + '.json'))
+        self.assertEqual((event['kind'], event['producer_role'], event['pipeline']), ('change', 'submission', pid))
+        self.assertEqual(read_json(self.instance / 'knowledge' / event['folder'] / 'provenance.json'),
+                         {'producer_session': source.name, 'peer_session': peer.name, 'review_session': 'sreview',
+                          'pipeline': pid, 'submission': submission})
+        self.assertTrue((self.instance / 'canon/approaches/Small/root/induction.md').is_file())
+        self.assertEqual(replay(self.instance)['changes'][pipeline['record']]['role'], 'submission')
+        # The organizer's own assignment went on meanwhile and is as it was.
+        job = engine.state['jobs'][engine.state['sessions']['sorganizer']['job']]
+        self.assertEqual((job['status'], job['session']), ('running', 'sorganizer'))
 
 
 class RepairTests(SubmissionCase):

@@ -686,11 +686,17 @@ def unseen_requests(instance, state, ignored=()):
 def submission_in_process(instance, state, task):
     """Return the reason a direct submission blocks another one, or None.
 
+    `task` is the pipeline of the producing task that submits, and the parts of one task go to a peer
+    one at a time. An organizer has no pipeline and gives None: what it submits is no part of a task,
+    and no earlier submission holds it, as none holds the operator's.
+
     Check the saved pipelines before looking for uncollected requests. Runner.take_submission
     marks the request as seen and adds its pipeline in the same save. If that happens between
     reads, the request file is still there and the earlier state still counts it as unseen.
     """
 
+    if task is None:
+        return None
     for pid, pipeline in state['pipelines'].items():
         if (pipeline.get('submission') or {}).get('task') == task and pipeline['stage'] != 'done':
             return (f'Your submission is at the {pipeline["stage"]} stage of pipeline {pid}. '
@@ -708,7 +714,14 @@ def submission_in_process(instance, state, task):
 
 
 def submit(session, folder):
-    """Request peer work on a copy while the producer continues the investigation.
+    """Request peer work on a copy while the submitting session goes on with its own work.
+
+    A producer submits a finished part of its investigation. An organizer submits work that its own
+    change may not carry, such as a change of an argument or a new claim, which reaches the canon
+    through a peer and a review. The request names the pipeline of the producer's task under `task`,
+    and None for an organizer, whose assignment has no pipeline, as for a submission of the operator
+    (runner.main, `submit`). Each submission that the runner collects starts one peer session, whose
+    candidate one review judges (Runner.take_submission).
 
     Return the request path and file count. Only collection by Runner.ingest_inputs creates
     the submission pipeline. Leave the producer’s output timestamps untouched because
@@ -719,8 +732,8 @@ def submit(session, folder):
     inp = read_json(session / 'input.json')
     instance, sid, role = Path(inp['instance']), inp['session'], inp['role']
     require_current_instance(instance)
-    if role not in PRODUCERS:
-        raise ValueError('Only attempts, explorers and formalizers can submit a part. '
+    if role not in (*PRODUCERS, 'organizer'):
+        raise ValueError('Only attempts, explorers, formalizers and organizers can submit work to a peer. '
                          f'Follow the {role} guide to hand on your work.')
     state = read_json(instance / 'runner/state.json')
     if not session_live(state, sid):
@@ -794,6 +807,8 @@ def main():
                          'Success ends the lease and commits you to the question. A refusal leaves any lease '
                          'in place. Release an unused lease with question-release.',
         'submit': 'Submit a finished part of an attempt, exploration or formalization while you keep working. '
+                  'As an organizer, submit work that your own change cannot carry. Each submission the runner '
+                  'collects starts one peer session and one review. '
                   'The command copies the folder. Save the request path so you can check whether the runner '
                   'accepted the copy. Later edits to the original will not reach the peer. '
                   'See "Following a submission" in context/reference/retained-work.md.',

@@ -130,7 +130,11 @@ For every natural number $n$, $1 + 3 + \\dots + (2n - 1) = n^2$.
 # negation of this root, `¬ (∀ n : Nat, oddSum n = n * n)`, is such a statement and is valid Lean as well.
 ROOT_CLOSED = ROOT.replace('theorem root (n : Nat) : oddSum n = n * n', 'theorem root : ∀ n : Nat, oddSum n = n * n')
 CHALLENGE = DEFS + '-- do-math: root\n' + ROOT.split('public import Small.Defs\n\n')[1]
-ROOTS = {'default': ROOT, 'closed': ROOT_CLOSED}
+# The same root with a binder that has no name. Lean names such a binder after the module, so the statement
+# hash of this root is another in another module while its text and its term stay the same (canon_lean.py).
+ROOT_UNNAMED = ROOT.replace('theorem root (n : Nat) : oddSum n = n * n',
+                            'theorem root (n : Nat) [Inhabited Nat] : oddSum n = n * n')
+ROOTS = {'default': ROOT, 'closed': ROOT_CLOSED, 'unnamed': ROOT_UNNAMED}
 
 
 def theorem(name, statement, uses=(), proof='sorry', doc=None):
@@ -392,7 +396,8 @@ class InstanceCase(unittest.TestCase):
     def candidate(self, modules=None, replace=None, records=None, approaches=None, understanding=None,
                   questions=None, resolutions=None, imports=None, title='A contribution', prepare=True):
         """A prepared candidate folder. modules, records, approaches and understanding map relative
-        paths to text; replace maps a declaration to its new complete text."""
+        paths to text; replace maps a declaration to its new complete text, or to None for a replacement that
+        names no file and keeps the declaration the canon has."""
         folder = self.root / ('candidate-' + uuid.uuid4().hex)
         for sub, files in (('lean', modules), ('records', records), ('approaches', approaches),
                            ('questions', understanding)):
@@ -402,10 +407,12 @@ class InstanceCase(unittest.TestCase):
                 path.write_text(text, encoding='utf-8', newline='\n')
         entries = []
         for number, (name, text) in enumerate((replace or {}).items()):
-            path = folder / 'replace' / f'{number}.lean'
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding='utf-8', newline='\n')
-            entries.append({'declaration': name, 'file': f'replace/{number}.lean', 'imports': (imports or {}).get(name, [])})
+            entries.append({'declaration': name, 'imports': (imports or {}).get(name, [])})
+            if text is not None:
+                path = folder / 'replace' / f'{number}.lean'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding='utf-8', newline='\n')
+                entries[-1]['file'] = f'replace/{number}.lean'
         folder.mkdir(parents=True, exist_ok=True)
         write_json(folder / 'change.json', {'title': title, 'description': 'A precise contribution with its limitations.',
                                             'replace': entries, 'questions': questions or [],
@@ -452,14 +459,13 @@ class InstanceCase(unittest.TestCase):
         folder = self.instance / 'runner/search' / work
         folder.mkdir(parents=True, exist_ok=True)
         write_json(folder / 'request.json', {'kind': 'descent-test', 'key': work, 'caller': output.parent.name})
-        write_json(folder / 'result.json', {'complete': True, 'text': '', 'failed': 0, 'tests': tests})
+        write_json(folder / 'result.json', {'complete': True, 'text': '', 'tests': tests})
         write_json(output / 'descriptions/tests.json', {**tests, 'work': work})
         return work
 
     def verdicts(self, folder, **overrides):
         """An assessment that confirms and accepts every proof of a prepared candidate, unless overridden, with
-        ENTRY_REVIEW as the commentary on each approach entry and understanding text the candidate carries, and
-        that puts in place every bibliography entry the candidate corrects."""
+        ENTRY_REVIEW as the commentary on each approach entry and understanding text the candidate carries."""
         receipt = read_json(folder / 'prepared.json')
         change = read_json(folder / 'change.json')
         rows = []
@@ -480,9 +486,7 @@ class InstanceCase(unittest.TestCase):
                 'questions': [{'proposal': q['id'], 'verdict': 'admitted', 'reason': 'Important and exactly stated.'}
                               for q in change['questions']],
                 'resolutions': [{'proposal': r['id'], 'resolved': True, 'reason': 'The account settles the question.'}
-                                for r in change['resolutions']],
-                'bibliography': [{'key': key, 'replaces': True, 'reason': 'The same work, with the entry corrected.'}
-                                 for key in change.get('replace_bibliography', [])]}
+                                for r in change['resolutions']]}
 
     def publish(self, folder, assessment=None, role='attempt', question=None, engine=None, expect=True):
         """Publish a prepared candidate as the runner does after a review: queue it and carry it through.

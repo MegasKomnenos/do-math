@@ -134,12 +134,35 @@ A later author looking up theorems used in the proof may never encounter the pap
 
 ### The bibliography
 
-Reuse an existing key for the same work. As a peer, put new entries in `output/bibliography.bib` in your proposed change. Start each entry at the beginning of a line with its type and key, as in `@article{Example2003,`.
+When you follow a citation, check that the key leads to the work and version the argument uses. Reuse the key for that version. A different work or version needs a separate key.
+
+As a peer or organizer, put new entries in `output/bibliography.bib`. Start each entry at the beginning of a line with its type and key, as in `@article{Example2003,`.
 
 For the program to recognize bracketed citations, begin each new key with an ASCII letter or digit. In the rest of the key, use only ASCII letters, digits and the characters `_.+:-`.
 
-Include the authors, title, publication details, year and available identifiers. Examples include a DOI in `doi`, a versioned arXiv identifier in `eprint` or an MR or Zbl number. Write the entry as it should appear in print. Even `note` can appear in the references, so use it for bibliographic details such as the translator of an edition. Comments on which version you checked or how theorem numbers changed belong in the record.
+Include the authors, title, publication details, year and available identifiers. Examples include a DOI in `doi`, a versioned arXiv identifier in `eprint` or an MR or Zbl number. Confirm each detail in a registry or in the work itself. Write the entry as it should appear in print. Even `note` can appear in the references, so use it for bibliographic details such as the translator of an edition. Comments on which version you checked or how theorem numbers changed belong in the record.
 
-A published entry may lack an identifier or give a detail wrongly. As a peer, you can correct it under its existing key. Supply the complete corrected entry and [list the key in the manifest](change-format.md#evidence-and-sources). Every record that cites the key will then lead to the corrected entry, so check that it still describes the work and version those records rely on. Confirm each corrected detail in a registry or in the work itself and note the check in your log. A second key for the same work would leave the bibliography with two entries for it. If the published entry describes a different work from the one you need, leave it in place and give your work a new key.
+Check new keys against `canon/bibliography.bib` before submission. Preparation finds repeated keys regardless of case, even in one proposal. Case or spacing changes in an entry can cause conflicts.
 
-Check the keys against the current `canon/bibliography.bib` before submission. If another session proposes the same key for a different work, [coordinate](tools.md) while the proposals can still change. If an intervening publication added a different entry under the key you chose or changed an entry you corrected, the runner defers the entire candidate for reconciliation. Compare the works, choose distinct keys where necessary and update every affected reference. When following a published citation, check that the key actually leads to the work and version the argument uses.
+If two proposals use the same key for different works or versions, [coordinate](tools.md#messages) while both can still change. Choose distinct keys and update all affected references to avoid a [conflict at publication](change-format.md#what-publication-can-change).
+
+A peer’s citations and bibliography entries come under both advisory examination and official review.
+
+#### Correcting a published entry
+
+A published entry may lack an identifier, give the wrong year or leave the version unclear. A correction takes effect at once for every citation of the key, including a record’s `source` field. No review follows.
+
+Look for the key in records, approach entries and question accounts. Which work and version do they rely on? The corrected entry must still identify that work and version. Confirm the corrected details in a registry or in the work itself.
+
+The researcher who finds and verifies the error corrects the entry directly. Examiners and delegates report problems to the researcher who asked for the work.
+
+Use the exact published key throughout. Run `bibliography <key>` with `commands.canon` to get the entry and its hash. Write the complete corrected entry to a file under `work/`, changing only what the error requires. Supply the hash and file as follows.
+
+```text
+python <canon tool> bibliography <session folder> Example2003 --sha256 <hash> --replacement work/Example2003.bib
+```
+
+The command checks that the key exists, the current entry has the hash you supplied and the file contains a single entry under that key. It changes only the published bibliography and records neither the author of the correction nor the evidence for it.
+
+* `replaced: true` gives the key and the new `sha256`.
+* `replaced: false` leaves the bibliography unchanged. Check `failed` and `reason` before retrying. The response includes the current hash if the command read the entry. If the hash differs, another session may have corrected the entry. Read it again to see what still needs changing.

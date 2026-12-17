@@ -107,7 +107,7 @@ To issue a control or launch command, use `python $runner <command> $instance`.
 
 | Command | What continues | What to verify |
 |---|---|---|
-| `stop` | At the next dispatch check, the runner pauses all new sessions, including peers and reviewers. Hosts wait before starting another turn. Current turns, collection, queuing and publication can continue. | `stopped` is true. For maintenance, also wait for the conditions in [Recovery](../operator/recovery.md). |
+| `stop` | At the next dispatch check, the runner pauses all new sessions, including peers and reviewers. Hosts wait before starting another turn. Current turns, collection, queuing and publication can continue. | `stopped` is true. For cleanup or a change of Lean, [check that the run is ready](../operator/recovery.md#prepare-for-cleanup-or-a-change-of-lean). |
 | `drain` | Lifts any stop. The runner holds back fresh attempts, explorations and formalizations. New sessions can take over existing tasks. Peer work, review, repairs, reconciliation, intake, scheduled organizer work and publication can continue. | `draining` is true and `stopped` is false. Check that a runner is alive to process the work. |
 | `resume` | Clears **both** stop and drain. The runner can start fresh work again once other conditions allow it. An open intake still blocks new producer sessions. | Both flags are false. If the runner has exited, also use `start` to continue. |
 | `start` | Starts a detached runner and leaves existing controls in force. | Check the returned PID and new logs, then `status`. A short run can finish before you check. |
@@ -115,7 +115,7 @@ To issue a control or launch command, use `python $runner <command> $instance`.
 
 ### Verify a pause or a drain
 
-For a pause, verify `stopped` and report any work that’s still active. Leave the runner available to collect it. A host may be waiting for another turn, and a completed review can still lead to publication. For cleanup or a change of Lean, follow the additional checks in [Recovery](../operator/recovery.md#prepare-for-cleanup-or-a-change-of-lean).
+For a pause, verify `stopped` and report any work that’s still active. Leave the runner available to collect the work. A completed review can still lead to publication. A session [waiting for another turn](../operator/recovery.md#check-how-the-conversation-ended) may have files ready in `output/` that the runner hasn’t collected.
 
 A drain has no time limit. Researchers use the usual criteria to decide when to finish, and successors can continue their work in new sessions. The runner waits for active sessions, publications, open intakes and all pending jobs except those that would start fresh research.
 
@@ -147,7 +147,7 @@ Before canceling a session, check what the user wants to preserve. Canceling a p
 
 1. Issue `stop` and verify that `stopped` is true. If the runner exited unexpectedly with work outstanding, diagnose the failure. Restart the runner with the stop still in force so it can collect sessions and finish publications.
 2. Let current turns finish where possible. To cancel a session the user wants to end, check its ID and role in `state.sessions` and its task in `state.jobs`. Set `$id` to that session ID and run `python $runner kill-session $instance $id`. Check `terminated` for the intended ID. Verify that the host exited and the runner collected the work.
-3. Check for hosts waiting for another turn. A session can still appear as `running` with `end_check.status` set to `waiting_dispatch`. If the user wants to preserve these conversations, keep dispatch paused and leave the runner and hosts alive. Report the pause and end this procedure here. For a full shutdown, cancel the waiting sessions as in step 2 and verify collection.
+3. Check for hosts waiting for another turn. A session can still appear as `running` with `end_check.status` set to `waiting_dispatch`. If the user wants to preserve these conversations, keep dispatch paused and leave the runner and hosts alive. Report the pause and end this procedure here. For a full shutdown, cancel the waiting sessions as in step 2 and verify collection. A canceled peer, reviewer or organizer gets a replacement even if its output was already complete.
 4. Wait until no sessions are `starting`, `running` or `publishing` and no publication is active or queued. Check for surviving computations, active `lean.builds` and queued or running compilations. If work remains and you can’t explain why, follow [Recovery](../operator/recovery.md) before proceeding. If the runner is still alive, match both `process.pid` and `process.birth` in `runner/process.json` to the live process. The operating system can reuse a PID. End only the verified runner. On Windows, use `Stop-Process -Id` with that ID. Never target all Python processes. Verify the exit and recheck `runner_alive`.
 5. Read `status` again. Leave a shared broker (`lean.broker.shared`) running for its other instances. For a live private broker (`lean.broker_alive`), check `lean.state_request_answered`. If it’s false, [investigate the broker](lean-broker.md) before relying on an empty queue. Once all builds have ended and `lean.queued` and `lean.running` are empty, match `lean.broker.process.pid` and the creation time to the live process. End only that process. Confirm that it exited and check for surviving compilations.
 
@@ -159,7 +159,7 @@ The instance remains available. When the user wants to continue, use `drain` for
 
 The commands below save requests for the runner to process. Check first that the runner collected the request, then verify what changed. A successful command tells you only that the request is on disk.
 
-Read [Contributions](../operator/contributions.md) before submitting mathematics or asking the runner to publish questions or index descriptions. That guide also covers two commands that write directly, bypassing this queue. Use `input --file <file>` for future sessions and `message <session-ID> --file <file>` for one current session.
+Read [Contributions](../operator/contributions.md) before submitting mathematics or asking the runner to publish questions or index descriptions. That guide also covers three commands that write directly, bypassing this queue. Use `input --file <file>` for future sessions and `message <session-ID> --file <file>` for one current session. The canon command `bibliography` replaces a published bibliography entry.
 
 For the commands below, use `python $runner <command> $instance <options>`. On success, these commands return JSON on stdout. An ordinary refusal returns 1 with an error on stderr. A command-line syntax error returns 2 with usage information. Check the exit code and output before assuming a request exists.
 

@@ -14,7 +14,10 @@ reported as 2.5pt too wide without those lines and as 12.5pt too wide with them.
 The script of a scenario gives, for a key, what the sessions with that key write, one entry for each
 session in turn and the last entry for every later one. A session looks for `<kind>:<section>`, then,
 when its section is `<word>-<rest>`, as that of a repair of one section is, for `<kind>:<word>`, then
-for `<kind>`. An entry maps each file to its text. With the key `@stopped` it stands for a session
+for `<kind>`. An entry maps each file to its text. With the key `@answers` and an action, `revised` or
+`kept`, a repair session also writes `output/response.json` with that answer to every finding of its
+`findings.json`, each with the note `<action> <number>`, as a session does that repairs the LaTeX and
+leaves every part unchanged. With the key `@stopped` it stands for a session
 that a safeguard of the AI system stopped, and with `@refused` for one whose provider has no capacity
 for the model: the session writes the files of the entry, prints what the CLI prints in that case and
 ends with the exit code 1. Sessions may run side by side, so the record of the calls is kept under a
@@ -92,6 +95,12 @@ def play(scenario, folder, task, names, **more):
                 if not name.startswith('@'):
                     (folder / name).parent.mkdir(parents=True, exist_ok=True)
                     (folder / name).write_text(content, encoding='utf-8', newline='\n')
+            if '@answers' in entry:
+                found = json.loads((folder / 'findings.json').read_text(encoding='utf-8'))
+                count = len(found['findings'] if isinstance(found, dict) else found)
+                (folder / 'output' / 'response.json').write_text(json.dumps(
+                    [{'finding': number, 'action': entry['@answers'], 'note': f"{entry['@answers']} {number}"}
+                     for number in range(1, count + 1)]), encoding='utf-8', newline='\n')
         calls.append({'key': key, 'kind': task['kind'], 'section': task['section'], 'folder': folder.name,
                       'given': given, 'prompt': prompt, **more})
         write_text(record, json.dumps(calls))
@@ -124,6 +133,13 @@ def stand_in_tex(arguments):
     for number, line in enumerate(text.splitlines(), 1):
         if '\\undefinedmacro' in line:
             print(f'./paper.tex:{number}: Undefined control sequence.\nl.{number} \\undefinedmacro')
+            return 1
+        if '\\loggedmacro' in line:
+            # TeX writes an error to its log and to the console alike, and the paper command reads both.
+            error = '\n'.join(['! Undefined control sequence.', f'l.{number} \\loggedmacro', '',
+                               'The control sequence above was never defined.', ''])
+            Path('paper.log').write_text(error + '\n', encoding='utf-8')
+            print(error)
             return 1
     log = ['This is a stand-in for TeX.']
     for number, line in enumerate(text.splitlines(), 1):

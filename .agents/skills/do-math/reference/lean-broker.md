@@ -79,7 +79,7 @@ Keep the following settings under `lean` in the **instance’s** `settings.json`
 |---|---|---|
 | `threads` | `2` | Sets the Lean thread count for each ordinary compile. A calibration job measuring import costs uses one thread. |
 | `priority` | `below_normal` | Sets process priority when jobs compete for resources. Other choices are `normal` and `idle`. |
-| `calibration_expect_mb` | `2048` | Supplies the memory estimate for calibration and runner builds. The candidate commands `prepare` and `verify` also use it when the caller omits `--expect-mb`. |
+| `calibration_expect_mb` | `2048` | Supplies the memory estimate for calibration and the builds `init` makes. When estimating memory automatically, the client uses this value for each target that lacks matching measurements. |
 | `default_spread` | `0.5` | Estimates how much memory use varies between compiles after subtracting the cost of imports. The broker uses this estimate when it lacks usable measurements for the instance. |
 
 Use positive integers for budgets, thread counts and compile estimates unless the table allows `null`. The settings `min_free_memory_mb` and `max_passes` take nonnegative integers. Use finite nonnegative numbers for `confidence` and `default_spread`.
@@ -221,9 +221,9 @@ If the commit limit is delaying compiles, explain that enlarging the page file c
 
 The broker samples private memory for each compile and its child processes. For a running job, compare `measured.current_mb` with `measured.peak_mb`, the highest sample so far. A final peak of zero means there was no usable sample. Brief peaks or a gap in service can cause the recorded peak to fall short of actual usage.
 
-Compare the peak with `expect_mb` to judge the caller’s estimate. The higher of that estimate and the baseline appears in `reserve.expected_mb`. Measurements above the baseline help the broker estimate how much memory use varies between jobs.
+Compare the peak with `expect_mb`, the [estimate for one compile](lean.md#how-much-memory-the-broker-reserves) that the request carried. A build uses the same estimate for every module it compiles. Each job’s `reserve.expected_mb` is the higher of that estimate and the job’s baseline. Measurements above the baseline help the broker estimate how much memory use varies between jobs.
 
-In `status`, the `finished` list shows up to 20 recent jobs. Use `result` to see a job’s reason, measurements and exit code. The `calibration` and `cache` fields in the status report give paths for this instance. [Working in Lean](lean.md) explains how to compare similar compiles.
+In `status`, the `finished` list shows up to 20 recent jobs. Use `result` to see a job’s reason, measurements and exit code. The `calibration` and `cache` fields in the status report give paths for this instance.
 
 ## Recover service or change the installation
 
