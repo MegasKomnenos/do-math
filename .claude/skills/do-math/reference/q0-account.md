@@ -14,7 +14,7 @@ Show how much work remains. If an argument reduces the root to a family of cases
 
 Consider what the results on a side question tell you together. An answer may supply a missing step in a proof of the root. Even without an answer, the investigation may have revealed a connection worth exploring in its own right. Explain why it looks promising, what evidence supports it and what’s still conjectural.
 
-Every session reads the account in full. To limit the space it takes in each pack, keep it within **40,000 characters**. When space is tight, point readers to [details they can recover elsewhere](#revise-without-losing-the-mathematics). A reference may suffice for a routine lemma.
+Every session reads the account in full. To limit the space it takes in each pack, keep it within **100,000 characters**. When space is tight, point readers to [details they can recover elsewhere](#revise-without-losing-the-mathematics). A reference may suffice for a routine lemma.
 
 Keep the reasoning that explains the difficulty. Readers may need the construction that shows why an approach fails. If an estimate is too weak, show how far it falls short and why.
 
