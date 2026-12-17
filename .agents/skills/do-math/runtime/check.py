@@ -737,6 +737,24 @@ def assessment_check(data, root, candidate, model, instance, sid):
     need(set(resolved) == resolutions,
          '"resolutions" needs one entry per proposed resolution. Missing judgments — '
          + ', '.join(sorted(resolutions - set(resolved))))
+    # The published bibliography entries the candidate would replace (canon.merged_bibliography). Records anywhere
+    # in the canon cite a work by its key, so review says for each key whether the corrected entry is the same
+    # work, and the runner puts in place only the entries review selected (Runner.bibliography_selected).
+    corrected = set(change['replace_bibliography'])
+    selected = {}
+    for row in array(data.get('bibliography', []), 'assessment.bibliography'):
+        need(row.get('key') in corrected,
+             f"\"bibliography\" judges {row.get('key')!r}, which the candidate does not list under "
+             '"replace_bibliography". Listed keys — ' + (', '.join(sorted(corrected)) or 'none'))
+        need(row['key'] not in selected, f"\"bibliography\" judges the key {row['key']} twice")
+        need(type(row.get('replaces')) is bool,
+             f"bibliography entry {row['key']}: say with \"replaces\" whether to use the corrected entry (true) "
+             'or keep the published one (false)')
+        text(row.get('reason'), f"bibliography entry {row['key']}: reason")
+        selected[row['key']] = row['replaces']
+    need(set(selected) == corrected,
+         '"bibliography" needs one entry per key under "replace_bibliography" in change.json. Missing judgments — '
+         + ', '.join(sorted(corrected - set(selected))))
     known = set(model['elements']) | set(receipt['added'])
     concerns_check(data.get('concerns', []), model, judged)
     # A report names a description of the canon or one that the candidate brings: the line of a module the

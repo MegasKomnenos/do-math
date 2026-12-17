@@ -45,7 +45,7 @@ Include the five fields below in every candidate assessment, even if you exclude
 | `feedback` | Give the path to your feedback file relative to `output/`. |
 | `elements` | Give one object for each name in `added` and `replaced` in the frozen `prepared.json`. Use `[]` if both lists are empty. Edits confined to a record receive no element verdict. Discuss them in feedback. |
 
-Judge replacements, questions and resolutions separately from the decision to publish. If you exclude the candidate, check [what to omit or decline](#exclusion). The examples below show individual fields in `assessment.json`. The [complete example](#example-of-a-complete-candidate-assessment) shows how several decisions fit together.
+Judge replacements, corrected bibliography entries, questions and resolutions separately from the decision to publish. If you exclude the candidate, check [what to omit or decline](#exclusion). The examples below show individual fields in `assessment.json`. The [complete example](#example-of-a-complete-candidate-assessment) shows how several decisions fit together.
 
 ### One entry for each element
 
@@ -155,6 +155,20 @@ In `reason`, explain what supports the answer or what remains unanswered. For an
   {"proposal": "upper", "resolved": false, "reason": "The argument leaves the endpoint open."}
 ]
 ```
+
+### Corrected bibliography entries
+
+If `change.json` lists keys under `replace_bibliography`, give one judgment per key in `bibliography`. Otherwise, omit the array or use `[]`.
+
+Set `key` to the listed key. Set `replaces` to true if the corrected entry in the candidate’s `bibliography.bib` should take the place of the published one. Use false to keep the published entry. In `reason`, say what you compared and where you confirmed the corrected details.
+
+```json
+"bibliography": [
+  {"key": "Example2003", "replaces": true, "reason": "Both entries describe the same article. The registry record confirms the added DOI and the page range."}
+]
+```
+
+With `replaces: false`, the runner leaves the published entry in place and can still install the rest of the candidate. Citations of that key then lead to the published entry, including citations in the candidate’s own texts. If one of those texts relies on the correction, explain the consequence in your feedback.
 
 ### Example of a complete candidate assessment
 

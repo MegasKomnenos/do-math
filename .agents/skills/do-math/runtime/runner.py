@@ -1717,6 +1717,20 @@ class Runner:
         return change, {relative[:-3]: records[relative[:-3]] for relative in change['records']
                         if relative[:-3] not in skipped}
 
+    def bibliography_selected(self, publication, change):
+        """The keys under "replace_bibliography" of a candidate whose corrected entries review put in place.
+
+        Review says for each such key whether the corrected entry takes the place of the published one
+        (check.assessment_check). A declined correction leaves the published entry as the canon has it
+        (canon.merged_bibliography). A change that names no key has none, and no assessment is read for it:
+        an organizer's change, which has no review, names none (canon_tool.build_candidate refuses a key
+        without the entry, and check.organization_check the file that would hold it)."""
+        if not change['replace_bibliography']:
+            return []
+        assessment = read_json(self.session_dir(publication['session']) / 'output/assessment.json')
+        declined = {row['key'] for row in assessment['bibliography'] if row['replaces'] is False}
+        return [key for key in change['replace_bibliography'] if key not in declined]
+
     def publication_failed(self, publication, reason):
         """A candidate that cannot be applied or does not build on the canon as it now is, or that the check of what
         it changed refuses.
@@ -2015,6 +2029,11 @@ class Runner:
             # The index records the axioms Lean reported. Compilation alone cannot establish that
             # kernel checking was enabled for every declaration. See operator/results.md.
             applied = {key: checked[key] for key in ('added', 'replaced', 'records', 'retired')}
+            if change['replace_bibliography']:
+                # The bibliography entries this publication replaces, for a candidate that names any: a replay
+                # shows them in the log (knowledge.change_event), and the written part puts no other corrected
+                # entry in place (canon.apply_written).
+                applied['bibliography'] = self.bibliography_selected(publication, change)
             withheld = publication.get('withheld')
             if withheld:
                 # Read by a replay with the rest of the change (knowledge.change_event): what the change leaves out,
@@ -2035,8 +2054,9 @@ class Runner:
 
         Without a conflict the reviewed change can proceed, even if its only contribution is the
         explanation in the log. With a conflict, defer the whole candidate if a new module name
-        is taken or no independent material remains (canon.carries_anything). Otherwise publish
-        the remainder under the existing verdicts.
+        is taken, if an evidence file or a bibliography entry conflicts (canon.supporting_files), or if
+        no independent material remains (canon.carries_anything). Otherwise publish the remainder
+        under the existing verdicts.
 
         Keep the reconciliation pipeline ID across retries so applied.json points to the pipeline
         that receives the deferred work, the available versions and the review.
@@ -2072,7 +2092,10 @@ class Runner:
                     'propose it under your own peer session ID with a new label.')}
                     for qid in occupied)
         try:
-            supporting_files(canon, self.publication_candidate(publication), change)
+            selected = self.bibliography_selected(publication, change)
+            supporting_files(canon, self.publication_candidate(publication), change,
+                             receipt['bibliography_bases'] if selected else None,
+                             [key for key in change['replace_bibliography'] if key not in selected])
         except CanonError as exc:
             # Citations and evidence references can occur anywhere in the proposal.
             taken.append({'reason': str(exc)})

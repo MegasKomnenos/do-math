@@ -26,7 +26,7 @@ from canon import (Canon, CanonError, add_imports, apply_lean, apply_rearrangeme
                    beyond_allowed, build_outcome, candidate_records, check_applied, copy_canon, copy_tree,
                    name_forms, retired_text, token_difference,
                    declaration_text, drop_modules, empty_index, extraction_source, header_scan, history_entry,
-                   library_modules, load_change, merge_bibliography, module_file, name_parts, name_path,
+                   library_modules, load_change, merge_bibliography, module_file, name_parts, name_path, supporting_files,
                    parse_approach, parse_record, parse_rows, path_name, path_part, read_approaches,
                    read_record, record_file, remove_derived, replace_span, required_pairs, sha256_text,
                    split_review, statement_differences, sync_tree, tree_hash, update_index, with_importers,
@@ -615,7 +615,8 @@ class LoadChangeTests(TempCase):
         folder.mkdir()
         write_json(folder / 'change.json', {'title': 'A remark', 'description': 'Nothing but its manifest.'})
         change = load_change(folder)
-        for key in ('replace', 'questions', 'resolutions', 'retire', 'modules', 'records', 'approaches', 'understanding'):
+        for key in ('replace', 'questions', 'resolutions', 'retire', 'replace_bibliography', 'modules', 'records',
+                    'approaches', 'understanding'):
             self.assertEqual(change[key], [], key)
 
     def test_imports_of_a_replacement_are_optional(self):
@@ -668,6 +669,14 @@ class LoadChangeTests(TempCase):
             'retired declaration that is no text': ({'retire': [{**retirement, 'alternative': 7}]},
                                                     'of a retirement are nonempty text'),
             'retirement with a blank reason': ({'retire': [{**retirement, 'reason': ' '}]}, 'of a retirement are nonempty text'),
+            'bibliography keys that are no array': ({'replace_bibliography': 'knuth1997'},
+                                                    '"replace_bibliography" is an array of bibliography keys'),
+            'bibliography key that is no text': ({'replace_bibliography': [7]},
+                                                 '"replace_bibliography" is an array of bibliography keys'),
+            'blank bibliography key': ({'replace_bibliography': [' ']},
+                                       '"replace_bibliography" is an array of bibliography keys'),
+            'repeated bibliography key': ({'replace_bibliography': ['knuth1997', 'Knuth1997']},
+                                          '"replace_bibliography" lists a key twice'),
         }
         write(self.root / 'outside.lean', INFORMAL)  # so that leaving the folder is the only fault of that case
         for label, (change, message) in cases.items():
@@ -2571,6 +2580,68 @@ class WrittenPartTests(TempCase):
         self.apply([])
         self.assertEqual(self.files(self.canon.root), [])
         self.assertFalse(self.canon.history.exists())
+
+    KNUTH = '@book{knuth1997,\n  title = {The Art of Computer Programming}\n}'
+    GAUSS = '@article{gauss1801,\n  title = {Disquisitiones}\n}'
+    CORRECTED = '@book{knuth1997,\n  title = {The Art of Computer Programming},\n  year = {1997}\n}'
+
+    def corrects(self, *keys, entry=None):
+        """A candidate that names `keys` under replace_bibliography and brings CORRECTED, or `entry`, as its
+        bibliography, against a canon that holds KNUTH and GAUSS in this order."""
+        write(self.canon.bibliography, self.KNUTH + '\n\n' + self.GAUSS + '\n')
+        write_json(self.candidate / 'change.json', {'title': 'A change', 'description': 'What it does.',
+                                                    'replace_bibliography': list(keys)})
+        write(self.candidate / 'bibliography.bib', (entry or self.CORRECTED) + '\n')
+        return load_change(self.candidate)
+
+    def test_a_named_bibliography_entry_is_replaced_where_it_stands(self):
+        change = self.corrects('knuth1997')
+        apply_written(self.canon, self.candidate, change, {'records': [], 'bibliography': ['knuth1997']}, 12, 'c-new', None)
+        self.assertEqual(self.canon.bibliography.read_text(encoding='utf-8'), self.CORRECTED + '\n\n' + self.GAUSS + '\n')
+        self.assertEqual(self.files(self.canon.history), ['bibliography/knuth1997/000012-entry.md'])
+        left = (self.canon.history / 'bibliography/knuth1997/000012-entry.md').read_text(encoding='utf-8')
+        self.assertIn('knuth1997: entry replaced at revision 12 by c-new', left.split('\n')[0])
+        self.assertIn('`bibliography.bib`', left)
+        self.assertIn('-  year = {1997}', left)
+        # A publication that repeats the step after the runner was ended finds the corrected entry in place.
+        before = self.canon.bibliography.read_bytes()
+        apply_written(self.canon, self.candidate, change, {'records': [], 'bibliography': ['knuth1997']}, 12, 'c-new', None)
+        self.assertEqual(self.canon.bibliography.read_bytes(), before)
+        self.assertEqual(self.files(self.canon.history), ['bibliography/knuth1997/000012-entry.md'])
+
+    def test_a_bibliography_entry_that_review_declined_stays_as_published(self):
+        change = self.corrects('knuth1997')
+        before = self.canon.bibliography.read_bytes()
+        apply_written(self.canon, self.candidate, change, {'records': [], 'bibliography': []}, 12, 'c-new', None)
+        self.assertEqual(self.canon.bibliography.read_bytes(), before)
+        self.assertFalse(self.canon.history.exists())
+
+    def test_supporting_files_names_the_published_entries_a_candidate_replaces(self):
+        change = self.corrects('knuth1997')
+        _, text, replaced = supporting_files(self.canon, self.candidate, change)
+        self.assertEqual(replaced, {'knuth1997': (self.KNUTH, self.CORRECTED)})
+        self.assertTrue(text.startswith(self.CORRECTED))
+        # The receipt holds the published entry, and the publication compares it with the one in place.
+        supporting_files(self.canon, self.candidate, change, {'knuth1997': self.KNUTH})
+        with self.assertRaisesRegex(CanonError, 'under knuth1997 changed after this candidate was prepared'):
+            supporting_files(self.canon, self.candidate, change, {'knuth1997': self.KNUTH + ' '})
+        # Another publication made the same correction meanwhile: nothing is left to replace.
+        write(self.canon.bibliography, self.CORRECTED + '\n\n' + self.GAUSS + '\n')
+        self.assertEqual(supporting_files(self.canon, self.candidate, change, {'knuth1997': self.KNUTH})[1:], (None, {}))
+
+    def test_a_bibliography_replacement_names_a_published_key_and_brings_its_entry(self):
+        with self.assertRaisesRegex(CanonError, 'Conflicting bibliography key knuth1997.*replace_bibliography'):
+            supporting_files(self.canon, self.candidate, self.corrects())
+        with self.assertRaisesRegex(CanonError, 'names euler1748, but canon/bibliography.bib has no entry'):
+            supporting_files(self.canon, self.candidate,
+                             self.corrects('euler1748', entry='@book{euler1748,\n  title = {Introductio}\n}'))
+        with self.assertRaisesRegex(CanonError, 'names gauss1801, but bibliography.bib in the candidate has no entry'):
+            supporting_files(self.canon, self.candidate, self.corrects('gauss1801', entry=self.KNUTH))
+        with self.assertRaisesRegex(CanonError, 'as published — knuth1997'):
+            supporting_files(self.canon, self.candidate, self.corrects('Knuth1997'))
+        (self.candidate / 'bibliography.bib').unlink()
+        with self.assertRaisesRegex(CanonError, 'bibliography.bib in the candidate has no entry'):
+            supporting_files(self.canon, self.candidate, load_change(self.candidate))
 
     def test_merge_bibliography_creates_the_file(self):
         self.assertFalse(self.canon.bibliography.exists())

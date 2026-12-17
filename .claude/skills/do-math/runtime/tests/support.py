@@ -458,7 +458,8 @@ class InstanceCase(unittest.TestCase):
 
     def verdicts(self, folder, **overrides):
         """An assessment that confirms and accepts every proof of a prepared candidate, unless overridden, with
-        ENTRY_REVIEW as the commentary on each approach entry and understanding text the candidate carries."""
+        ENTRY_REVIEW as the commentary on each approach entry and understanding text the candidate carries, and
+        that puts in place every bibliography entry the candidate corrects."""
         receipt = read_json(folder / 'prepared.json')
         change = read_json(folder / 'change.json')
         rows = []
@@ -479,7 +480,9 @@ class InstanceCase(unittest.TestCase):
                 'questions': [{'proposal': q['id'], 'verdict': 'admitted', 'reason': 'Important and exactly stated.'}
                               for q in change['questions']],
                 'resolutions': [{'proposal': r['id'], 'resolved': True, 'reason': 'The account settles the question.'}
-                                for r in change['resolutions']]}
+                                for r in change['resolutions']],
+                'bibliography': [{'key': key, 'replaces': True, 'reason': 'The same work, with the entry corrected.'}
+                                 for key in change.get('replace_bibliography', [])]}
 
     def publish(self, folder, assessment=None, role='attempt', question=None, engine=None, expect=True):
         """Publish a prepared candidate as the runner does after a review: queue it and carry it through.

@@ -35,7 +35,7 @@ output/
   approaches/<Name>/<id>.md          new and revised approach entries
   questions/<question>.md            account of an existing question
   evidence/<Name>/...                code, inputs, results and other evidence
-  bibliography.bib                   new sources
+  bibliography.bib                   new sources and corrected entries
   prepared.json                      written by commands.prepare
 ```
 
@@ -45,7 +45,7 @@ Follow the [canon’s path conventions](canon.md#files-in-the-instance). The mod
 
 In `change.json`, provide nonempty text for `title` and `description`. These fields introduce the work in the log. Make clear which conclusions depend on a proposed edit, since the runner may publish only part of the candidate.
 
-Use `replace` for proofs you supply under existing names. Put new questions in `questions` and proposed resolutions of existing questions in `resolutions`. Omit unused arrays and add no other keys. The runner identifies the rest of the work by its location in the candidate.
+Use `replace` for proofs you supply under existing names. Use `replace_bibliography` for the keys of published bibliography entries you correct. Put new questions in `questions` and proposed resolutions of existing questions in `resolutions`. Omit unused arrays and add no other keys. The runner identifies the rest of the work by its location in the candidate.
 
 ```json
 {
@@ -54,6 +54,7 @@ Use `replace` for proofs you supply under existing names. Put new questions in `
   "replace": [
     {"declaration": "Small.root", "file": "replace/root.lean", "imports": ["Small.Step"]}
   ],
+  "replace_bibliography": ["Example2003"],
   "questions": [
     {"id": "<peer session ID>-bounds", "statement": "What needs explaining?", "grounds": "Why look here?"}
   ],
@@ -176,6 +177,10 @@ Before submitting, remove unrelated files from the evidence folder. Preparation 
 
 Add BibTeX entries to `bibliography.bib`, starting each entry with `@` at the beginning of a line. Check the keys first. If the work already has a key, cite it directly. For another work, choose a new key. Even differences in capitalization or entry formatting can require you to resolve a conflict. Use the record header’s `source` field only for the work that supplies the result itself. Cite a work that poses the problem by its bracketed key under `## Literature`. Follow the [literature guide](literature.md) for source checks and the argument needed to apply a result.
 
+To correct a published entry, give the complete corrected entry under the same key in `bibliography.bib` and list the key under `replace_bibliography` in `change.json`. Write the key exactly as it appears in `canon/bibliography.bib`. If the reviewer agrees, the corrected entry takes the place of the published one, and every existing citation of that key leads to it. The runner keeps the replaced entry under `canon/history/bibliography/<key>/`. The literature guide explains [when a correction is appropriate](literature.md#the-bibliography).
+
+Preparation refuses an entry that differs from the published one unless you list its key. Two researchers may have chosen the same key for different works, and the listing tells the runner that you mean to change the entry. Preparation also refuses a listed key whose entry is identical to the published one.
+
 ### Questions and resolutions
 
 For a new question, add an entry to `questions` with exactly three fields.
@@ -233,7 +238,7 @@ Repeat the test whenever you change a description, a purpose or the choices a re
 
 Preparation compares your files with the canon as it stands when you run the command. If you drafted an edit from an older copy, the check can pass even if your draft would undo a recent correction.
 
-Before each preparation, run `commands.updates`. Read any intervening publications. Compare the proofs, records, approach entries and accounts you plan to replace with their current versions. Preserve the qualifications and review observations that still matter.
+Before each preparation, run `commands.updates`. Read any intervening publications. Compare the proofs, records, approach entries, accounts and bibliography entries you plan to replace with their current versions. Preserve the qualifications and review observations that still matter.
 
 If comparing plans or sharing evidence could help resolve a conflict, contact the other researcher through `commands.message` as described in the [tools guide](tools.md). Identify the versions, the proposed edits and what each depends on. Check any agreement against what actually appears in the canon. If nobody can act on a message now, base the proposal on the available evidence and explain what the next reader still needs to check.
 
@@ -277,6 +282,8 @@ On success, look under `replaced_texts` in the printed summary. It lists the app
 
 If an entry or account you thought was new appears there, read the existing text with `view <statement> --approach <id>` or `question <id>`. Combine the work, or choose another ID for a genuinely different approach. Organizers also check `open_reports` where present, as [Organizer output](organizer-output.md) explains.
 
+If you listed keys under `replace_bibliography`, the summary names them under `replaced_bibliography`. In `output/prepared.json`, `bibliography_bases` gives the published entry for each key as it stood at preparation. Compare it with your corrected entry and check that the two differ only where you meant to correct.
+
 After any edit, addition or removal, repeat the applicable tests and prepare again. Never edit the receipt. The separate `end-decision.json` that answers a runner request doesn’t affect it. Recheck the current versions before each run.
 
 Once the proposal is substantially complete, follow [Examinations](examinations.md). Check the findings, correct the work and repeat preparation after any change.
@@ -287,11 +294,13 @@ Before finishing, run `commands.check`. It checks the output requirements, inclu
 
 The reviewer judges a frozen copy. Later edits to the peer’s files can’t change it. The reviewer can select the candidate for publication while declining a replacement. In that case, the proposed proof and its revised record stay out of the canon. The existing verdict continues to apply unless a finding changes it or another publication replaces the proof. Readers can still learn from an approach entry.
 
+The reviewer also decides for each key under `replace_bibliography` whether the corrected entry replaces the published one. If the reviewer keeps the published entry, citations of that key in your candidate lead to that entry.
+
 A review or an organizer’s decision may wait in the publication queue after the session ends. A session marked `publishing` has finished its work. A message can’t change the queued files. Another publication can change the canon after your last check and affect what the runner can safely install.
 
 At publication, the runner compares the current canon with the versions recorded during preparation. For a proof, it compares the Lean declaration, the written proof and any `proves` or `refutes` field in the record. Records, approach entries and question accounts can also conflict, including when another publication filled a previously empty location. An organizer may have retired a proof or merged a question.
 
-A conflict over an evidence file or bibliography key sends the entire candidate to reconciliation. Any part of the proposal could refer to that material. Check every use against the evidence or source that will actually be available.
+A conflict over an evidence file or bibliography key sends the entire candidate to reconciliation. So does a corrected bibliography entry if another publication changed the published entry after preparation. Any part of the proposal could refer to that material. Check every use against the evidence or source that will actually be available.
 
 For other conflicts with an intervening publication, the runner tries to install the parts it can still publish.
 
@@ -309,7 +318,7 @@ When you see a related publication or inherit work that depends on one, check wh
 
 - `change.json` may still list a replacement the reviewer declined. After partial publication, it omits deferred replacements, question proposals and resolutions. If a proposed ID was already taken, the existing question keeps it.
 - `assessment.json` can include judgments on deferred work. Both the change description and the reviewer’s `contribution` can describe the entire proposal.
-- `applied.json` shows which changes took effect. For a partial publication, follow `withheld.pipeline` to the reconciliation. A proposal deferred in full has no published change ID. The peer assigned to reconcile the work can use `conflicts.json` to find the original materials, as described in the peer guide.
+- `applied.json` shows which changes took effect. If the candidate listed keys under `replace_bibliography`, the `bibliography` field names the entries the runner replaced and omits those the reviewer kept. For a partial publication, follow `withheld.pipeline` to the reconciliation. A proposal deferred in full has no published change ID. The peer assigned to reconcile the work can use `conflicts.json` to find the original materials, as described in the peer guide.
 
 Check each claim against what entered the canon. If an account credits a proof with answering a question but the runner deferred that proof, does the published argument still support the answer?
 

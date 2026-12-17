@@ -364,6 +364,7 @@ def change_event(model, event, files):
                              'description': change['description'], 'contribution': assessment['contribution'],
                              'role': event['producer_role'], 'added': applied['added'], 'replaced': applied['replaced'],
                              'records': applied['records'], 'question': event.get('question'),
+                             'bibliography': applied.get('bibliography', []),
                              'withheld': applied.get('withheld')}
     verdicts = {x['proposal']: x for x in assessment.get('questions', [])}
     for proposal in change.get('questions', []):

@@ -74,7 +74,7 @@ If you’re revising only the account of `q0`, put the entire text in `output/qu
 
 Let `descent-test` write `descriptions/tests.json` and `commands.prepare` write `prepared.json`. Address index problems yourself. Peers use `descriptions/reports.json` to bring problems to your attention.
 
-Leave approach entries, accounts of narrower questions, question proposals and resolutions to peers. Peers also supply new evidence files and bibliography entries.
+Leave approach entries, accounts of narrower questions, question proposals and resolutions to peers. Peers also supply new evidence files and bibliography entries and correct published entries.
 
 ### Editing an existing record
 

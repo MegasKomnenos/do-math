@@ -540,6 +540,7 @@ def whole_change(change):
             f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: "
             f"{', '.join(change['replaced']) or '(none)'}",
             *([f"  Records supplied without replacing a proof: {', '.join(other_records)}"] if other_records else []),
+            *([f"  Bibliography entries replaced: {', '.join(change['bibliography'])}"] if change['bibliography'] else []),
             # What the publication held back because the canon had changed there since the candidate was prepared;
             # the description above is that of the whole candidate.
             *([f"  Deferred because of conflicting publications: "
@@ -692,7 +693,12 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     carries a description of a module or folder the canon already has, with the reports now listed against
     the descriptions it carries (`open_reports`). `prepare` asks for that. Review's `verify` does not: nothing
     is asked of the descriptions there, and the result has no such keys. The publication applies a candidate
-    itself (Runner.advance_build) and asks for no line either."""
+    itself (Runner.advance_build) and asks for no line either.
+
+    The evidence files and the bibliography are checked against the canon for `prepare` alone
+    (canon.supporting_files), and its result holds, under `bibliography_bases`, the published entry under each
+    key of the change's "replace_bibliography". Review's `verify` compiles and leaves these files to the
+    publication, so its result holds none."""
     canon = Canon(instance)
     meta = read_json(Path(instance) / 'instance.json')
     candidate, folder = Path(candidate), Path(folder)
@@ -704,7 +710,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     index = canon.load_index()
     result = {'ok': False, 'tree': tree, 'revision': index['revision'], 'build': None, 'errors': [],
               'changed_modules': [], 'added': [], 'replaced': [], 'records': [], 'retired': [], 'entries': {},
-              'bases': {}, 'written_bases': {}, 'text_bases': {}}
+              'bases': {}, 'written_bases': {}, 'text_bases': {}, 'bibliography_bases': {}}
     organizer = role == 'organizer'
     if organizer and not (candidate / 'organization.json').is_file():
         # Said in words: reading the missing file would answer the session with the system's error text and a path.
@@ -714,8 +720,17 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                          'proposed change, and the receipt covers the file.')
     try:
         change, records, described = load_candidate(candidate)
+        # The published bibliography entries that the candidate replaces, as they stand now. The receipt keeps
+        # them, so that the publication can tell an entry that another publication changed meanwhile
+        # (canon.merged_bibliography), and review reads there what each corrected entry takes the place of.
+        sources = {}
         if not fresh:
-            supporting_files(canon, candidate, change)
+            sources = supporting_files(canon, candidate, change)[2]
+            same = [key for key in change['replace_bibliography'] if key not in sources]
+            if same:
+                raise CanonError(f'"replace_bibliography" names {", ".join(same)}, but the entry in your '
+                                 'bibliography.bib is identical to the published one. Correct the entry or '
+                                 'remove the key from the list.')
     except (CanonError, OSError, ValueError) as exc:
         result['errors'] = [str(exc)]
         return result
@@ -891,7 +906,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                   bases={name: index['entries'][name]['source_sha'] for name in lean_names
                          if name in index['entries']},
                   written_bases=written_before,
-                  text_bases=texts_before)
+                  text_bases=texts_before,
+                  bibliography_bases={key: old for key, (old, _) in sources.items()})
     if command:
         read_revision(instance, command, before, model)
     return result
@@ -911,7 +927,8 @@ def report(result):
     text of a question, sees in this list that another publication filled the place after the peer read it,
     which no other line of the summary shows. A record is left out, since its place follows from the name of
     its declaration. A result that ended before its check holds no such places, and an empty list would then
-    read as a candidate that replaces no text, so the key is there only with `ok`."""
+    read as a candidate that replaces no text, so the key is there only with `ok`. For a candidate that
+    corrects published bibliography entries, `replaced_bibliography` names their keys."""
     if result is None:
         print(json.dumps({'waiting': True, 'hint': 'The build continues. Repeat the same candidate command to collect the result.'}))
         return 124
@@ -923,6 +940,8 @@ def report(result):
     for key in ('matching_statements', 'match_check_failed'):
         if result.get(key):
             summary[key] = result[key]
+    if result['ok'] and result['bibliography_bases']:
+        summary['replaced_bibliography'] = sorted(result['bibliography_bases'])
     if 'open_reports' in result:
         # Only for a change that carries a description of a module or folder the canon already has
         # (build_candidate).

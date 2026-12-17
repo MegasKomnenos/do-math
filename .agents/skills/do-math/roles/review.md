@@ -203,7 +203,7 @@ Judge a computation by what it establishes and how it fits into the proof. How r
 
 ### What can enter the canon?
 
-Decide whether to publish the candidate as a whole. You can’t edit it or discard individual additions. You can, however, select the candidate for publication and decline a proposed replacement for an existing proof. Decide separately which questions to admit or resolve.
+Decide whether to publish the candidate as a whole. You can’t edit it or discard individual additions. You can, however, select the candidate for publication and decline a proposed replacement for an existing proof or a correction to a published bibliography entry. Decide separately which questions to admit or resolve.
 
 Publish useful work and make its limitations clear. A failed approach, an unconfirmed proof or a refuted assertion can still offer useful mathematics. A later peer may be able to repair a gap if readers can see where it is. Exclude the candidate when there’s nothing useful to preserve.
 
@@ -224,6 +224,14 @@ Follow [the replacement requirements](../reference/change-format.md#replacing-a-
 For each replacement you select for publication, check `task.concern_targets`. For each listed concern, [read the evidence](../reference/tools.md#following-an-objection) in `commands.updates` and check whether the objection still applies to the proposed proof. Give a finding about `"candidate"` for each outstanding objection to the argument. Use `undetermined` if necessary. An objection to the statement itself remains separate even when it shares the same concern ID.
 
 Report defects in the earlier proof whether or not the replacement can enter the canon. Identify the exact argument each finding would affect.
+
+### Should a corrected bibliography entry replace the published one?
+
+A candidate can correct a published bibliography entry under its existing key. The manifest lists each such key under `replace_bibliography`. If the corrected entry goes in, every citation of that key in the canon leads to it. That includes records whose `source` field names the key as the work that establishes their result.
+
+Compare the corrected entry with the published one. The frozen `prepared.json` gives the published entry under `bibliography_bases` as it stood at preparation. Check the current `canon/bibliography.bib` too, since another publication may have changed the entry. Confirm in a registry or in the work itself that both entries describe the same work and that each corrected detail is right. Search the records, approach entries and question accounts for the key to see which work and version the citing texts rely on.
+
+A correction that points existing citations to a different work or version changes what published texts claim. Such a work needs its own key. In your reason for each decision, say what you confirmed and what you couldn’t check. [Review output](../reference/review-output.md#corrected-bibliography-entries) explains how to record the decision.
 
 ### Will readers find and understand the results?
 

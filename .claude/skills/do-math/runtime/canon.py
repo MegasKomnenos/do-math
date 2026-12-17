@@ -17,6 +17,7 @@ Layout under <instance>/canon/:
                            the record of a retired proof
     history/questions/<id>/  what the replacement of a question's understanding left behind, and the
                            understanding of a question merged into this one
+    history/bibliography/<key>/  what the replacement of a bibliography entry left behind
     bibliography.bib       the sources of every result taken from the literature
     index.json             the structural index, extracted by machine at each publication that changes a Lean source
     records.json           what the records declare about their elements, gathered at each publication that
@@ -448,7 +449,7 @@ def with_importers(lean_root, library, modules):
 
 # ----------------------------------------------------------------------------- candidates
 
-CHANGE_KEYS = {'title', 'description', 'replace', 'questions', 'resolutions', 'retire'}
+CHANGE_KEYS = {'title', 'description', 'replace', 'questions', 'resolutions', 'retire', 'replace_bibliography'}
 
 
 def load_change(candidate):
@@ -461,8 +462,9 @@ def load_candidate(candidate):
 
     A candidate mirrors the canon: lean/ holds new modules, records/ new or replacing records,
     approaches/ entries, questions/ replacing understanding texts, evidence/ files, and
-    bibliography.bib entries to add. change.json names what cannot be read from the layout:
-    which existing declarations get a new proof, and the questions proposed or resolved.
+    bibliography.bib entries to add or to put in place of published ones. change.json names what cannot be
+    read from the layout: which existing declarations get a new proof, which published bibliography entries
+    are replaced, and the questions proposed or resolved.
 
     descriptions/ holds the lines of modules and the descriptions of folders (canon_index). Their names are
     returned under `module_lines` and `folder_descriptions`. Its file reports.json says which description
@@ -519,6 +521,12 @@ def load_candidate(candidate):
             raise CanonError('a retirement has "alternative", "into" and "reason"')
         if not all(isinstance(value, str) and value.strip() for value in item.values()):
             raise CanonError('"alternative", "into" and "reason" of a retirement are nonempty text')
+    keys = data.setdefault('replace_bibliography', [])
+    if not isinstance(keys, list) or not all(isinstance(key, str) and key.strip() for key in keys):
+        raise CanonError('change.json "replace_bibliography" is an array of bibliography keys. '
+                         'Use an array of nonempty strings')
+    if len({key.casefold() for key in keys}) != len(keys):
+        raise CanonError('"replace_bibliography" lists a key twice. Name each corrected entry once.')
     files = lambda folder, suffix: sorted(p.relative_to(candidate / folder).as_posix()
                                           for p in (candidate / folder).rglob('*' + suffix) if p.is_file())
     data['modules'] = files('lean', '.lean')
@@ -2176,9 +2184,15 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
     (canon_index.apply_descriptions). The receipt records this revision separately from the
     structural index revision. Without descriptions the result is empty and no receipt is read.
 
-    Evidence files are immutable. A second publication of identical bytes is a no-op."""
+    Evidence files are immutable. A second publication of identical bytes is a no-op. A bibliography entry
+    is replaced only under a key that the candidate names in "replace_bibliography" and that `applied` lists
+    under `bibliography`, which leaves out the keys review declined (Runner.bibliography_selected); `applied`
+    has that list for a candidate that names a key. The replaced entry leaves its difference under
+    history/bibliography/."""
     candidate = Path(candidate)
-    evidence, bibliography = supporting_files(canon, candidate, change)
+    evidence, bibliography, sources = supporting_files(
+        canon, candidate, change,
+        declined=[key for key in change['replace_bibliography'] if key not in applied['bibliography']])
     paths = {name_path(name): name for name in applied['records']}
     for relative in change['records']:
         name = paths.get(relative[:-3])
@@ -2230,6 +2244,9 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
             os.fsync(stream.fileno())
         replace_file(temporary, target)
     if bibliography is not None:
+        for key, (old, new) in sources.items():
+            history_entry(canon, key, 'entry', revision, change_id, old, new, 'bibliography.bib',
+                          folder=PurePosixPath('bibliography') / path_part(key))
         write_text(canon.bibliography, bibliography)
     import canon_index
     described = canon_index.candidate_descriptions(candidate)
@@ -2244,41 +2261,107 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
 BIB_ENTRY = re.compile(r'@\w+\s*\{\s*([^,\s]+)\s*,')
 
 
-def merged_bibliography(path, addition):
-    """Return the extended file or None. Never let an existing key change meaning."""
+def bibliography_pieces(text):
+    """A BibTeX text cut before each entry, as (piece, key) pairs whose pieces join to the text again.
+
+    A piece runs from the `@` of its entry to the next entry, and its key is the entry's own. The key is None
+    for what stands before the first entry and for a piece that does not begin as an entry does."""
+    pieces = re.split(r'(?=^[ \t]*@)', text.replace('\r\n', '\n'), flags=re.MULTILINE)
+    return [(piece, match[1] if (match := BIB_ENTRY.match(piece.strip())) else None) for piece in pieces]
+
+
+def merged_bibliography(path, addition, replace=(), declined=(), bases=None):
+    """Return the new text of the bibliography, or None where it stays as it is, and the entries replaced.
+
+    An entry under a key the bibliography lacks is added at the end. Never let an existing key change
+    meaning unnoticed: an entry that differs from the published one under its key is refused, unless the
+    candidate names the key under "replace_bibliography" in change.json. `replace` holds the keys so named
+    whose corrected entries go in, and `declined` those that review left as they are (check.assessment_check),
+    whose entries in the candidate are passed over. A corrected entry takes the place of the published one
+    where that stands.
+
+    `bases` gives, for each key of `replace`, the published entry the candidate was prepared against, as the
+    receipt holds it (canon_tool.build_candidate). A published entry that is neither that one nor the
+    corrected one was changed by another publication since, and the correction is refused. Without `bases`
+    nothing is compared: the candidate is being prepared, or the publication that asked before is putting it
+    in place (apply_written).
+
+    The entries replaced are returned as {key: (published entry, corrected entry)}. A corrected entry that
+    equals the published one replaces nothing and is not among them: the publication may be repeating a step
+    after the runner was ended, or another publication may have made the same correction."""
     current = path.read_text(encoding='utf-8-sig') if path.exists() else ''
-    seen, added = {}, []
-    for text, incoming in ((current, False), (addition, True)):
-        for piece in re.split(r'(?=^[ \t]*@)', text.replace('\r\n', '\n'), flags=re.MULTILINE):
-            entry = piece.strip()
-            match = BIB_ENTRY.match(entry)
-            if not match:
-                continue
-            key = match[1]
-            previous = seen.get(key.casefold())
-            if previous is None:
-                seen[key.casefold()] = entry
-                if incoming:
-                    added.append(entry)
-                continue
-            if incoming and previous != entry:
-                raise CanonError(f'Conflicting bibliography key {key}. Compare the works. Reuse the published '
-                                 'entry if it is the same work, or choose a new key and update all citations.')
+    pieces = bibliography_pieces(current)
+    published = {}
+    for number, (_, key) in enumerate(pieces):
+        if key is not None:
+            published.setdefault(key.casefold(), number)
+    named = {key.casefold(): key for key in (*replace, *declined)}
+    passed = {key.casefold() for key in declined}
+    incoming, added, replaced = {}, [], {}
+    for piece, key in bibliography_pieces(addition):
+        if key is None:
+            continue
+        entry, folded = piece.strip(), key.casefold()
+        if folded in incoming:
+            if incoming[folded] != entry:
+                raise CanonError(f'Conflicting bibliography key {key}. The candidate gives two different entries '
+                                 'under this key. Keep one entry for each work.')
+            continue
+        incoming[folded] = entry
+        if folded not in published:
+            if folded in named:
+                raise CanonError(f'"replace_bibliography" names {named[folded]}, but canon/bibliography.bib has no '
+                                 'entry under that key. List only keys of published entries. A new entry needs no listing.')
+            added.append(entry)
+            continue
+        number = published[folded]
+        old, old_key = pieces[number][0].strip(), pieces[number][1]
+        if folded in named and (named[folded] != old_key or key != old_key):
+            raise CanonError(f'Write the bibliography key as published — {old_key} — both under '
+                             '"replace_bibliography" and in the corrected entry.')
+        if old == entry or folded in passed:
+            continue
+        if folded not in named:
+            raise CanonError(f'Conflicting bibliography key {key}. Compare the works. Reuse the published '
+                             'entry if it is the same work, or choose a new key and update all citations. '
+                             'To correct the published entry of the same work, list the key under '
+                             '"replace_bibliography" in change.json.')
+        if bases is not None and bases.get(old_key) != old:
+            raise CanonError(f'The published bibliography entry under {old_key} changed after this candidate was '
+                             'prepared. Compare the corrected entry with the current one in canon/bibliography.bib '
+                             'and keep what each correction established.')
+        replaced[old_key] = (old, entry)
+        shell = pieces[number][0]
+        pieces[number] = (shell[:len(shell) - len(shell.lstrip())] + entry + shell[len(shell.rstrip()):], old_key)
+    for folded, key in named.items():
+        if folded not in incoming:
+            raise CanonError(f'"replace_bibliography" names {key}, but bibliography.bib in the candidate has no '
+                             'entry under that key. Supply the complete corrected entry there.')
+    if not added and not replaced:
+        return None, replaced
+    if replaced:
+        current = ''.join(piece for piece, _ in pieces)
     if added:
-        return (current.rstrip() + '\n\n' if current.strip() else '') + '\n\n'.join(added) + '\n'
+        current = (current.rstrip() + '\n\n' if current.strip() else '') + '\n\n'.join(added) + '\n'
+    return current, replaced
 
 
 def merge_bibliography(path, addition):
-    merged = merged_bibliography(path, addition)
+    merged, _ = merged_bibliography(path, addition)
     if merged is not None:
         write_text(path, merged)
 
 
-def supporting_files(canon, candidate, change):
+def supporting_files(canon, candidate, change, bases=None, declined=()):
     """Check before preparation and again before installation by the single publisher.
 
     Any text can refer to evidence or cite a work, including texts belonging
     to another declaration. Resolve conflicting storage before publishing any part.
+
+    Returns the evidence files to install, the new text of the bibliography or None, and the bibliography
+    entries replaced (merged_bibliography). `bases` and `declined` are for the corrected entries that
+    change.json names under "replace_bibliography": the published entries the receipt holds, and the keys
+    whose correction review declined.
     """
     def digest(path):
         with path.open('rb') as stream:
@@ -2315,9 +2398,13 @@ def supporting_files(canon, candidate, change):
                              'and update every reference to the new file.')
         evidence.append((source, target))
     addition = candidate / 'bibliography.bib'
-    bibliography = (merged_bibliography(canon.bibliography, addition.read_text(encoding='utf-8-sig'))
-                    if addition.is_file() else None)
-    return evidence, bibliography
+    named = change['replace_bibliography']
+    if not addition.is_file() and not named:
+        return evidence, None, {}
+    bibliography, replaced = merged_bibliography(
+        canon.bibliography, addition.read_text(encoding='utf-8-sig') if addition.is_file() else '',
+        [key for key in named if key not in declined], [key for key in named if key in declined], bases)
+    return evidence, bibliography, replaced
 
 
 def history_files(canon, name):

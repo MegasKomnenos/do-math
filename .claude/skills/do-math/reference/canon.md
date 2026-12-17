@@ -372,7 +372,7 @@ For `q0`, the peer responsible for the whole exploration puts the discoveries in
 
 Use `log --full` to read descriptions and review summaries, or `log <change>` for a single change. For recent discoveries about `q0`, include the descriptions of separate submissions. To change the number of entries, add `--last N` to `log` or `log --full`, where `N` is at least 1.
 
-A description and the reviewer’s assessment can cover the entire proposal even if only part entered the canon. Compare the additions, replacements and deferrals in the full log entry with the current views. If a change supplies a record for an existing declaration without replacing its proof, the log lists that record separately. Changing the written argument itself counts as a proof replacement.
+A description and the reviewer’s assessment can cover the entire proposal even if only part entered the canon. Compare the additions, replacements and deferrals in the full log entry with the current views. If a change supplies a record for an existing declaration without replacing its proof, the log lists that record separately. It also names any bibliography entries the change replaced. Changing the written argument itself counts as a proof replacement.
 
 For a published change, open `knowledge/changes/<id>/` in the instance.
 
