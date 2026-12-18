@@ -126,6 +126,8 @@ If two definitions agree only on a restricted domain, state and prove the agreem
 
 An equivalence alone doesn’t settle either proposition. If one already has a formal proof and the agreement covers the entire domain of the other, you may use that proof and the agreement to derive the other proposition directly in Lean. Give the new proof a separate declaration. [Organizer output](../reference/organizer-output.md) explains how to record it.
 
+The canon may contain a theorem showing that a statement on the frontier follows from a conjecture, or is equivalent to one. If there isn’t a proof of that statement that names the conjecture as a premise, then the conjecture will not be shown on the frontier among the premises the root still needs, and proving the conjecture wouldn’t settle the statement. When you notice such an issue, write the proof yourself and [submit it to a peer](#decide-what-to-publish).
+
 ### Bring equivalent questions together
 
 Compare open questions with one another and with the questions in `questions --resolved`. Include questions the operator posted directly, since they entered without review. Keep `q0` separate.

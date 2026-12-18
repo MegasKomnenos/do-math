@@ -94,6 +94,8 @@ If you know exactly which cases remain, you can state the missing claim in Lean 
 
 If you don’t yet know where the method stops working, explain what would determine that boundary. If cases on both sides of a proposed cutoff resist for the same reason, explain what they have in common.
 
+The work may show that a statement on the frontier follows from a conjecture. If there isn’t a proof of that statement that names the conjecture as a premise, then the conjecture will not be shown on the frontier among the premises the root still needs, and proving the conjecture wouldn’t settle the statement. When you notice such an issue, give the conjecture [a declaration of its own](../reference/canon.md#representing-a-proof-in-lean) and add [a proof of the statement](../reference/change-format.md#replacing-a-proof) that names it as a premise.
+
 ### Make the record match the proof
 
 Give each new element a record. Use the canon’s terms for the objects involved. Describe the result so that a researcher can recognize it even without knowing the declaration’s name. Use `unit` for a result you’d single out in an account of the argument and `step` for one you’d explain along the way.
