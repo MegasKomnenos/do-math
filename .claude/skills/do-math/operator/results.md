@@ -271,13 +271,15 @@ Unpublished work can change between publications. Check the current reports dire
 
 In `status`, look under `usage` for token counts and estimated costs. The totals include research sessions, external examinations and sub-reviews, searches and tests of index descriptions.
 
-The field `usage.cost_usd` includes only work the clients priced. A zero can mean no source supplied a price. The estimate can differ from the bill and imposes no spending limit.
+The field `usage.cost_usd` adds up two kinds of estimate. Claude reports its own cost estimate with its usage, and the total uses that figure. Codex reports only token counts. Codex usage is recorded with a cost only if the settings [held a price](start.md#set-prices-for-estimating-costs) for the model at the time. That cost is calculated from the tokens. Usage recorded without a cost adds its tokens to the totals and nothing to `cost_usd`. The total therefore leaves that usage out, and a total of zero can mean that no usage was recorded with a cost. Either estimate can differ from what the provider charges, and neither sets a spending limit.
 
-Report `tokens` separately for each provider. Claude separates cache reads from `inputTokens`. Codex includes cached input in `input_tokens` and supplies no dollar figure. Adding the providers’ input counts would combine different measures.
+A calculated cost applies the same rates to every token in a conversation. Some providers charge more for requests above a certain input size. If the stored price holds the standard rates, a conversation that made such requests gets an estimate below what the provider charges.
+
+Report `tokens` separately for each provider. Claude separates cache reads from `inputTokens`. Codex includes cached input in `input_tokens`. Adding the providers’ input counts would combine different measures.
 
 ### Which work accounted for the cost?
 
-The breakdowns `by_provider`, `by_model`, `by_role`, `by_purpose` and `by_work` describe the same totals from different angles. A source is a session, a separate external invocation or an entry in the search ledger. Each breakdown shows how many sources reported usage without a price (`unpriced`) and how many have missing or incomplete usage (`unmeasured`). A session using several models can appear under each model but counts only once toward a given gap overall.
+The breakdowns `by_provider`, `by_model`, `by_role`, `by_purpose` and `by_work` describe the same totals from different angles. A source is a session, a separate external invocation or an entry in the search ledger. Each breakdown shows how many sources have usage recorded without a cost (`unpriced`) and how many have missing or incomplete usage (`unmeasured`). A session using several models can appear under each model but counts only once toward a given gap overall.
 
 An examination or search counts toward the session that requested it. Several sessions can share a search. In that case the full cost goes to the session that initiated it, even if another session used the answer for a repair. Treat the repair subtotal as a record of charges assigned to repairs. It can include work shared with other tasks and omit work they paid for.
 
@@ -291,7 +293,7 @@ Under `usage.search`, the runner counts each search or description test once by 
 
 The `light_sessions` field counts attempts to run a reader, including failed starts. One reader can answer several questions in separate turns, even across searches.
 
-Search figures include tokens, reported cost, ledger lines without cost and total session time in seconds. Parallel readers’ times can add up to more than the elapsed time. The overall totals already include this work.
+Search figures include tokens, cost, ledger lines without cost and total session time in seconds. Parallel readers’ times can add up to more than the elapsed time. The overall totals already include this work.
 
 ### Account for missing information
 
@@ -300,7 +302,7 @@ Search figures include tokens, reported cost, ledger lines without cost and tota
 | `running` | Sessions awaiting collection |
 | `unreported` | Sources without reports |
 | `partial` | Research sessions, external conversations and search readers with incomplete usage reports |
-| `unpriced` | Sources reporting use without a price |
+| `unpriced` | Sources whose usage was recorded without a cost |
 | `unreadable_lines` | External JSON objects with missing or invalid fields. The count excludes fragments that can’t be parsed as JSON objects. |
 
 A source can be both partial and unpriced. The `unmeasured` count covers `running`, `unreported` and `partial`. If a search reader stops before reporting a later turn, the totals still include its last cumulative report.

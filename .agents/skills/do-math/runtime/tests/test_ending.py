@@ -1854,7 +1854,7 @@ class EndingConfigurationTests(unittest.TestCase):
                 write_json_line = json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': number}})
                 (folder / 'cli.stdout.jsonl').write_text(write_json_line + '\n', encoding='utf-8')
             self.assertEqual(Path(turn_folder(session)), folder)
-            self.assertEqual(usage(session, 'codex', 'codex/example')['tokens'], {'input_tokens': 10000})
+            self.assertEqual(usage(session, 'codex', 'codex/example', {})['tokens'], {'input_tokens': 10000})
 
     def test_resume_cli_keeps_isolation_and_context_options(self):
         import tempfile

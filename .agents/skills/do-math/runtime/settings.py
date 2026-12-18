@@ -20,6 +20,8 @@ ROLE_MODELS = {'attempt': MODELS, 'explore': MODELS, 'organizer': MODELS,
 # The examiners of a peer's or an organizer's output, tried in order before the session's own model (examine.py).
 ADVERSARIAL_MODELS = [{'model': 'codex/gpt-6.2-sol', 'effort': 'xhigh'}]
 AXIOMS = ['propext', 'Classical.choice', 'Quot.sound']
+# The rates of a stored price, in US dollars per million tokens (retention.calculated_cost).
+PRICE_RATES = ('input', 'cached_input', 'cache_write', 'output')
 
 
 def literature_server():
@@ -60,6 +62,9 @@ def defaults():
             # directory, parallel limits concurrent readers and, separately, searches loading
             # the research into memory. Operator calls with --out use the specified directory.
             'search': {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8},
+            # Prices by model name, for calculating the cost of usage that a CLI reports without one.
+            # Usage of a model with no entry stays unpriced (accounting.py).
+            'prices': {},
             'lean': {**LEAN_DEFAULTS, 'command': ['lean'],
                      'version_command': ['lean', '--version'], 'cwd': None,
                      'env': {}, 'cache_epoch': 'initial', 'allowed_axioms': list(AXIOMS),
@@ -91,6 +96,24 @@ def check_resources(values, prefix=''):
             valid = False
         if not valid:
             raise ValueError(f'{prefix}{key} must be a nonnegative finite number')
+
+
+def check_prices(prices):
+    """Raise ValueError unless `prices` maps each model name, codex/<model> or claude/<model>, to exactly the
+    rates in PRICE_RATES, each a finite number of zero or more."""
+    if not isinstance(prices, dict):
+        raise ValueError('prices must be an object mapping model names to prices. Use {} to store none.')
+    for model, price in prices.items():
+        provider_for_model(model)
+        try:
+            valid = isinstance(price, dict) and set(price) == set(PRICE_RATES) and all(
+                type(rate) in (int, float) and rate >= 0 and math.isfinite(rate) for rate in price.values())
+        except OverflowError:  # an integer too large to convert to a float, as in check_resources
+            valid = False
+        if not valid:
+            raise ValueError(f'prices.{model} needs exactly four rates: {", ".join(PRICE_RATES)}. Give each '
+                             f'as a number of US dollars per million tokens, zero or greater. '
+                             f'Check the entry {price!r}.')
 
 
 def validate(raw):
@@ -138,6 +161,7 @@ def validate(raw):
     build_command(value['cli']['claude'], search['model'], search['effort'], Path.cwd())
     if type(search['parallel']) is not int or search['parallel'] < 1:
         raise ValueError('search.parallel must be a positive integer')
+    check_prices(value['prices'])
     if not isinstance(value['roles'], dict):
         raise ValueError('roles must be an object mapping role names to lists of models. Omit "roles" to keep '
                          'the default assignments. If you supply "roles", any role you leave out uses the '
@@ -198,6 +222,21 @@ def validate(raw):
 
 def load_settings(instance):
     return validate(read_json(Path(instance) / 'settings.json'))
+
+
+def stored_prices(instance):
+    """Read the prices from settings.json without validating the rest of the file, as allowed_axioms reads its
+    list. Return {} if the map is absent or invalid.
+
+    Examinations and searches call this to price the calls they record. An examination's record
+    holds the settings from its session's launch, and the price should be the one in force when
+    the usage is recorded."""
+    prices = read_json(Path(instance) / 'settings.json').get('prices', {})
+    try:
+        check_prices(prices)
+    except ValueError:
+        return {}
+    return prices
 
 
 def allowed_axioms(instance):

@@ -11,7 +11,8 @@ from pathlib import Path
 import re
 import shutil
 import time
-from cli_adapter import claude_answer, codex_error_message, codex_home, detect_usage_limit, stream_event
+from cli_adapter import (claude_answer, codex_error_message, codex_home, detect_usage_limit, provider_for_model,
+                         stream_event)
 from message_hook import HELD
 from runtime_support import copy_to_disk, replace_file, turn_streams, write_json
 
@@ -296,6 +297,36 @@ def report_totals(report, provider):
     return tokens, cost if type(cost) in (int, float) else None
 
 
+def calculated_cost(tokens, model, prices):
+    """Calculate what `tokens` cost at the price stored for `model`.
+
+    `prices` is the `prices` map from the settings. For each model it lists, it gives four rates in US
+    dollars per million tokens: `input`, `cached_input`, `cache_write` and `output`. The result is None when
+    the map has no price for the model or `tokens` is empty.
+
+    Three places call this function when the CLI reported no cost: `usage` below, examine.log_usage and
+    search.record. The Codex CLI never reports a cost, so every Codex report reaches it.
+
+    The providers count tokens differently. Codex includes cached and cache-written input in `input_tokens`,
+    and reasoning in `output_tokens`. Claude reports each kind separately. For both, the `input` rate applies
+    only to input that was neither read from the cache nor written to it.
+
+    `tokens` covers a whole conversation, so every request is priced at the same rates. If a provider charges
+    more for requests above some size and `prices` holds its standard rates, the result is lower than the
+    charge for a conversation that made such requests."""
+    price = prices.get(model)
+    if price is None or not tokens:
+        return None
+    if provider_for_model(model) == 'codex':
+        cached, written = tokens.get('cached_input_tokens', 0), tokens.get('cache_write_input_tokens', 0)
+        fresh, output = tokens.get('input_tokens', 0) - cached - written, tokens.get('output_tokens', 0)
+    else:
+        fresh, cached, written, output = (tokens.get(kind, 0) for kind in (
+            'inputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens', 'outputTokens'))
+    return (fresh * price['input'] + cached * price['cached_input'] + written * price['cache_write']
+            + output * price['output']) / 1_000_000
+
+
 def reported_totals(report, provider):
     """Return None when the event states neither a token count nor a total cost."""
     tokens, cost = report_totals(report, provider)
@@ -331,7 +362,7 @@ def model_totals(report, provider, model):
     return models
 
 
-def usage(session, provider, model):
+def usage(session, provider, model, prices):
     """Write usage.json, what the session's CLI reported of its use, and return the session's totals.
 
     A call of the CLI ends with a report, and the file keeps the last report of each turn as the stream
@@ -339,9 +370,12 @@ def usage(session, provider, model):
     to that point: the turns before it are in them, and so are the session's sub-agents,
     which the `usage` of the same event leaves out. The totals are therefore those of the last turn
     that has a report, and no sum over the turns, and no conversation of a sub-agent is counted apart. The
-    cost is the CLI's own estimate: do-math holds no prices, and a report without a cost, as every report
-    of Codex is, leaves the cost None. The reports of Codex are taken as Claude's are: the report of a
-    resumed call includes the calls before it. `models` divides the same totals among the models
+    cost is the CLI's own estimate where the CLI gives one. Codex reports never do. Each model that the
+    report gives no cost for is priced from its tokens if `prices`, the map from the settings, has a price
+    for it (calculated_cost). Otherwise its cost stays None. When the report gives no total cost, the total
+    is the sum over the models, provided every model has a cost. The reports of Codex are taken as Claude's
+    are: the report of a resumed call includes the calls before it. `models` divides the same totals among
+    the models
     (model_totals), so that what the session used can be shown by model (accounting.usage); `model` is the
     model the session was launched on.
     A turn that its CLI did not end itself, as when its host was ended, has
@@ -368,7 +402,13 @@ def usage(session, provider, model):
         turns.append({'stream': stream.relative_to(session).as_posix(), 'report': report})
     last = next((turn['report'] for turn in reversed(turns) if turn['report'] is not None), {})
     tokens, cost = report_totals(last, provider)
-    totals = {'tokens': tokens, 'cost_usd': cost, 'models': model_totals(last, provider, model), 'turns': len(turns),
+    models = model_totals(last, provider, model)
+    for name, entry in models.items():
+        if entry['cost_usd'] is None:
+            entry['cost_usd'] = calculated_cost(entry['tokens'], name, prices)
+    if cost is None and models and all(entry['cost_usd'] is not None for entry in models.values()):
+        cost = sum(entry['cost_usd'] for entry in models.values())
+    totals = {'tokens': tokens, 'cost_usd': cost, 'models': models, 'turns': len(turns),
               'turns_without_report': sum(turn['report'] is None for turn in turns)}
     write_json(session / 'usage.json', {'provider': provider, 'turns': turns, 'totals': totals})
     return totals

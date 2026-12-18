@@ -18,8 +18,11 @@ contribute to `repair`. A submission specifically for reconciliation counts unde
 `reconciliation`, including one that follows an earlier repair.
 
 Keep token counts separate by provider. Claude's inputTokens excludes cache reads
-(cacheReadInputTokens). Codex's input_tokens includes cached_input_tokens. Report
-only the dollar estimates the CLIs supply. An unpriced report still contributes tokens.
+(cacheReadInputTokens). Codex's input_tokens includes cached_input_tokens. Add up
+the costs as recorded. Each cost is the CLI's own estimate. Where the CLI gave none,
+it is an amount calculated from the price stored for the model when the usage was
+recorded (retention.calculated_cost). A report recorded without a cost is `unpriced`.
+It still contributes tokens.
 
 The `gaps` counts identify known omissions. A session still awaiting collection
 counts as `running`. Use `unreported` when there is no usage report and `partial`
@@ -133,7 +136,7 @@ def search_ledger(instance):
     A single search or blind descent test can span several runs. Count each key
     once per kind, but add usage over all runs. Each light session contributes
     one source. Summary lines record progress without adding another source.
-    The `without_cost` field counts lines without a reported cost. A reader
+    The `without_cost` field counts lines without a cost. A reader
     with neither tokens nor a cost counts as unreported. A reader that
     reported usage before a later turn went unreported counts as partial.
 

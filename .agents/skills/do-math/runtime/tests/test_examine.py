@@ -107,6 +107,21 @@ class AdversarialTests(ExaminationCase):
              'at': self.usage(session)[1]['at']}])
         self.assertIsNone(mandate_fault(session, read_json(session / 'input.json')))
 
+    def test_an_examination_on_codex_is_priced_where_the_instance_stores_a_price_for_its_model(self):
+        session = self.session('peer')
+        # Stored after the session was launched: the command reads the file as it stands.
+        path = self.instance / 'settings.json'
+        write_json(path, {**read_json(path), 'prices': {
+            SOL['model']: {'input': 8, 'cached_input': 0.4, 'cache_write': 10, 'output': 40}}})
+        code, result = self.examine(session)
+        self.assertEqual(code, 0, result)
+        started, ended = self.usage(session)
+        self.assertEqual((started['tokens'], started['cost_usd']), ({}, None))
+        # 40 tokens at 8, 60 cached at 0.4 and 30 of output at 40 dollars per million.
+        self.assertEqual(ended['tokens'], {'input_tokens': 100, 'cached_input_tokens': 60, 'output_tokens': 30,
+                                           'reasoning_output_tokens': 7})
+        self.assertAlmostEqual(ended['cost_usd'], 0.001544, places=12)
+
     def test_a_peer_waits_for_the_index_of_the_new_root_source(self):
         session = self.session('peer')
         source = self.instance / 'canon/lean/Small/Root.lean'

@@ -20,9 +20,11 @@ from cli_adapter import claude_answer, provider_for_model
 from command_sessions import SELF_SCHEDULING, interrupt_on_termination
 from context import root_in_lean
 from launch import worker_command, worker_environment
-from retention import USAGE_REPORTS, conversation_identity, events, model_blocked, refusal, reported_totals
+from retention import (USAGE_REPORTS, calculated_cost, conversation_identity, events, model_blocked, refusal,
+                       reported_totals)
 from runtime_support import (COMPACT_ENCODER, InstanceLock, alive, append_lines, popen_options, process_identity,
                              read_json, require_current_instance, terminate_process, write_json, write_text)
+from settings import stored_prices
 
 # Each attempt is one conversation on one model. The numbered turns preserve its CLI
 # inputs and outputs. A new attempt starts fresh, including both stages for an organizer.
@@ -527,10 +529,16 @@ def log_usage(session, attempt, purpose):
     superseded. A line is appended when a turn starts, with what the conversation had used before it and
     `reported` false, and another when the turn ends; a turn that ends without a report, as when the command or
     its CLI is ended from outside, leaves `reported` false, which says that the figures lack what that turn used.
-    `cost_usd` is the cost the CLI reported, and None where it reports none, as the Codex CLI does."""
+    `cost_usd` is the cost the CLI reported. When the CLI reports none, as the Codex CLI always does, the cost
+    is calculated from the tokens (retention.calculated_cost). The price comes from the instance's
+    settings.json as it reads when the line is written. If the file has no price for the model, `cost_usd`
+    stays None."""
     used = attempt['usage']
+    cost = used['cost_usd']
+    if cost is None:
+        cost = calculated_cost(used['tokens'], attempt['model'], stored_prices(Path(session).parents[1]))
     line = {'invocation': attempt['invocation'], 'provider': attempt['provider'], 'model': attempt['model'],
-            'purpose': purpose, 'tokens': used['tokens'], 'cost_usd': used['cost_usd'],
+            'purpose': purpose, 'tokens': used['tokens'], 'cost_usd': cost,
             'reported': used['reported'], 'at': time.time()}
     append_lines(Path(session) / USAGE, (COMPACT_ENCODER.encode(line) + '\n').encode('utf-8'))
 

@@ -152,7 +152,7 @@ Reserve the header field `source` for a work that supplies the result itself. Th
 
 ## Configure the run
 
-Use `settings.json` to choose the Lean environment, capacity, models, review criteria and tools for this run. You can omit the file to use all the defaults. The program rejects unknown settings. Even if it accepts the file, you still need to check that the chosen accounts and tools work.
+Use `settings.json` to choose the Lean environment, capacity, models, review criteria and tools for this run, and to store prices for cost estimates. You can omit the file to use all the defaults. The program rejects unknown settings. Even if it accepts the file, you still need to check that the chosen accounts and tools work.
 
 Before recording any settings, explain who will receive them and where they’ll be stored. This includes environment values for Lean (`lean.env`) and for servers under `mcp_servers`.
 
@@ -225,6 +225,27 @@ The default `search` settings are `{"model":"claude/sonnet","effort":"medium","p
 Use a positive integer for `parallel`. It controls two separate limits. By default, searches and tests of index descriptions share eight reader slots per instance, and up to eight searches can load the research into memory at once. An [operator search](results.md#search-by-meaning) with its own output directory can add to this load.
 
 If the configured reader leaves some search material unread, the search can ask `codex/gpt-6.1-terra` at medium effort to read the rest. Allow for this use of the Codex account when planning a search. Description tests use only the configured reader.
+
+### Set prices for estimating costs
+
+Claude reports an estimated cost along with its token counts. Codex reports only the token counts. `prices` is empty by default, so Codex usage appears in `status` as tokens with no cost. To get cost estimates for Codex work, store a price for each Codex model under `prices`.
+
+A price consists of four rates, each in US dollars per million tokens. Get the rates from the provider’s current price list or from the user. If the provider charges more for large requests, use its standard rates. [Results](results.md#explain-usage-and-its-gaps) explains how this affects the estimate. The numbers in this example are placeholders.
+
+```json
+{"prices": {"codex/<model>": {"input": 8, "cached_input": 0.4, "cache_write": 10, "output": 40}}}
+```
+
+| Rate | Tokens it covers |
+|---|---|
+| `input` | Input that the provider neither read from its cache nor wrote to it |
+| `cached_input` | Input read from the cache |
+| `cache_write` | Input written to the cache |
+| `output` | Output, including reasoning |
+
+All four rates are required, and none can be negative.
+
+A price applies to usage recorded after you store it. The runner records a research session’s usage when it collects the finished session. Examinations and sub-reviews record their usage at every turn, and search readers record theirs when they finish. Work that is still under way when you store the price is therefore priced in full. Usage recorded before then keeps the cost it was recorded with. If it was recorded without a cost, it stays without one.
 
 ### Check the criteria for accepting proofs
 
@@ -307,7 +328,7 @@ Researchers, examiners and sub-reviewers can read and write files and run comman
 
 Model providers receive the prompts and any material the clients send back, including tool output. Web searches and attached tools can send data to other services. The launch settings are designed to exclude the operator’s personal instructions, skills and hooks. Remind the user [which settings each research session receives and keeps](#configure-the-run).
 
-There’s no overall limit on time, launches or spending. Examinations, sub-reviews, searches and description tests consume account resources outside the runner’s session slots. The `usage` field in `status` gives estimates with gaps, including unpriced Codex tokens. Paper and package work is separate.
+There’s no overall limit on time, launches or spending. Examinations, sub-reviews, searches and description tests consume account resources outside the runner’s session slots. The `usage` field in `status` gives estimates with gaps. For example, Codex tokens are counted without a cost unless you’ve [stored a price](#set-prices-for-estimating-costs) for the model. Paper and package work is separate.
 
 Explain how the user can pause new sessions and further turns with `stop` or let outstanding work finish with `drain` while holding back fresh research. Current turns can continue after either command. There’s no fixed limit on how long a drain can take, and the root may still be open when it finishes.
 

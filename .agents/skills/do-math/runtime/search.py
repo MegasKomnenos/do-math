@@ -74,9 +74,10 @@ from cli_adapter import build_command, provider_for_model
 from knowledge import ROOT_QUESTION, event_names, is_statement, replay
 from launch import receives_messages, send_message
 import light
+from retention import calculated_cost
 from runtime_support import (InstanceLock, alive, append_lines, popen_options, process_identity, read_json, remove_file,
                              require_current_instance, runner_alive, write_json, write_json_compact, write_text)
-from settings import allowed_axioms, load_settings, validate
+from settings import allowed_axioms, load_settings, stored_prices, validate
 
 # The most characters of one part of what a search reads, the text that one light session is given (build_parts).
 # The part, the instructions, the request and what the session may write (light.OUTPUT_TOKENS) are to fit together
@@ -1458,10 +1459,12 @@ def record(home, request, usage=None, read=None):
     """Append one line to ledger.jsonl, so that what the searches and tests of an instance used can be added up.
 
     With `usage` the line is that of one light session, written as soon as the session has ended
-    (read_turns): `light_sessions` 1, its tokens by kind, its cost as the CLI reported it (null where it
-    reported none) and its seconds. Each light session therefore stands in the ledger once, whenever the
-    process that started it ends: a process that is ended before its work is done has left the lines of the
-    sessions that ended before it, and the run that goes on with the work starts other sessions.
+    (read_turns): `light_sessions` 1, its tokens by kind, its cost and its seconds. Each light session
+    therefore stands in the ledger once, whenever the process that started it ends: a process that is ended
+    before its work is done has left the lines of the sessions that ended before it, and the run that goes
+    on with the work starts other sessions. The cost on such a line is the one the CLI reported. If the CLI
+    reported none, as with Codex, the cost is calculated from the price for the model in the instance's
+    settings.json (retention.calculated_cost). It is null if the file has no price for the model.
 
     With `read` the line closes a run of the work that began with a part still to read (read_search_parts,
     read_parts), whether a light session of its own, a joint reading of another search or nobody then read that
@@ -1482,7 +1485,10 @@ def record(home, request, usage=None, read=None):
             # The searches that a joint reading answered, the reading search among them (read_joint).
             **({'for': request['for']} if usage is not None and request.get('for') else {})}
     if usage is not None:
-        line.update(light_sessions=1, tokens=usage['tokens'], cost_usd=usage['cost_usd'], seconds=usage['seconds'])
+        cost = usage['cost_usd']
+        if cost is None:
+            cost = calculated_cost(usage['tokens'], request['model'], stored_prices(request['instance']))
+        line.update(light_sessions=1, tokens=usage['tokens'], cost_usd=cost, seconds=usage['seconds'])
         if usage.get('partial'):
             line['partial'] = True
     else:

@@ -479,9 +479,9 @@ Use [`reconsider-attempts`](#requests-the-runner-processes) to request a fresh a
 
 ### Interpret usage
 
-The total in `usage.cost_usd` comes from the clients’ estimates and may differ from your bill. A zero can mean nobody reported a price. Look under [`usage.gaps`](../../.claude/skills/do-math/operator/results.md#account-for-missing-information) for sessions awaiting collection, missing or partial reports, unreadable entries and work without a price. Even if every count is zero, some calls may have left no record.
+The total in `usage.cost_usd` is an estimate and may differ from your bill. Claude reports a cost with its usage. Codex reports only tokens, so Codex usage is recorded with a cost only if a [price was stored for the model](../../.claude/skills/do-math/operator/start.md#set-prices-for-estimating-costs) at the time. Usage recorded without a cost is left out of the total, so a total of zero can mean that nothing was recorded with a cost. Look under [`usage.gaps`](../../.claude/skills/do-math/operator/results.md#account-for-missing-information) for sessions awaiting collection, missing or partial reports, unreadable entries and usage without a cost. Even if every count is zero, some calls may have left no record.
 
-Compare token counts separately for each provider. Codex includes cached input in its input count and reports no price. Claude counts cache reads separately.
+Compare token counts separately for each provider. Codex includes cached input in its input count. Claude counts cache reads separately.
 
 The total covers reported sessions, separately launched examinations and sub-reviews, searches and tests of the library’s index descriptions. The breakdowns by provider, model, role, purpose and kind of work all describe that same usage. Don’t add the search subtotal or count native subagents again if their parent already reported them. A shared search counts in full under the session that started it, even when other sessions used the results. A repair subtotal therefore won’t tell you what the repair alone cost.
 

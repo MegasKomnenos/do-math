@@ -9,7 +9,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accounting import DIMENSIONS, search_usage, usage
-from retention import model_totals
+from retention import calculated_cost, model_totals
+import settings
 
 
 def tokens(**counts):
@@ -96,6 +97,58 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(model_totals({}, 'claude', 'claude/opus'), {})
         self.assertEqual(model_totals({}, 'codex', 'codex/gpt-6.2-sol'), {})
 
+    def test_a_report_without_a_cost_is_priced_where_the_settings_store_a_price_for_its_model(self):
+        from retention import usage as session_usage
+
+        price = {'input': 8, 'cached_input': 0.4, 'cache_write': 10, 'output': 40}
+        # Codex counts cached and cache-written input within input_tokens, and reasoning within output_tokens:
+        # 300,000 at 8, 600,000 at 0.4, 100,000 at 10 and 50,000 at 40 dollars per million.
+        codex = tokens(input_tokens=1_000_000, cached_input_tokens=600_000, cache_write_input_tokens=100_000,
+                       output_tokens=50_000, reasoning_output_tokens=20_000)
+        self.assertAlmostEqual(calculated_cost(codex, 'codex/example', {'codex/example': price}), 5.64, places=9)
+        # Claude counts each kind apart: 1,000,000 at 8 and the rest as above.
+        claude = tokens(inputTokens=1_000_000, cacheReadInputTokens=600_000, cacheCreationInputTokens=100_000,
+                        outputTokens=50_000)
+        self.assertAlmostEqual(calculated_cost(claude, 'claude/example', {'claude/example': price}), 11.24, places=9)
+        self.assertIsNone(calculated_cost(codex, 'codex/example', {'codex/other': price}))
+        self.assertIsNone(calculated_cost({}, 'codex/example', {'codex/example': price}))
+
+        # A session collected while a price is stored keeps the calculated cost, in total and under its model.
+        report = json.dumps({'type': 'turn.completed', 'usage': codex})
+        for sid, prices, cost, unpriced in (('spriced', {'codex/example': price}, 5.64, 0), ('splain', {}, None, 1)):
+            self.session(sid, 'attempt', model='codex/example')
+            folder = self.instance / 'sessions' / sid
+            (folder / 'cli.stdout.jsonl').write_text(report, encoding='utf-8')
+            used = session_usage(folder, 'codex', 'codex/example', prices)
+            for found in (used['cost_usd'], used['models']['codex/example']['cost_usd']):
+                self.assertEqual(found is None, cost is None)
+                if cost is not None:
+                    self.assertAlmostEqual(found, cost, places=9)
+            self.state['sessions'] = {sid: {**self.state['sessions'][sid], 'usage': used}}
+            shown = usage(self.instance, self.state)
+            self.assertAlmostEqual(shown['cost_usd'], cost or 0, places=6)
+            self.assertEqual(shown['gaps']['unpriced'], unpriced)
+
+    def test_a_stored_price_needs_a_model_name_and_four_rates(self):
+        price = {'input': 8, 'cached_input': 0.4, 'cache_write': 10, 'output': 40}
+        self.assertEqual(settings.defaults()['prices'], {})
+        self.assertEqual(settings.validate({'prices': {'codex/example': price}})['prices'], {'codex/example': price})
+        for given, said in (([], 'prices must be an object'),
+                            ({'example': price}, 'Expected codex/<model> or claude/<model>'),
+                            ({'codex/example': {**price, 'output': -1}}, 'prices.codex/example needs exactly four rates'),
+                            ({'codex/example': {**price, 'output': True}}, 'prices.codex/example needs exactly four rates'),
+                            ({'codex/example': {**price, 'output': 10 ** 400}}, 'prices.codex/example needs exactly four rates'),
+                            ({'codex/example': {'input': 8, 'output': 40}}, 'prices.codex/example needs exactly four rates'),
+                            ({'codex/example': {**price, 'long': 16}}, 'prices.codex/example needs exactly four rates')):
+            with self.subTest(given=given), self.assertRaisesRegex(ValueError, said):
+                settings.validate({'prices': given})
+        # A command of a session reads the map from the file as it stands and takes an invalid one as empty.
+        for written, read in (({'codex/example': price}, {'codex/example': price}),
+                              ({'codex/example': {'input': 8}}, {}), (None, {})):
+            path = self.instance / 'settings.json'
+            path.write_text(json.dumps({} if written is None else {'prices': written}), encoding='utf-8')
+            self.assertEqual(settings.stored_prices(self.instance), read)
+
     def test_a_refusal_with_a_reported_cost_of_zero_has_no_usage_gap(self):
         from retention import usage as session_usage
 
@@ -105,7 +158,7 @@ class AccountingTests(unittest.TestCase):
         event = {'type': 'result', 'is_error': True, 'api_error': 'usage_limit_reached',
                  'total_cost_usd': 0, 'modelUsage': {}}
         (folder / 'cli.stdout.jsonl').write_text(json.dumps(event), encoding='utf-8')
-        self.state['sessions']['sreview']['usage'] = session_usage(folder, 'claude', model)
+        self.state['sessions']['sreview']['usage'] = session_usage(folder, 'claude', model, {})
         shown = usage(self.instance, self.state)
         self.assertEqual(shown['gaps']['unreported'], 0)
         self.assertEqual(shown['by_model'][model],
@@ -125,7 +178,7 @@ class AccountingTests(unittest.TestCase):
         empty = '{"type":"turn.completed"}'
         stream.write_text(empty, encoding='utf-8')
         self.assertIsNone(turn_result(stream, 'codex')[1])
-        self.state['sessions']['sreader']['usage'] = session_usage(folder, 'codex', 'codex/example')
+        self.state['sessions']['sreader']['usage'] = session_usage(folder, 'codex', 'codex/example', {})
         shown = usage(self.instance, self.state)
         self.assertEqual(shown['tokens'], {'codex': {'output_tokens': 40}})
         self.assertEqual((shown['gaps']['partial'], shown['gaps']['unreported']), (1, 0))

@@ -34,7 +34,7 @@ from knowledge import replay
 from launch import open_messages
 from accounting import search_usage
 from runner import Runner
-from runtime_support import InstanceLock, process_identity, read_json, remove_tree, write_json
+from runtime_support import InstanceLock, appended_objects, process_identity, read_json, remove_tree, write_json
 from settings import load_settings
 from canon import Canon
 from canon_tool import lean_text
@@ -1733,6 +1733,24 @@ Read:
         self.command(self.searcher(), '--file', self.request())
         call, = self.calls()
         self.assertIn(search.ASKED['canon'], call['system'])
+
+    def test_a_light_session_whose_cli_reported_no_cost_is_priced_where_the_instance_stores_a_price(self):
+        import tempfile
+        request = {'kind': 'search', 'key': 'k', 'caller': 'ssearcher', 'model': SECOND, 'effort': 'low',
+                   'instance': str(self.instance)}
+        used = {'tokens': {'input_tokens': 50, 'cached_input_tokens': 10, 'output_tokens': 4}, 'cost_usd': None,
+                'seconds': 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            search.record(home, request, usage=used)
+            path = self.instance / 'settings.json'
+            write_json(path, {**read_json(path), 'prices': {
+                SECOND: {'input': 8, 'cached_input': 0.4, 'cache_write': 10, 'output': 40}}})
+            search.record(home, request, usage=used)
+            without, priced = (line['cost_usd'] for line in appended_objects(home / 'ledger.jsonl'))
+        self.assertIsNone(without)
+        # 40 tokens at 8, 10 cached at 0.4 and 4 of output at 40 dollars per million.
+        self.assertAlmostEqual(priced, 0.000484, places=12)
 
     def test_the_ledger_has_a_line_for_each_light_session_and_one_for_the_run_and_none_for_an_answer_given_again(self):
         self.small_parts()

@@ -2856,7 +2856,7 @@ class Runner:
             # Both processes have exited. Once finish saves retention and
             # usage together, retrying the handoff needs no new stream scan.
             if not s.get('retained') or 'usage' not in s:
-                s['usage'] = usage(session, s['provider'], s['model'])
+                s['usage'] = usage(session, s['provider'], s['model'], self.settings['prices'])
             self.finish(sid, s)
 
     def ensure_broker(self):
