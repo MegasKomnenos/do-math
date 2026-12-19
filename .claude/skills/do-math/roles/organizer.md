@@ -126,7 +126,13 @@ If two definitions agree only on a restricted domain, state and prove the agreem
 
 An equivalence alone doesn’t settle either proposition. If one already has a formal proof and the agreement covers the entire domain of the other, you may use that proof and the agreement to derive the other proposition directly in Lean. Give the new proof a separate declaration. [Organizer output](../reference/organizer-output.md) explains how to record it.
 
-The canon may contain a theorem showing that a statement on the frontier follows from a conjecture, or is equivalent to one. If there isn’t a proof of that statement that names the conjecture as a premise, then the conjecture will not be shown on the frontier among the premises the root still needs, and proving the conjecture wouldn’t settle the statement. When you notice such an issue, write the proof yourself and [submit it to a peer](#decide-what-to-publish).
+### Connect conjectures to the frontier
+
+The canon may contain a theorem showing that a statement on the frontier follows from a conjecture, or is equivalent to one. The theorem may itself be a proof of a different statement, and the conjecture may have no declaration of its own. For example, the canon may state the conjecture only as a hypothesis of that theorem, and the account of `q0` may describe it as a sufficient condition.
+
+If no proof of the statement on the frontier names the conjecture as a premise, the conjecture will not be shown on the frontier among the premises the root still needs, and proving the conjecture won’t settle the statement. This is because the frontier traces the proofs of each statement back to the premises they name, and a statement can only be settled through its own proofs.
+
+Compare the frontier with the routes to the root that the account of `q0` describes. When you notice an issue, give the conjecture a declaration of its own if it lacks one, write the proof of the statement yourself and [submit both to a peer](#decide-what-to-publish). In the simplest case the proof would apply the theorem to the conjecture.
 
 ### Bring equivalent questions together
 

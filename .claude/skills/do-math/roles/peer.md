@@ -94,7 +94,7 @@ If you know exactly which cases remain, you can state the missing claim in Lean 
 
 If you don’t yet know where the method stops working, explain what would determine that boundary. If cases on both sides of a proposed cutoff resist for the same reason, explain what they have in common.
 
-The work may show that a statement on the frontier follows from a conjecture. If there isn’t a proof of that statement that names the conjecture as a premise, then the conjecture will not be shown on the frontier among the premises the root still needs, and proving the conjecture wouldn’t settle the statement. When you notice such an issue, give the conjecture [a declaration of its own](../reference/canon.md#representing-a-proof-in-lean) and add [a proof of the statement](../reference/change-format.md#replacing-a-proof) that names it as a premise.
+The work may show that a statement on the frontier follows from a conjecture. The result may be a theorem that takes the conjecture as a hypothesis, which makes it a proof of a different statement. If no proof of the statement on the frontier names the conjecture as a premise, the conjecture will not be shown on the frontier among the premises the root still needs, and proving the conjecture won’t settle the statement. This is because the frontier traces the proofs of each statement back to the premises they name, and a statement can only be settled through its own proofs. When you notice such an issue, give the conjecture [a declaration of its own](../reference/canon.md#representing-a-proof-in-lean) if it lacks one and add [a proof of the statement](../reference/change-format.md#replacing-a-proof) that names it as a premise.
 
 ### Make the record match the proof
 
