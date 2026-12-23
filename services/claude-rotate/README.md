@@ -30,7 +30,7 @@ Before switching, the watcher rechecks a destination whose reading is older than
 
 **When no account has room.** Where no other account is below the entry threshold, the account in use stays until it is refused or 99% full, and the program then moves to another account that is less than 99% full, taken in the same order. Where every account is refused, the live login stays as it is and sessions are refused, as they would be with one account. Each account is checked again just after its limit resets, and the first that has room becomes the live login.
 
-**do-math.** A do-math runner that had a session refused holds a block on Claude for some time afterwards, and it does not learn by itself that the account has changed. After each switch, and when the account in use was refused and has usage again, the program gives the command `unblock --provider claude` to every do-math runner it finds running on the computer. It finds them in the list of processes and uses each runner's own copy of the skill. A runner ends on a command it does not know, so the program gives the command only to a runner whose process started after the `runner.py` of its copy was last changed; it names any other runner in its log, and that runner receives the command once it has been started again. The operating guide of do-math describes the command and the blocks under "Refusals, failed outputs and damaged candidates".
+**do-math.** A do-math runner that had a session refused holds a block on Claude for some time afterwards, and it does not learn by itself that the account has changed. After each switch, and when the account in use was refused and has usage again, the program gives the command `unblock --provider claude` to every do-math runner it finds running on the computer. It finds them in the list of processes and uses each runner's own copy of the skill. A runner ends on a command it does not know, so the program gives the command only to a runner whose process started after the `runner.py` of its copy was last changed; it names any other runner in its log, and that runner receives the command once it has been started again. Where the search for runners or a command fails, the program tries again after 30 seconds, then after waits that double up to 10 minutes, and tells only the runners not yet told. It stops when all are told, when the setting `unblock_tries` allows no more, or when the account in use is refused. The operating guide of do-math describes the command and the blocks under "Refusals, failed outputs and damaged candidates".
 
 ## Setting it up
 
@@ -48,7 +48,7 @@ A login made in the ordinary way, with `/login` or `claude auth login`, needs no
 |---|---|
 | `python services/claude-rotate/rotate.py status` | Shows whether the program is running and, for each account, its usage as last checked. The account in use is marked with `*`. |
 | `... rotate.py run` | Runs the program in the foreground. `--once` makes one pass and stops; `--dry-run` checks and decides but never changes the live login. Only one copy runs at a time; a second ends at once. |
-| `... rotate.py switch <name>` | Makes the named token the live login now. |
+| `... rotate.py switch <name>` | Makes the named token the live login now. Where do-math runners could not be told, the command goes on trying as `unblock_tries` says; it can be stopped then, since the switch is already made. |
 | `... rotate.py check <name>` | Checks the usage of one token now. |
 | `... rotate.py restore-login` | Puts back the ordinary login that a switch replaced. The program goes on running and treats it as before. |
 | `... rotate.py install` / `uninstall` | Registers and starts the scheduled task, or stops and removes it. |
@@ -73,7 +73,8 @@ The values below are the defaults. To change one, write it in `services/claude-r
 | `model` | `"haiku"` | The model of the usage checks. |
 | `live_dir` | `~/.claude` | The CLI's configuration folder, which holds the live login. |
 | `claude` | found on `PATH` | The path of the CLI. |
-| `unblock_do_math` | `true` | Whether running do-math runners are told when the live login has usage again. |
+| `unblock_tries` | `-1` | How many times the program tries to tell the running do-math runners that the live login has usage again, counted anew after each switch or reset. `-1` tries until it succeeds, `0` never tries, and `1` tries once. |
+| `process_list_timeout_seconds` | `300` | How long the search for running do-math runners may take. When it takes longer, that try has failed, and the log says so. No account is checked while the search runs. |
 
 ## What the program keeps, and where
 

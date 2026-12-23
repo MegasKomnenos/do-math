@@ -66,7 +66,7 @@ class Case(unittest.TestCase):
         # No test may reach the do-math runners of this computer: telling them is off unless a test patches it.
         # The thresholds and waits that the tests reason with are fixed here, so that a change of the
         # defaults does not change what a test shows.
-        settings = {'live_dir': str(self.root / 'live'), 'claude': [sys.executable, FAKE], 'unblock_do_math': False,
+        settings = {'live_dir': str(self.root / 'live'), 'claude': [sys.executable, FAKE], 'unblock_tries': 0,
                     'switch_at': {'five_hour': 0.90, 'seven_day': 0.98},
                     'enter_below': {'five_hour': 0.75, 'seven_day': 0.96},
                     'active_poll_seconds': [15, 120], 'idle_poll_seconds': 900}
@@ -363,24 +363,24 @@ class Switching(Case):
 class DoMath(Case):
     def test_after_a_switch_the_runners_are_told(self):
         self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
-        with patch('rotate.unblock_do_math') as told:
-            self.rotator(unblock_do_math=True).tick()
+        with patch('rotate.unblock_do_math', return_value=[]) as told:
+            self.rotator(unblock_tries=-1).tick()
         self.assertEqual(self.live_account(), 'C')
-        told.assert_called_once_with()
+        told.assert_called_once_with(rotate.DEFAULTS['process_list_timeout_seconds'], set())
 
     def test_while_nothing_changes_and_in_a_dry_run_nobody_is_told(self):
         self.scenario(A=report(0.5, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
-        with patch('rotate.unblock_do_math') as told:
-            self.rotator(unblock_do_math=True).tick()
+        with patch('rotate.unblock_do_math', return_value=[]) as told:
+            self.rotator(unblock_tries=-1).tick()
             self.scenario(A=report(0.95, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
-            self.rotator(unblock_do_math=True, dry_run=True).tick()
+            self.rotator(unblock_tries=-1, dry_run=True).tick()
         told.assert_not_called()
 
     def test_when_the_account_in_use_resets_in_place_the_runners_are_told_once(self):
         full = report(1.0, 0.5, refused='five_hour')
         self.scenario(A=full, B=full, C=full)
-        with patch('rotate.unblock_do_math') as told:
-            rotator = self.rotator(unblock_do_math=True)
+        with patch('rotate.unblock_do_math', return_value=[]) as told:
+            rotator = self.rotator(unblock_tries=-1)
             rotator.tick()
             told.assert_not_called()
             self.now += 9021
@@ -389,15 +389,15 @@ class DoMath(Case):
                           C=report(1.0, 0.5, five_reset=self.now + 600, refused='five_hour'))
             rotator.tick()
             self.assertEqual(self.live_account(), 'A')
-            told.assert_called_once_with()
+            told.assert_called_once_with(rotate.DEFAULTS['process_list_timeout_seconds'], set())
             self.now += 130
             rotator.tick()
-            told.assert_called_once_with()
+            told.assert_called_once_with(rotate.DEFAULTS['process_list_timeout_seconds'], set())
 
     def test_a_failure_to_tell_the_runners_does_not_stop_the_watch(self):
         self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
         with patch('rotate.unblock_do_math', side_effect=OSError('no process list')), self.assertLogs('claude-rotate'):
-            self.rotator(unblock_do_math=True).tick()
+            self.rotator(unblock_tries=-1).tick()
         self.assertEqual(self.live_account(), 'C')
 
     def test_only_a_runner_that_has_read_the_command_is_told(self):
@@ -414,12 +414,105 @@ class DoMath(Case):
             runners.append({'python': sys.executable, 'script': str(script), 'instance': str(self.root / name / 'inst'),
                             'started': script.stat().st_mtime + started})
         with patch('rotate.do_math_runners', return_value=runners), self.assertLogs('claude-rotate') as logged:
-            told = rotate.unblock_do_math()
-        self.assertEqual(told, [runners[2]['instance']])
+            told = set()
+            self.assertEqual(rotate.unblock_do_math(300, told), [])
+        self.assertEqual(told, {runners[2]['instance']})
         self.assertEqual([path.parent.name for path in self.root.glob('*/runner.py.calls')], ['current'])
         self.assertEqual(json.loads((self.root / 'current' / 'runner.py.calls').read_text(encoding='utf-8')),
                          ['unblock', runners[2]['instance'], '--provider', 'claude'])
         self.assertEqual(sum('was not told' in line or 'waits out' in line for line in logged.output), 2)
+
+    def tries(self, setting, passes=4):
+        """How often the runners are tried after one switch where every try fails."""
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
+        with patch('rotate.unblock_do_math', side_effect=OSError('no process list')) as told:
+            rotator = self.rotator(unblock_tries=setting)
+            for _ in range(passes):
+                rotator.tick()
+                self.now += 700
+        self.assertEqual(self.live_account(), 'C')
+        return told.call_count
+
+    def test_without_end_every_failed_try_is_followed_by_another(self):
+        self.assertEqual(self.tries(-1), 4)
+
+    def test_with_zero_nothing_is_tried(self):
+        self.assertEqual(self.tries(0), 0)
+
+    def test_with_one_a_single_try_is_made(self):
+        self.assertEqual(self.tries(1), 1)
+
+    def test_with_a_number_no_more_tries_than_that_are_made(self):
+        self.assertEqual(self.tries(3), 3)
+
+    def test_a_later_try_waits_and_survives_a_restart_and_ends_with_success(self):
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
+        with patch('rotate.unblock_do_math', side_effect=OSError('no process list')) as told:
+            self.rotator(unblock_tries=-1).tick()
+            self.now += 20
+            self.rotator(unblock_tries=-1).tick()         # not due yet
+        self.assertEqual(told.call_count, 1)
+        with patch('rotate.unblock_do_math', return_value=[]) as told:
+            self.now += 20
+            rotator = self.rotator(unblock_tries=-1)
+            rotator.tick()
+            self.now += 700
+            rotator.tick()
+        self.assertEqual(told.call_count, 1)
+
+    def test_no_try_is_made_once_the_account_in_use_is_refused(self):
+        self.tokens('A', 'C')
+        self.scenario(A=report(0.91, 0.2), C=report(0.10, 0.1))
+        with patch('rotate.unblock_do_math', side_effect=OSError('no process list')) as told:
+            rotator = self.rotator(unblock_tries=-1)
+            rotator.tick()
+            full = report(1.0, 0.2, refused='five_hour')
+            self.scenario(A=full, C=full)
+            self.now += 1000
+            rotator.tick()
+        self.assertEqual(told.call_count, 1)
+        self.assertIsNone(rotator.untold)
+
+    def test_a_later_try_passes_over_the_runners_already_told(self):
+        runners = []
+        for name, code in (('works', 0), ('fails', 1)):
+            script = self.root / name / 'runner.py'
+            script.parent.mkdir()
+            script.write_text("import sys\nCOMMANDS = ('run', 'unblock')\n"
+                              f"open(__file__ + '.calls', 'a').write('x')\nsys.exit({code})\n", encoding='utf-8')
+            runners.append({'python': sys.executable, 'script': str(script), 'instance': name,
+                            'started': script.stat().st_mtime + 60})
+        told = set()
+        with patch('rotate.do_math_runners', return_value=runners):
+            for _ in range(2):
+                self.assertEqual(rotate.unblock_do_math(300, told), ['fails'])
+        self.assertEqual(told, {'works'})
+        self.assertEqual((self.root / 'works' / 'runner.py.calls').read_text(encoding='utf-8'), 'x')
+        self.assertEqual((self.root / 'fails' / 'runner.py.calls').read_text(encoding='utf-8'), 'xx')
+
+    def test_a_switch_by_command_goes_on_trying_without_holding_the_lock(self):
+        rotator = self.rotator(unblock_tries=-1)
+        with (patch('rotate.Rotator', return_value=rotator), patch('rotate.time.sleep'),
+              patch('rotate.unblock_do_math', side_effect=[OSError('no process list'), []]) as told):
+            self.assertEqual(rotate.command_switch(type('Arguments', (), {'name': 'B'})), 0)
+            self.assertIsNone(rotator.lock.handle)
+        self.assertEqual(self.live_account(), 'B')
+        self.assertEqual(told.call_count, 2)
+
+    def test_a_search_that_takes_too_long_is_an_ordinary_failure(self):
+        with patch('rotate.subprocess.run', side_effect=rotate.subprocess.TimeoutExpired('powershell', 7)):
+            with self.assertRaisesRegex(OSError, 'within 7 seconds'):
+                rotate.do_math_runners(7)
+
+    def test_the_search_for_runners_may_take_as_long_as_the_setting_says(self):
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
+        with patch('rotate.do_math_runners', return_value=[]) as search:
+            self.rotator(unblock_tries=-1, process_list_timeout_seconds=7).tick()
+        search.assert_called_once_with(7)
+        with patch('rotate.subprocess.run') as run:
+            run.return_value.returncode, run.return_value.stdout = 0, b''
+            self.assertEqual(rotate.do_math_runners(7), [])
+        self.assertEqual(run.call_args.kwargs['timeout'], 7)
 
     def test_a_command_line_is_split_as_windows_splits_it(self):
         line = r'"C:\Program Files\Py\python.exe" -B "C:\my math\runtime\runner.py" run C:\work\inst --token abc'

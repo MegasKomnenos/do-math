@@ -91,7 +91,10 @@ DEFAULTS = {
     'reset_margin_seconds': 20,           # how long after a window's reset the next check is sent
     'min_dwell_seconds': 120,             # shortest stay on an account that is not refused
     'probe_timeout_seconds': 90,
-    'unblock_do_math': True,              # tell running do-math runners when the live login has usage again
+    # How often to try to tell the running do-math runners that the live login has usage again: -1 tries until
+    # it succeeds, 0 never tries, and any other number is the most tries made after one switch or reset.
+    'unblock_tries': -1,
+    'process_list_timeout_seconds': 300,  # how long the search for those runners may take
 }
 Account = namedtuple('Account', 'key name token')
 log = logging.getLogger('claude-rotate')
@@ -421,18 +424,22 @@ def command_line(text):
         free(ctypes.cast(parts, ctypes.c_void_p))
 
 
-def do_math_runners():
+def do_math_runners(timeout):
     """The do-math research runners that are alive: for each, the Python and the runner.py that it runs, its
     instance, and when its process started. They are the processes started as `<python> ... runner.py run
     <instance>`. A virtual environment's python.exe starts the runner as a child with the same command line,
-    so an instance can show twice; it is given once, with the earlier start."""
+    so an instance can show twice; it is given once, with the earlier start. Listing the processes may take
+    `timeout` seconds."""
     script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
               "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
               "Where-Object { $_.CommandLine -like '*runner.py*' } | ForEach-Object { "
               "'{0} {1}' -f ([DateTimeOffset]$_.CreationDate).ToUnixTimeSeconds(), $_.CommandLine }")
-    done = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
-                          capture_output=True, stdin=subprocess.DEVNULL, timeout=120,
-                          creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        done = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                              capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise OSError(f'the processes could not be listed within {timeout} seconds') from None
     if done.returncode != 0:
         raise OSError('the processes could not be listed: ' + done.stderr.decode('utf-8', 'replace').strip()[-300:])
     found = {}
@@ -450,21 +457,25 @@ def do_math_runners():
     return list(found.values())
 
 
-def unblock_do_math():
+def unblock_do_math(timeout, told):
     """Tell every running do-math runner that the Claude account has usage again, with the `unblock` command
-    of the copy of do-math that the runner itself runs. Returns the instances that were told.
+    of the copy of do-math that the runner itself runs. An instance in the set `told` is passed over, and one
+    that is told is added to it. Returns the instances that could not be told and may be tried again.
 
     A runner ends on a request that it does not know. So the command is given only where the runner.py on
     disk has it and the runner's process started after that file was last changed: such a runner has read
     the file as it stands. Any other runner is left alone, and the log says what it needs."""
-    told = []
-    for runner in do_math_runners():
+    failed = []
+    for runner in do_math_runners(timeout):
         script, instance = Path(runner['script']), runner['instance']
+        if instance in told:
+            continue
         try:
             has_command = "'unblock'" in script.read_text(encoding='utf-8', errors='replace')
             changed = script.stat().st_mtime
         except OSError as error:
             log.warning('do-math: cannot read %s (%s); %s was not told', script, error, instance)
+            failed.append(instance)
             continue
         if not has_command:
             log.warning('do-math: %s has no "unblock" command, so %s waits out its own block', script, instance)
@@ -479,14 +490,16 @@ def unblock_do_math():
                                   creationflags=subprocess.CREATE_NO_WINDOW)
         except (OSError, subprocess.TimeoutExpired) as error:
             log.warning('do-math: the unblock command for %s failed: %s', instance, error)
+            failed.append(instance)
             continue
         if done.returncode == 0:
-            told.append(instance)
+            told.add(instance)
             log.info('do-math: told the runner of %s that the Claude account has usage again', instance)
         else:
             log.warning('do-math: the unblock command for %s failed: %s', instance,
                         done.stderr.decode('utf-8', 'replace').strip()[-300:])
-    return told
+            failed.append(instance)
+    return failed
 
 
 # ---------------------------------------------------------------- the rotator
@@ -512,6 +525,8 @@ class Rotator:
         self.switches = [entry for entry in saved.get('switches') or []
                          if isinstance(entry, dict) and number(entry.get('at')) is not None][-8:]
         self.renewed = saved.get('renewed')   # the active account's key, from its week's reset until the order is applied
+        # While do-math runners are still to be told: the tries made, when the next is due, and who was told.
+        self.untold = saved.get('untold')
         self.next_probe, self.failures, self.errors = {}, {}, {}
         self.note, self.seen_active, self.hold_until, self.told = '', None, 0.0, set()
 
@@ -551,13 +566,35 @@ class Rotator:
             log.log(severity, text)
 
     def release(self):
-        """The live login has usage again: tell what waits for it. A failure here must not stop the watch."""
-        if not self.config['unblock_do_math'] or self.dry_run:
-            return
+        """The live login has usage again: tell what waits for it."""
+        if self.config['unblock_tries'] and not self.dry_run:
+            self.untold = {'tries': 0, 'next': 0.0, 'told': []}
+            self.tell()
+
+    def tell(self):
+        """One try to tell the do-math runners that are still to be told. A failure must not stop the watch: it
+        sets the time of the next try, or ends the tries where `unblock_tries` of them were made. The wait
+        grows from 30 seconds to 10 minutes, since no account is checked during a try."""
+        untold, most = self.untold, self.config['unblock_tries']
+        untold['tries'] += 1
+        told, unexpected = set(untold['told']), False
         try:
-            unblock_do_math()
-        except Exception:
-            log.exception('do-math: the running runners could not be told')
+            failed = unblock_do_math(self.config['process_list_timeout_seconds'], told)
+            problem = 'the command failed for ' + ', '.join(failed) if failed else None
+        except Exception as error:
+            problem, unexpected = str(error) or type(error).__name__, not isinstance(error, OSError)
+        untold['told'] = sorted(told)
+        if problem is None:
+            self.untold = None
+        elif 0 <= most <= untold['tries']:
+            self.untold = None
+            log.error('do-math: the running runners could not be told: %s; no further try (unblock_tries is %d)',
+                      problem, most, exc_info=unexpected)
+        else:
+            wait = min(600, 30 * 2 ** min(untold['tries'] - 1, 5))
+            untold['next'] = self.clock() + wait
+            log.warning('do-math: the running runners could not be told: %s; try %d follows in %s',
+                        problem, untold['tries'] + 1, span(wait), exc_info=unexpected)
 
     # -- checks
 
@@ -804,6 +841,13 @@ class Rotator:
             else:
                 self.decide(accounts, active)
             accounts, active = self.accounts()
+            if self.untold and not self.dry_run:
+                if active is None or refused(self.readings.get(active.key), self.clock()):
+                    self.untold = None                  # there is no usage to tell of; the next switch or reset tells
+                elif self.config['unblock_tries'] == 0:
+                    self.untold = None
+                elif self.clock() >= self.untold['next']:
+                    self.tell()
             self.save(accounts, active)
             return min((self.next_probe[account.key] for account in accounts if account.key in self.next_probe),
                        default=self.clock() + 30)
@@ -827,7 +871,7 @@ class Rotator:
                                  'error': self.errors.get(account.key)} for account in accounts}
         write_json(self.root / 'state.json', {
             'updated': self.clock(), 'active': active.name if active else None, 'last_switch': self.last_switch,
-            'renewed': self.renewed,
+            'renewed': self.renewed, 'untold': self.untold,
             'note': self.note, 'switches': self.switches, 'accounts': entries})
         self.write_status(accounts, active, entries)
 
@@ -939,10 +983,13 @@ def command_switch(arguments):
             return 0
         if not rotator.switch(active, account):
             return 1
-        rotator.release()
-        return 0
     finally:
         rotator.lock.release()
+    rotator.release()
+    while rotator.untold:                 # the switch is made; this only goes on telling the do-math runners
+        time.sleep(max(0.0, rotator.untold['next'] - time.time()))
+        rotator.tell()
+    return 0
 
 
 def command_check(arguments):
