@@ -158,7 +158,87 @@ class Switching(Case):
         self.rotator().tick()
         self.assertEqual(self.live_account(), 'A')
 
-    def test_at_the_five_hour_threshold_the_emptiest_account_becomes_live(self):
+    def test_below_the_threshold_no_better_account_displaces_the_one_in_use(self):
+        self.scenario(A=week_only(0.5), B=report(0, 0), C=week_only(0, NOW + 5000))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'A')
+
+    def test_when_its_week_resets_the_account_in_use_gives_way_to_a_sooner_reset(self):
+        self.scenario(A=week_only(0.5, NOW + 1000), B=week_only(0, NOW + 200000), C=week_only(0, NOW + 300000))
+        rotator = self.rotator()
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'A')
+        self.now = NOW + 1021
+        self.scenario(A=week_only(0, NOW + 605800), B=week_only(0, NOW + 200000), C=week_only(0, NOW + 300000))
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_when_its_week_resets_and_it_still_comes_first_nothing_is_switched(self):
+        # B stands for the same account listed twice: it resets at the same time, and its reading shows less usage.
+        self.scenario(A=week_only(0.5, NOW + 1000), B=week_only(0.5, NOW + 1000), C=week_only(0, NOW + 700000))
+        rotator = self.rotator()
+        rotator.tick()
+        before = self.live.read_bytes()
+        self.now = NOW + 1021
+        self.scenario(A=week_only(0.01, NOW + 605800), B=week_only(0, NOW + 605800), C=week_only(0, NOW + 700000))
+        with patch.object(rotator, 'switch') as switch:
+            rotator.tick()
+            self.assertIsNone(rotator.renewed)
+            # The order was applied at the reset. An account that comes first later does not displace this one.
+            self.now += 1000
+            self.scenario(A=week_only(0.01, NOW + 605800), B=week_only(0, NOW + 605800), C=week_only(0, NOW + 5000))
+            rotator.tick()
+        switch.assert_not_called()
+        self.assertEqual(self.live.read_bytes(), before)
+
+    def test_a_week_reset_is_acted_on_later_where_the_better_account_could_not_be_checked(self):
+        self.scenario(A=week_only(0.5, NOW + 800), B=week_only(0, NOW + 200000), C=week_only(0.99, NOW + 300000))
+        self.rotator().tick()
+        self.now = NOW + 821
+        self.scenario(A=week_only(0, NOW + 605600), B={'error': 'fetch failed'}, C=week_only(0.99, NOW + 300000))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'A')
+        self.now += 60
+        self.scenario(A=week_only(0, NOW + 605600), B=week_only(0, NOW + 200000), C=week_only(0.99, NOW + 300000))
+        self.rotator().tick()             # a watcher that was started again still knows of the reset
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_an_ordinary_login_gives_way_when_its_week_resets_and_is_saved(self):
+        rotate.write_json(self.live, {'claudeAiOauth': ORDINARY})
+        self.tokens('A')
+        self.scenario(login=week_only(0.5, NOW + 1000), A=week_only(0, NOW + 200000))
+        rotator = self.rotator()
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'login')
+        self.now = NOW + 1021
+        self.scenario(login=week_only(0, NOW + 605800), A=week_only(0, NOW + 200000))
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'A')
+        self.assertEqual(json.loads((self.root / 'saved-login.json').read_text(encoding='utf-8'))['claudeAiOauth'], ORDINARY)
+
+    def test_five_hour_accounts_are_taken_by_the_sooner_five_hour_reset(self):
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.8, five_reset=NOW + 5000),
+                      C=report(0.10, 0.1, week_reset=NOW + 6000))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_week_only_accounts_are_taken_by_the_sooner_reset(self):
+        self.scenario(A=week_only(0.98), B=week_only(0.5, NOW + 100000), C=week_only(0, NOW + 200000))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_week_only_accounts_that_reset_together_are_taken_by_the_usage_remaining(self):
+        self.scenario(A=week_only(0.98), B=week_only(0.5), C=week_only(0.2))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'C')
+
+    def test_the_order_also_holds_among_accounts_above_the_entry_threshold(self):
+        self.scenario(A=report(1.0, 0.2, refused='five_hour'), B=report(0.80, 0.1),
+                      C=report(0.85, 0.1, five_reset=NOW + 5000))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'C')
+
+    def test_where_the_five_hour_windows_reset_together_the_emptiest_account_becomes_live(self):
         self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
         self.rotator().tick()
         document = json.loads(self.live.read_text(encoding='utf-8'))
@@ -172,11 +252,11 @@ class Switching(Case):
         self.assertEqual(self.live_account(), 'B')
 
     def test_eligible_five_hour_account_precedes_week_only_account(self):
-        self.scenario(A=report(0.91, 0.2), B=report(0.05, 0.1), C=week_only(0.60))
+        self.scenario(A=report(0.91, 0.2), B=report(0.05, 0.1), C=week_only(0.60, NOW + 5000))
         self.rotator().tick()
         self.assertEqual(self.live_account(), 'B')
 
-    def test_week_only_fallback_returns_to_eligible_account_after_five_hour_reset(self):
+    def test_week_only_fallback_stays_until_its_own_threshold(self):
         self.scenario(A=report(0.97, 0.2), B=report(0, 0.99), C=week_only(0.25))
         rotator = self.rotator()
         rotator.tick()
@@ -187,6 +267,10 @@ class Switching(Case):
         self.now = NOW + 9021
         later = self.now + 18000
         self.scenario(A=report(0, 0.2, later), B=report(0, 0.99, later), C=week_only(0.25))
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'C')            # A has room again, but C has not reached a threshold
+        self.now += 200
+        self.scenario(A=report(0, 0.2, later), B=report(0, 0.99, later), C=week_only(0.98))
         rotator.tick()
         self.assertEqual(self.live_account(), 'A')
 
@@ -408,7 +492,8 @@ class Schedule(Case):
         defaults = rotate.DEFAULTS
         for window in ('five_hour', 'seven_day'):
             self.assertLess(defaults['enter_below'][window], defaults['switch_at'][window])
-            self.assertLess(defaults['switch_at'][window], defaults['hard_limit'])
+            self.assertLessEqual(defaults['switch_at'][window], defaults['hard_limit'])
+        self.assertLess(defaults['hard_limit'], 1)
         self.assertLessEqual(defaults['active_poll_seconds'][0], defaults['active_poll_seconds'][1])
 
     def test_a_window_past_its_reset_counts_as_empty(self):

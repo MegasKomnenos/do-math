@@ -18,9 +18,17 @@ The program is one file, `rotate.py`. The rest of this section describes what it
 
 **The five-hour window.** An account's window of five hours begins with the first request after the one before it has ended. An account that is not in use would therefore start its next window only when it is switched to, and that window would end five hours after that. The program checks each account 20 seconds after its window resets, and that check is the request that starts the next window. Every account's windows then follow one another without a gap, whether the account is in use or not. An account without a five-hour limit has no window to start; while it is not in use the program checks it every 5 minutes and just after its week resets.
 
-**A switch.** When the active account reaches 97% of its five-hour allowance or 98% of its week, the watcher looks for an account below both entry thresholds (85% and 96%, respectively). It prefers the account with the emptiest eligible five-hour window and uses a weekly-only account as a fallback. While a managed weekly-only account is active, the watcher returns to a five-hour account as soon as a check finds room in both windows and the minimum dwell time has elapsed. This includes the check after a five-hour reset. Before switching, the watcher rechecks a destination whose reading is older than 20 seconds. It updates the Claude login in `.credentials.json` and preserves the MCP server logins in that file.
+**A switch.** The program looks for another account only when the account in use reaches 98% of its five-hour allowance or 99% of its week, is refused, or has a login that no longer works, and once each time its week resets. Until then it stays, even where another account would come first in the order below. The accounts it can move to are the tokens below both entry thresholds, 85% of the five-hour window and 96% of the week. It takes the first of them in this order:
 
-**When no account has room.** Where no other account is below the entry threshold, the account in use stays until it is refused or 98.5% full, and the program then moves to whichever account is least full. Where every account is refused, the live login stays as it is and sessions are refused, as they would be with one account. Each account is checked again just after its limit resets, and the first that has room becomes the live login.
+1. Accounts with a five-hour limit come before weekly-only accounts.
+2. Among accounts with a five-hour limit, the one whose five-hour window resets soonest comes first. Where two reset at the same time, the one with more of that window remaining comes first.
+3. Among weekly-only accounts, the one whose week resets soonest comes first. Where two reset at the same time, the one with more of its week remaining comes first.
+
+When the week of the account in use resets, that account has a place in the order too, and the program switches only if another account comes before it. Otherwise the live login is not touched. An account whose reset is at the same time does not come before it, whatever its usage, because the two may be one Claude account listed twice. This use of the order keeps the program from spending a new week while the unused rest of another account's week is about to be lost.
+
+Before switching, the watcher rechecks a destination whose reading is older than 20 seconds. It updates the Claude login in `.credentials.json` and preserves the MCP server logins in that file.
+
+**When no account has room.** Where no other account is below the entry threshold, the account in use stays until it is refused or 99% full, and the program then moves to another account that is less than 99% full, taken in the same order. Where every account is refused, the live login stays as it is and sessions are refused, as they would be with one account. Each account is checked again just after its limit resets, and the first that has room becomes the live login.
 
 **do-math.** A do-math runner that had a session refused holds a block on Claude for some time afterwards, and it does not learn by itself that the account has changed. After each switch, and when the account in use was refused and has usage again, the program gives the command `unblock --provider claude` to every do-math runner it finds running on the computer. It finds them in the list of processes and uses each runner's own copy of the skill. A runner ends on a command it does not know, so the program gives the command only to a runner whose process started after the `runner.py` of its copy was last changed; it names any other runner in its log, and that runner receives the command once it has been started again. The operating guide of do-math describes the command and the blocks under "Refusals, failed outputs and damaged candidates".
 
@@ -32,7 +40,7 @@ All commands below are given from the root of the repository.
 2. Put each token on a line of its own in `services/claude-rotate/data/tokens.txt`. A name before the token is optional, as in `work = sk-ant-oat01-...`; a token without one is shown as `acct-` and four characters. Where the file does not exist yet, `python services/claude-rotate/rotate.py status` creates it with these instructions in it.
 3. Run `python services/claude-rotate/rotate.py install`. This registers a scheduled task of the current user, `ClaudeRotate`, which starts the program at logon and looks every five minutes whether it still runs, and it starts the program at once.
 
-A login made in the ordinary way, with `/login` or `claude auth login`, needs no token. The program watches it as an account named `login` and leaves it in place until it reaches a threshold. It then saves that login to `data/saved-login.json` and puts a token in its place.
+A login made in the ordinary way, with `/login` or `claude auth login`, needs no token. The program watches it as an account named `login` and leaves it in place until it reaches a threshold, or until its week resets and another account comes first. It then saves that login to `data/saved-login.json` and puts a token in its place.
 
 ## Commands
 
@@ -55,9 +63,9 @@ The values below are the defaults. To change one, write it in `services/claude-r
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `switch_at` | `{"five_hour": 0.97, "seven_day": 0.98}` | The used share of a window at which the account in use is left. |
+| `switch_at` | `{"five_hour": 0.98, "seven_day": 0.99}` | The used share of a window at which the account in use is left. |
 | `enter_below` | `{"five_hour": 0.85, "seven_day": 0.96}` | An account is moved to only while every window of it is below this. |
-| `hard_limit` | `0.985` | Where no account is below `enter_below`, the account in use stays until it is this full. |
+| `hard_limit` | `0.99` | Where no account is below `enter_below`, the account in use stays until it is this full. |
 | `active_poll_seconds` | `[5, 30]` | The shortest and the longest wait between checks of the account in use. Within five points of a threshold the longest wait is 10 seconds. |
 | `idle_poll_seconds` | `300` | The wait between checks of an account that is not in use. |
 | `reset_margin_seconds` | `20` | How long after a window's reset the next check is made. |

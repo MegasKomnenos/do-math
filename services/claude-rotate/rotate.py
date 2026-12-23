@@ -19,8 +19,13 @@ How it works
     alone, and only the week decides when it is left and entered.
   * When the active account reaches a threshold, the token of an account with room is written into the
     live login. Only the `claudeAiOauth` part of that file is replaced; everything else in it is kept.
+  * Which account that is follows one order (`rank`): accounts with a 5-hour limit first, then the sooner
+    reset, then the more usage remaining.
+  * When the week of the active account resets, the same order is applied once, with the active account
+    in it: the live login moves only where another account with room comes first. Otherwise, while the
+    active account is below its thresholds, no other account displaces it.
   * A live login that is not one of the tokens (an ordinary /login) is watched like an account and is
-    left in place until it reaches a threshold. It is then saved to saved-login.json and replaced by a
+    left in place until one of these two moments. It is then saved to saved-login.json and replaced by a
     token; `restore-login` puts it back.
   * When every account is at its limit, the live login stays where it is. Each account is checked again
     just after its limit resets, and the first that has room becomes the live login.
@@ -75,12 +80,12 @@ DEFAULTS = {
     'claude': None,                       # path of the CLI, or a list (command and leading arguments)
     'model': 'haiku',
     # Leave the active account when a window's used share reaches this.
-    'switch_at': {'five_hour': 0.97, 'seven_day': 0.98},
+    'switch_at': {'five_hour': 0.98, 'seven_day': 0.99},
     # Move only to an account whose every window is below this.
     'enter_below': {'five_hour': 0.85, 'seven_day': 0.96},
     # When no account is below enter_below, stay until the active one is this full (or refused), then
     # move to whichever account still has the most room.
-    'hard_limit': 0.985,
+    'hard_limit': 0.99,
     'active_poll_seconds': [5, 30],       # shortest and longest wait between checks of the active account
     'idle_poll_seconds': 300,             # wait between checks of an account that is not in use
     'reset_margin_seconds': 20,           # how long after a window's reset the next check is sent
@@ -292,6 +297,24 @@ def has_five_hour_limit(reading):
     return any(key.startswith('five_hour') for key in reading['windows'])
 
 
+def week_reset(reading):
+    """When the week of a reading resets, whether or not that has passed; infinity where it is not known."""
+    return min((value['resets_at'] for key, value in reading['windows'].items()
+                if key.startswith('seven_day') and value.get('resets_at')), default=float('inf'))
+
+
+def rank(reading, now):
+    """The place of an account in the order of use, least first. Accounts with a 5-hour limit come before
+    weekly-only ones. Within each group the sooner reset comes first and, where the resets are at the same
+    time, the more usage remaining. Reset and usage are those of the 5-hour window for the first group and
+    of the week for the second."""
+    five = has_five_hour_limit(reading)
+    windows = [value for key, value in open_windows(reading, now).items()
+               if key.startswith('five_hour' if five else 'seven_day')]
+    reset = min((value['resets_at'] for value in windows if value.get('resets_at')), default=float('inf'))
+    return not five, reset, max((value['utilization'] for value in windows), default=0.0)
+
+
 def limit(table, kind):
     if kind in table:
         return table[kind]
@@ -488,6 +511,7 @@ class Rotator:
         self.last_switch = number(saved.get('last_switch')) or 0.0
         self.switches = [entry for entry in saved.get('switches') or []
                          if isinstance(entry, dict) and number(entry.get('at')) is not None][-8:]
+        self.renewed = saved.get('renewed')   # the active account's key, from its week's reset until the order is applied
         self.next_probe, self.failures, self.errors = {}, {}, {}
         self.note, self.seen_active, self.hold_until, self.told = '', None, 0.0, set()
 
@@ -630,30 +654,23 @@ class Rotator:
     # -- decisions
 
     def candidates(self, accounts, active, now, blocked):
-        """Accounts to move to, best first. Those below enter_below come first, emptiest 5-hour window
-        first and, among equals, the one whose week resets soonest (room that would otherwise be lost).
-        Accounts with a 5-hour limit come before weekly-only accounts in the eligible group.
-        When the active account cannot go on, any account that is not full follows, emptiest first.
-        Only a token can be moved to."""
-        config, first, second = self.config, [], []
+        """Accounts to move to, best first, in the order of `rank`. Those below enter_below come first. When
+        the active account cannot go on, those that are above it but not full follow. Only a token can be
+        moved to."""
+        config, found = self.config, []
         for account in accounts:
             reading = self.readings.get(account.key)
-            if account.token is None or account == active or not reading or not reading.get('ok'):
+            if (account.token is None or account == active or not reading or not reading.get('ok')
+                    or refused(reading, now)):
                 continue
-            windows = open_windows(reading, now)
-            if level(reading, now, config['enter_below']) < 1 and not refused(reading, now):
-                five = max((value['utilization'] for key, value in windows.items() if key.startswith('five_hour')),
-                           default=0.0)
-                week = min((value['resets_at'] for key, value in windows.items()
-                            if key.startswith('seven_day') and value.get('resets_at')), default=float('inf'))
-                first.append((not has_five_hour_limit(reading), five, week, account.name, account))
-            elif blocked and not refused(reading, now) and fullness(reading, now) < config['hard_limit']:
-                second.append((level(reading, now, config['switch_at']), account.name, account))
-        return [entry[-1] for entry in sorted(first)] + [entry[-1] for entry in sorted(second)]
+            room = level(reading, now, config['enter_below']) < 1
+            if room or (blocked and fullness(reading, now) < config['hard_limit']):
+                found.append((not room, rank(reading, now), account.name, account))
+        return [entry[-1] for entry in sorted(found)]
 
     def decide(self, accounts, active):
         config, now = self.config, self.clock()
-        prefer_five_hour = False
+        renewed = False
         if active is None:
             over = blocked = True             # nothing is logged in: any working account is better
         else:
@@ -663,24 +680,29 @@ class Rotator:
             if reading.get('ok'):
                 over = level(reading, now, config['switch_at']) >= 1 or refused(reading, now)
                 blocked = refused(reading, now) or fullness(reading, now) >= config['hard_limit']
-                prefer_five_hour = not over and active.token is not None and not has_five_hour_limit(reading)
+                renewed = not over and self.renewed == active.key and now < week_reset(reading) < float('inf')
             else:
                 over = blocked = bool(reading.get('needs_login'))
-        if not over and not prefer_five_hour:
+        if not over:
             self.say('')
-            return
+            if not renewed:
+                return
         if now < self.hold_until or (not blocked and now - self.last_switch < config['min_dwell_seconds']):
             return
-        for account in self.candidates(accounts, active, now, blocked):
+        found = self.candidates(accounts, active, now, blocked)
+        if renewed:
+            # The active account can stay, so only a better group or a sooner reset is worth a move. Usage alone
+            # is not: two entries that reset at the same time may be one account listed twice.
+            place = rank(reading, now)[:2]
+            found = [account for account in found if rank(self.readings[account.key], now)[:2] < place]
+        for account in found:
+            if renewed and account.key in self.errors:
+                continue                      # its next check in turn decides, not one on every pass
             fresh = self.readings[account.key]
-            if prefer_five_hour and not has_five_hour_limit(fresh):
-                continue
             if now - fresh['at'] > 20:
                 fresh = self.measure(account, False)    # confirm the token works and the room is still there
                 now = self.clock()
-            if not fresh['ok'] or refused(fresh, now):
-                continue
-            if prefer_five_hour and not has_five_hour_limit(fresh):
+            if not fresh['ok'] or refused(fresh, now) or (renewed and rank(fresh, now)[:2] >= place):
                 continue
             if level(fresh, now, config['enter_below']) < 1 or (blocked and fullness(fresh, now) < config['hard_limit']):
                 if self.switch(active, account):
@@ -696,8 +718,10 @@ class Rotator:
                     self.hold_until = self.clock() + 60 # a switch that was not made is not retried at once
                 return
         name = f'"{active.name}"' if active else 'nothing'
-        if prefer_five_hour:
-            self.say('')
+        if renewed:
+            if not any(account.key in self.errors for account in found):
+                self.renewed = None
+                log.info('the week of %s has reset, and no other account with room comes before it; it stays', name)
         elif blocked:
             resets = [value['resets_at'] for account in accounts
                       for value in open_windows(self.readings.get(account.key), now).values()
@@ -760,11 +784,15 @@ class Rotator:
             if active is not None and active.key != self.seen_active:
                 self.next_probe[active.key] = 0         # at the start, or after a login made by hand
             self.seen_active = active.key if active else None
+            if self.renewed != self.seen_active:
+                self.renewed = None
             now = self.clock()
             for account in accounts:
                 if self.next_probe.get(account.key, 0) <= now:
                     before = self.readings.get(account.key)
                     reading = self.measure(account, account == active)
+                    if account == active and before and reading['ok'] and week_reset(before) <= reading['at']:
+                        self.renewed = account.key
                     if (account == active and before and before.get('ok') and refused(before, before['at'])
                             and reading['ok'] and not refused(reading, reading['at'])):
                         # The account in use was refused and is not any more: its limit has reset in place.
@@ -799,6 +827,7 @@ class Rotator:
                                  'error': self.errors.get(account.key)} for account in accounts}
         write_json(self.root / 'state.json', {
             'updated': self.clock(), 'active': active.name if active else None, 'last_switch': self.last_switch,
+            'renewed': self.renewed,
             'note': self.note, 'switches': self.switches, 'accounts': entries})
         self.write_status(accounts, active, entries)
 
@@ -941,7 +970,7 @@ def command_restore_login(arguments):
         document['claudeAiOauth'] = login
         write_json(rotator.live_file, document)
         log.warning('restored the ordinary login saved %s ago', span(time.time() - (number(saved.get('saved_at')) or 0)))
-        print('The watcher goes on: it leaves this login in place until it reaches a threshold.')
+        print('The watcher goes on: it leaves this login in place until it reaches a threshold or its week resets.')
     finally:
         rotator.lock.release()
     return 0
