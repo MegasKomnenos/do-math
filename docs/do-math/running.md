@@ -49,7 +49,7 @@ Start from a checkout of this repository. The examples use PowerShell on Windows
 Run the commands one at a time. Check `$LASTEXITCODE` and read any errors after each Python command. Before retrying a failed command, find out how far it got.
 
 - Make sure Python 3.12 or later, Git and Lean 4 are available. If you need Mathlib, [prepare a Lake project](#choose-settings) before creating the instance.
-- Install and authenticate both the Codex CLI and Claude Code. Official review requires independent reports from Claude Opus and GPT-6.3-Astra even if you change the models assigned to the research roles. Check access to the [configured models](#models-and-effort) before you start.
+- Install and authenticate both the Codex CLI and Claude Code. Official review normally requires independent reports from Claude Opus and GPT-6.3-Astra even if you change the models assigned to the research roles. Check access to the [configured models](#models-and-effort) before you start.
 - Choose a stable directory with room for source files, transcripts, builds and archives. The runner stores absolute paths. On Windows, use the same account and privilege level throughout so that the runner can check which processes are still alive.
 - Decide whether to use [scholarly-mcp](../../services/scholarly-mcp/README.md). By default, do-math starts this literature server with `--public-only`, which restricts it to sources that require no institutional login. To run without attached servers, put `"mcp_servers": {}` in the settings. The command-line clients still have their built-in tools.
 
@@ -298,7 +298,7 @@ All six roles use `xhigh` effort by default.
 
 By default, that list contains only Codex `gpt-6.2-astra` at `xhigh` effort. The first entry in `models` also determines which model writes papers and packages by default.
 
-Searches and tests of index descriptions use `claude/sonnet` at `medium` effort by default. If that reader leaves material unread, a search can also use a Codex reader. Allow for usage on both accounts.
+Searches and tests of index descriptions use `claude/claude-sonnet-5-6` at `medium` effort by default. If that reader leaves material unread, a search can also use a Codex reader. Allow for usage on both accounts.
 
 For advisory examinations, `adversarial_models` defaults to GPT-6.2-Sol at `xhigh` effort. If the list is empty or none of the listed models produces a report, the command can try the peer’s or organizer’s own model in a fresh conversation. It skips that fallback if it already tried the same model at the same effort.
 

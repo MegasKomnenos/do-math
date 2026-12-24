@@ -1784,14 +1784,14 @@ class ReportTests(IndexCase):
 
 class SettingsUsageAndCommandTests(IndexCase):
     def test_the_search_settings_have_defaults_in_code_and_a_part_given_is_merged_over_them(self):
-        self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8})
+        self.assertEqual(settings.defaults()['search'], {'model': 'claude/claude-sonnet-5-6', 'effort': 'medium', 'parallel': 8})
         # Settings that leave the setting out have the defaults.
         raw = read_json(self.instance / 'settings.json')
         del raw['search']
         self.assertEqual(settings.validate(raw)['search'], settings.defaults()['search'])
         # A key given is merged over the default, and what cannot be run is refused.
         self.assertEqual(settings.validate({**raw, 'search': {'parallel': 3}})['search'],
-                         {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 3})
+                         {'model': 'claude/claude-sonnet-5-6', 'effort': 'medium', 'parallel': 3})
         for given, said in (({'model': 'codex/gpt-6.1-sol'}, 'search.model must be a Claude model'),
                             ({'effort': 'extreme'}, 'Unsupported Claude effort'),
                             ({'parallel': 0}, 'search.parallel must be a positive integer'),

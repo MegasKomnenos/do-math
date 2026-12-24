@@ -10,7 +10,7 @@ COMPACT_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
 ARCHIVE_PRESET = 6
 SHARED_FILE_BYTES = 16 * 1024  # a repeated file of work/ is kept once for all sessions from this size on (Repeats)
 SHARED_LIST = "shared-files.json"
-LEAN_DEFAULTS = {"memory_budget_mb": 10240, "confidence": 1.3, "min_free_memory_mb": 2048, "cpu_threads_budget": 4, "threads": 2, "priority": "below_normal", "max_passes": 3, "calibration_expect_mb": 2048, "default_spread": 0.5}
+LEAN_DEFAULTS = {"memory_budget_mb": 10240, "confidence": 1.3, "min_free_memory_mb": 2048, "cpu_threads_budget": 4, "threads": 2, "priority": "normal", "max_passes": 3, "calibration_expect_mb": 2048, "default_spread": 0.5}
 
 def memory_status():
     """(total physical, headroom) in bytes: commit headroom on Windows, MemAvailable on Linux.

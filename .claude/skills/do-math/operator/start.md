@@ -12,7 +12,7 @@ If someone else prepared the instance, first [identify it and check its state](.
 
 Use Windows or Linux with Python 3.12 or later, Git and the Lean environment the problem requires. The program supplies its own Git identity for local commits.
 
-Check that the account running the commands can launch both native command-line clients, Codex and Claude. Make sure both are authenticated. Each official review requires reports from both Claude Opus and GPT-6.3-Astra, even if you choose a single provider for all six research roles.
+Check that the account running the commands can launch both native command-line clients, Codex and Claude. Make sure both are authenticated. Each official review normally requires reports from both Claude Opus and GPT-6.3-Astra, even if you choose a single provider for all six research roles.
 
 Choose a stable location for the instance. It stores absolute paths and has its own Git repository. Allow gigabytes of space for sessions, builds and history. Use an absolute path that doesn’t exist yet. Keep it outside a development repository or use `git check-ignore` in that repository to verify that Git ignores the location.
 
@@ -220,11 +220,11 @@ If you omit `roles`, the runner uses the table below **even if you change `model
 
 Peers and organizers request an advisory examination in a fresh conversation. The default `adversarial_models` list specifies GPT-6.2-Sol at `xhigh`. If the list is empty or none of its models produces a report, the examination command can try the requesting session’s own model and effort in a fresh conversation, unless it already tried that combination. Official review still requires both independent reports.
 
-The default `search` settings are `{"model":"claude/sonnet","effort":"medium","parallel":8}`. You can override individual fields. Choose a Claude model and an effort it supports.
+The default `search` settings are `{"model":"claude/claude-sonnet-5-6","effort":"medium","parallel":8}`. You can override individual fields. Choose a Claude model and an effort it supports.
 
 Use a positive integer for `parallel`. It controls two separate limits. By default, searches and tests of index descriptions share eight reader slots per instance, and up to eight searches can load the research into memory at once. An [operator search](results.md#search-by-meaning) with its own output directory can add to this load.
 
-If the configured reader leaves some search material unread, the search can ask `codex/gpt-6.1-terra` at medium effort to read the rest. Allow for this use of the Codex account when planning a search. Description tests use only the configured reader.
+If the configured reader leaves some search material unread, the search can ask `codex/gpt-6.3-astra` at low effort to read the rest. Allow for this use of the Codex account when planning a search. Description tests use only the configured reader.
 
 ### Set prices for estimating costs
 

@@ -330,8 +330,8 @@ class FinalizeCase(InstanceCase):
         """One start of the command with the stand-ins in place; returns its exit code.
 
         The run reduces the Lean settings of the instance to what names the Lean environment, so its broker
-        would run the stand-in compiler with the defaults of a real one: at low priority, and reserving
-        2 GiB for each compile. The reduced settings are therefore given the values the other tests of the
+        would run the stand-in compiler with the defaults of a real one, which reserve 2 GiB for each
+        compile. The reduced settings are therefore given the values the other tests of the
         runtime give the stand-in compiler, so that no test waits on the machine's load. `self.kept` holds
         the keys that the program itself kept of the Lean settings, before those values were added."""
         real = package.reduced_settings

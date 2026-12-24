@@ -61,7 +61,7 @@ def defaults():
             # also use a Codex fallback for unread material (search.py). Within each search
             # directory, parallel limits concurrent readers and, separately, searches loading
             # the research into memory. Operator calls with --out use the specified directory.
-            'search': {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8},
+            'search': {'model': 'claude/claude-sonnet-5-6', 'effort': 'medium', 'parallel': 8},
             # Prices by model name, for calculating the cost of usage that a CLI reports without one.
             # Usage of a model with no entry stays unpriced (accounting.py).
             'prices': {},

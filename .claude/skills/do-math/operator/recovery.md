@@ -124,7 +124,7 @@ To see which model the runner can try next, exclude models with an active model 
 
 The runner prefers the first available model in the configured order with no such refusal on this job. If all have refused it this way, it chooses the one whose most recent refusal was longest ago.
 
-For an advisory examination, check the [examiner’s model choices](start.md#choose-capacity-and-models). An official review still requires both independent reports.
+For an advisory examination, check the [examiner’s model choices](start.md#choose-capacity-and-models). An official review still requires both independent reports. If GPT-6.3-Astra is unavailable, the reviewer can [obtain the second report from Claude Opus](../reference/examinations.md#official-sub-reviews).
 
 If a Codex launch fails while reading the model list, check `launch_error`. If a resumption fails, check `end_check.authorization.basis`. When it says `resume_unavailable`, read `end_check.authorization.explanation` for the cause. The diagnostic can identify an outdated list, a missing or duplicate model entry or a context window too small for the handover warning.
 

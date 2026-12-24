@@ -78,7 +78,7 @@ Keep the following settings under `lean` in the **instance’s** `settings.json`
 | Per-instance setting | Default | Effect |
 |---|---|---|
 | `threads` | `2` | Sets the Lean thread count for each ordinary compile. A calibration job measuring import costs uses one thread. |
-| `priority` | `below_normal` | Sets process priority when jobs compete for resources. Other choices are `normal` and `idle`. |
+| `priority` | `normal` | Sets process priority when jobs compete for resources. Other choices are `below_normal` and `idle`. |
 | `calibration_expect_mb` | `2048` | Supplies the memory estimate for calibration and the builds `init` makes. When estimating memory automatically, the client uses this value for each target that lacks matching measurements. |
 | `default_spread` | `0.5` | Estimates how much memory use varies between compiles after subtracting the cost of imports. The broker uses this estimate when it lacks usable measurements for the instance. |
 

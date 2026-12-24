@@ -75,7 +75,9 @@ The examiner has no veto. A separate reviewer will judge a peer’s candidate. A
 
 ## Official sub-reviews
 
-As lead reviewer, obtain one report from `claude/claude-opus-5-5` at `high` effort and one from `codex/gpt-6.3-astra` at `medium` effort. Every candidate review and every comprehensive review requires both reports in addition to your own examination, even if you use one of those models yourself.
+As lead reviewer, obtain one report from `claude/claude-opus-5-6` and one from `codex/gpt-6.3-astra`, both at `medium` effort. Every candidate review and every comprehensive review requires both reports in addition to your own examination, even if you use one of those models yourself.
+
+If `commands.subreview` lists GPT-6.3-Astra as `unavailable` under `tried`, obtain the second report from `claude/claude-opus-5-6` at the same effort. Start a fresh conversation in a new folder. You still need two independent reports.
 
 ### Brief both readers on the whole assignment
 

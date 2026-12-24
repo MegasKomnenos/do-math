@@ -439,7 +439,7 @@ class JobHostTests(unittest.TestCase):
         self.assertFalse((self.job / "exit.json").exists())
 
     def test_the_host_starts_lean_at_the_priority_its_launch_file_names(self):
-        # lean.priority is below_normal unless an instance sets another, and every fixture here runs at `normal`. A
+        # lean.priority is normal unless an instance sets another, and every fixture here runs at `normal`. A
         # stand-in started at a lowered priority starves behind the test machine's load, so none is started here: this
         # process answers the call that would start Lean, and what the host asked of the system is read from it.
         lowered = {"below_normal": ("BELOW_NORMAL_PRIORITY_CLASS", 10), "idle": ("IDLE_PRIORITY_CLASS", 19)}

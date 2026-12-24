@@ -50,7 +50,7 @@ Three of the six roles are **producers**. Their work goes to a peer for further 
 
 A **peer** studies the producer’s work independently, develops the mathematics further and prepares a **candidate**, a proposed change to the canon. The peer commissions an advisory examination while there’s still time to revise it.
 
-A **reviewer** compares the frozen candidate with the original work. Every official review requires two independent reports, one from Claude Opus and one from GPT-6.3-Astra. The reviewer weighs both reports against the evidence, decides whether to publish and can request repairs.
+A **reviewer** compares the frozen candidate with the original work. Every official review requires two independent reports, normally one from Claude Opus and one from GPT-6.3-Astra. The reviewer weighs both reports against the evidence, decides whether to publish and can request repairs.
 
 The runner checks the candidate against the latest canon before installing it. If another publication has changed the same material, a peer may need to reconcile part or all of the candidate.
 

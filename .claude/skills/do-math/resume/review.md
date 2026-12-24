@@ -1,6 +1,6 @@
 ## Finish your independent review
 
-Whether you’re reviewing a candidate or investigating published work, you need two complete independent reports in addition to your own examination. Look for one from Claude Opus and one from GPT-6.3-Astra. Check each reader’s model, effort, briefing and coverage against the requirements of this assignment. See `context/reference/examinations.md` for the exact models and effort required.
+Whether you’re reviewing a candidate or investigating published work, you need two complete independent reports in addition to your own examination. “Official sub-reviews” in `context/reference/examinations.md` gives the exact models and effort required for this session. Look for each report it asks for. Check each reader’s model, effort, briefing and coverage against the requirements of this assignment.
 
 Keep the reports you can verify. How you recover a missing report depends on how you commissioned the review.
 

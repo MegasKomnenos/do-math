@@ -1026,7 +1026,7 @@ def main(argv=None):
                        description='Use the required model and effort. The command tries no other model. '
                                    'Repeat with the same folder and briefing to recover an interrupted call.')
     p.add_argument('session', type=Path)
-    p.add_argument('--model', required=True, help='the required model, claude/claude-opus-5-5 or codex/gpt-6.3-astra')
+    p.add_argument('--model', required=True, help='the required model, claude/claude-opus-5-6 or codex/gpt-6.3-astra')
     p.add_argument('--folder', required=True, type=Path, help='a separate folder under work/ for this sub-review. Reuse it to resume.')
     p.add_argument('--brief', type=Path, help='the complete briefing, required for a new sub-review')
     p.add_argument('--effort', help='the effort required for that model, required for a new sub-review. '

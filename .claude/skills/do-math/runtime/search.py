@@ -278,8 +278,8 @@ INDEX_POLL_SECONDS = 2
 # out of reach for longer than a session can wait, as while its account stands at a usage limit. The second
 # reader runs on the other CLI and so on another account. With None here a
 # search has the first reader alone.
-SEARCH_FALLBACK = 'codex/gpt-6.1-terra'
-SEARCH_FALLBACK_EFFORT = 'medium'
+SEARCH_FALLBACK = 'codex/gpt-6.3-astra'
+SEARCH_FALLBACK_EFFORT = 'low'
 
 
 def configuration(instance, model=None, effort=None):
