@@ -431,7 +431,7 @@ The fields can reflect different moments. If they disagree during a transition, 
 |---|---|
 | Is the process alive? | Check `runner_alive`. The last saved frontier and the PID file can both survive a crash. |
 | Is there work left to process? | `finished` records the runner’s last decision. Check for later requests, active sessions in `state.sessions`, pending jobs in `state.jobs`, publications in `state.publication` and `state.publish_queue`, and any ordered submission under `intake`. |
-| Is dispatch on hold? | Check `stopped` and `draining` for the [controls you set](#pause-or-end-a-run). The `research_paused` list identifies pending peer and review jobs that delay fresh attempts and explorations. |
+| Is dispatch on hold? | Check `stopped` and `draining` for the [controls you set](#pause-or-end-a-run). |
 | Why is a task waiting? | Look under `blocks` for provider and model limits and under `lean` for the broker and compilation queues. Compare `state.last_error` and its timestamp with the current logs before acting on an old failure. |
 | Has the problem been solved? | Read `root_state` and [check the evidence](#check-a-formal-result). `finished` can be true after a drain with no solution. |
 | What has it cost? | Read `usage.gaps` alongside `usage.cost_usd` and the provider-specific token counts. |
@@ -449,13 +449,13 @@ If a slot is free, check which controls and pending jobs could be delaying the l
 * A stop blocks new sessions and the next turn of each existing conversation.
 * A drain alone blocks fresh attempts, explorations and formalizations. New sessions can take over existing tasks.
 * An open intake blocks new sessions for all three producer roles, even to take over an existing task. Current conversations can continue.
-* A pending peer or review job delays fresh attempts and explorations, even if only that job is waiting for a model. Look up each ID in `research_paused` under `state.jobs`. This pause alone allows other work to continue, including new sessions taking over existing tasks.
+* A fresh attempt, exploration or formalization starts only if more slots remain than peers and reviewers are waiting. Count the jobs in `state.jobs` with role `peer` or `review` and status `pending`, whatever they’re waiting for. Continuing tasks and other roles aren’t subject to this rule.
 
 #### Is a peer waiting for earlier submissions?
 
 A producer can submit a finished part while continuing the investigation. Each submission the runner accepts gets its own **pipeline** of peer work, review and possible publication. Before the peer for the whole investigation can start, the runner waits for those pipelines and any repairs or reconciliation to finish. The peer can then check what actually entered the canon.
 
-To see whether a peer is waiting for submissions, find the peer’s job ID in `research_paused`. Look for a matching `job` in `deferred_peers` and follow the pipeline IDs in its `awaits` list to `state.pipelines`. The waiting peer uses no session slot but still delays fresh attempts and explorations.
+To see whether a peer is waiting for submissions, find the entry in `deferred_peers` whose `job` is the peer’s job ID and follow the pipeline IDs in its `awaits` list to `state.pipelines`. The waiting peer uses no session slot, but it keeps one free slot from fresh attempts, explorations and formalizations.
 
 #### Is a question available?
 

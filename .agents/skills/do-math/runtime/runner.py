@@ -301,25 +301,12 @@ def awaited_submissions(state, job):
     return [pid for pid in intake_chain(pipelines, job['pipeline'])[1:] if pipelines[pid]['stage'] != 'done']
 
 
-def backlog(state):
-    """Pending peer and review jobs, in the order recorded in the state.
-
-    While any of these jobs wait, the runner holds new attempts and explorations so they
-    do not add to the backlog (Runner.held, Runner.schedule).
-
-    A job counts whatever it waits for: a free slot, the delay of a failure, a model of its role that a block
-    holds back, another comprehensive review, or the outcome of a submission. A deferred parent peer waits
-    without reserving a slot. Its prerequisite and any continuations can still be dispatched."""
-    return [job['id'] for job in state['jobs'].values()
-            if job['status'] == 'pending' and job['role'] in ('peer', 'review')]
-
-
 def schedule_view(state):
-    """Show which jobs delay new research and which submissions each deferred peer still needs."""
+    """Show which submissions each deferred peer still needs."""
     deferred = [{'job': job['id'], 'pipeline': job['pipeline'], 'awaits': awaited}
                 for job in state['jobs'].values() if job['status'] == 'pending'
                 for awaited in [awaited_submissions(state, job)] if awaited]
-    return {'research_paused': backlog(state), 'deferred_peers': deferred}
+    return {'deferred_peers': deferred}
 
 
 def in_index(index, described):
@@ -1436,8 +1423,6 @@ class Runner:
           its work description or question until the job launches.
         - `drain`: a drain holds fresh producer jobs. A task handed over or interrupted after work
           began (`continues`) can still run to completion.
-        - `backlog`: a peer or reviewer is waiting to launch. New attempts and explorations wait,
-          while continuations can proceed.
         - `submission`: the job is the peer of a producing task's work, and a submission of that task has not come to
           its end (awaited_submissions)."""
         fresh = not job['task'].get('continues')
@@ -1446,8 +1431,6 @@ class Runner:
                 return 'intake'
             if fresh and self.draining():
                 return 'drain'
-            if fresh and job['role'] in ('attempt', 'explore') and backlog(self.state):
-                return 'backlog'
         elif awaited_submissions(self.state, job):
             return 'submission'
         return None
@@ -3152,13 +3135,26 @@ class Runner:
         as its session, far beyond a delay, so such a job leaves its slot to other work. What holds back or
         cancels a new attempt, exploration or formalizer is asked of a counted job once its time has come
         (dispatch_pending), so the count keeps a slot for such a job no longer than its delay. A job that something
-        else holds back (held) is not counted either: an intake, a drain, a backlog of peers and reviews or a
-        submission that a peer waits for can each last far beyond a delay."""
+        else holds back (held) is not counted either: an intake, a drain or a submission that a peer
+        waits for can each last far beyond a delay."""
         now = time.time()
         return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
                    if job['status'] == 'pending' and job['not_before'] > now
                    and not self.held(job)
                    and not self.waits_for_its_kind(job) and self.selection(job['role'], job) is not None)
+
+    def room_for_new_producer(self, jobs=None):
+        """Whether more slots remain than peers and reviews wait. Only then does a new attempt, exploration or
+        formalizer start.
+
+        A peer or review counts whatever it waits for, and counts once: the slot that it may keep through a retry delay
+        (delayed) is left out of the remaining slots here. Other jobs, a task that goes on in a further session
+        included, are not asked this: a peer can wait for a submission whose own peer and review need a slot.
+        `jobs` are the jobs up to a waiting producer in the order of dispatch_pending, which puts every peer
+        and review before a new producer, or all jobs if omitted."""
+        jobs = list(self.state['jobs'].values() if jobs is None else jobs)
+        waiting = sum(1 for job in jobs if job['status'] == 'pending' and job['role'] in ('peer', 'review'))
+        return self.room([job for job in jobs if job['role'] not in ('peer', 'review')]) > waiting
 
     def question_view(self, launching=False):
         """Free, occupied and choosing questions as the runner counts them.
@@ -3216,7 +3212,7 @@ class Runner:
         The order says who is offered a slot first. A job that cannot launch now for want of a model or
         behind another of its kind reserves nothing: it is passed by, and the slot goes to the next job that
         can. A job that only waits out the delay of a failure keeps a slot from the jobs after it in this
-        order (delayed)."""
+        order (delayed), and each waiting peer or review keeps one from new producers (room_for_new_producer)."""
         changed = False
         ordered = sorted((job for job in self.state['jobs'].values() if job['status'] == 'pending'),
                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
@@ -3246,9 +3242,11 @@ class Runner:
                 free = self.room(())
             if free <= 0 or self.delayed(ordered[:place + 1]) >= free:
                 continue
-            # An intake, a drain, a backlog of peers and reviews or a submission that a peer waits for holds the job
-            # back (held). Nothing below is asked of it, so the hold neither spends the launch interval nor uses up a
-            # request for an exploration.
+            if fresh and job['role'] in PRODUCERS and not self.room_for_new_producer(ordered[:place + 1]):
+                continue
+            # An intake, a drain or a submission that a peer waits for holds the job back (held). Nothing below
+            # is asked of it, so the hold neither spends the launch interval nor uses up a request for an
+            # exploration.
             if self.held(job):
                 continue
             if job['role'] == 'explore' and fresh and (not self.launch_due() or not self.question_slot(launching=True)):
@@ -3277,12 +3275,11 @@ class Runner:
         # A hold leaves the exploration request, launch interval and counts unchanged.
         if self.state['complete'] or intake_hold(self.state) or self.draining():
             return
-        if not backlog(self.state):
-            self.schedule_research()
+        self.schedule_research()
 
     def schedule_research(self):
-        """Fill the free slots of the research with new attempts and explorations."""
-        while self.room() > 0:
+        """Start new attempts and explorations while there is room for them (room_for_new_producer)."""
+        while self.room_for_new_producer():
             if (self.instance / 'control/STOP').exists() or self.draining():
                 break
             # Whether another attempt would duplicate work under way is the judgment of the attempts, which

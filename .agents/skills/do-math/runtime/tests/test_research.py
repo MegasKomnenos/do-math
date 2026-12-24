@@ -2558,8 +2558,7 @@ class RunnerTests(ScenarioCase):
             self.assertEqual(runner.state['attempt_launches'], 7)
             self.assertIs(runner.state['explore_requested'], False)
 
-    def test_a_review_waiting_for_a_model_pauses_fresh_attempts_even_with_free_slots(self):
-        # A waiting review pauses new producers. A continuation can still use the other provider.
+    def test_a_review_waiting_for_a_model_keeps_one_slot_from_fresh_research(self):
         runner = self.runner()
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
         runner.settings['roles']['review'] = [{'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh'}]
@@ -2568,16 +2567,8 @@ class RunnerTests(ScenarioCase):
         with self.mock_launch(runner):
             runner.schedule()
         self.assertEqual(runner.state['jobs'][review]['status'], 'pending')
-        self.assertEqual(runner.active(), [])
-        self.assertGreater(runner.room(), 0)
-        fresh = runner.state['jobs'][runner.producer('attempt')]
-        self.assertEqual(runner.held(fresh), 'backlog')
-        earlier = runner.session_dir('searlier')
-        earlier.mkdir()
-        fresh['task']['continues'] = [str(earlier)]
-        with self.mock_launch(runner):
-            runner.dispatch_pending()
-        self.assertEqual([s['role'] for _, s in runner.active()], ['attempt'])
+        self.assertTrue(runner.active())
+        self.assertEqual(runner.room(), 1)
 
     def test_waiting_organizer_does_not_block_attempt_while_another_organizer_runs(self):
         runner = self.runner()
@@ -2593,8 +2584,8 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(runner.state['jobs'][second]['status'], 'pending')
         self.assertCountEqual([s['role'] for _, s in runner.active()], ['organizer', 'explore', 'attempt'])
 
-    def test_a_waiting_comprehensive_review_pauses_attempts_until_it_launches(self):
-        # Comprehensive reviews launch one at a time. The second counts as backlog until dispatch.
+    def test_a_waiting_comprehensive_review_keeps_one_slot_from_attempts(self):
+        # Comprehensive reviews launch one at a time. The second keeps a slot from new attempts.
         runner = self.runner()
         runner.settings['max_sessions'] = 3
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
@@ -2608,7 +2599,7 @@ class RunnerTests(ScenarioCase):
             self.assertEqual(runner.state['jobs'][first]['status'], 'running')
             self.assertEqual(runner.state['jobs'][second]['status'], 'pending')
             self.assertCountEqual([s['role'] for _, s in runner.active()], ['review', 'explore'])
-            self.assertGreater(runner.room(), 0)
+            self.assertEqual(runner.room(), 1)
             self.release_slot(runner, runner.state['jobs'][first])
             runner.schedule()
         self.assertEqual(runner.state['jobs'][second]['status'], 'running')

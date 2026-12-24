@@ -44,7 +44,7 @@ To verify the effect of a command, run `status` again. It reads the control file
 | Whether the problem is solved | `root_state` gives the current result. `root_check` records the last comparison with the original proposition. That comparison can remain on file after the problem reopens. See [Results](../operator/results.md) before reporting a solution. |
 | How much the run has cost so far | `usage` gives token counts and cost estimates. [Check for missing reports and costs](../operator/results.md#explain-usage-and-its-gaps). |
 | Who is working on what | `board` shows unfinished pipelines, descriptions, elements and questions. `questions` shows availability, holders, explorers still choosing a question and `explore_requested`. [Find the current session](#find-the-current-session) in the jobs and sessions. |
-| Why launches are on hold | Check `intake`, `research_paused`, `deferred_peers`, `attempt_dispatch`, `blocks` and `lean`. [Recovery](../operator/recovery.md) explains waits, failures, retention and restarts. |
+| Why launches are on hold | Check `intake`, `deferred_peers`, `attempt_dispatch`, `blocks` and `lean`. [Recovery](../operator/recovery.md) explains waits, failures, retention and restarts. |
 | How far a contribution has progressed | Trace the work through `state.pipelines`, `state.jobs` and `state.sessions`, then `state.publish_queue` and `state.publication`. A session uses a slot while `starting`, `running` or `publishing`. |
 | What went wrong | Check `state.last_error` and its timestamp, then `state.settings_error` and the job’s status, `last_error` and `not_before`. A later error can replace the first, and a successful retry can leave an old error visible. |
 

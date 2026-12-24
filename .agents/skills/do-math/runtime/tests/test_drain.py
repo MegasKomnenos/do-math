@@ -1,9 +1,9 @@
-"""What holds new research and peers back besides the slots: the pause of new research while peers and reviews wait,
+"""What holds new research and peers back besides the slots in use: the slots that waiting peers and reviews keep from it,
 the peer of a task that waits for the task's submission, and the drain that ends a run once its work is processed.
 
-- While a peer or review waits to launch, the runner starts no new attempt or exploration. This includes
-  jobs waiting for a model to become available or for a retry delay to expire
-  (runner.backlog, Runner.held, Runner.schedule). A task that goes on in a further session is not held back.
+- A new attempt, exploration or formalizer starts only while more slots remain than peers and reviews wait, whatever
+  they wait for (Runner.room_for_new_producer). Every other job, such as a task that goes on in a further session, can use
+  the slots.
 - The peer of a producing task's work waits, without a slot, until each submission of the task has come to its end
   with what descends from it (runner.awaited_submissions), and its assignment then names them (Runner.dispatch).
 - `drain` lets the work under way and its processing go on, begins no new attempt, exploration or formalizer, and
@@ -20,7 +20,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
-from runner import Runner, awaited_submissions, backlog, main, status
+from runner import Runner, awaited_submissions, main, status
 from runtime_support import read_json
 from support import ScenarioCase
 
@@ -91,78 +91,100 @@ class ScheduleCase(ScenarioCase):
         return sorted(s['role'] for _, s in engine.active())
 
 
-class PauseTests(ScheduleCase):
-    def test_a_peer_that_waits_for_its_model_pauses_new_attempts_and_explorations(self):
-        engine = self.runner(peer_blocked=True)
+class ReservedSlotTests(ScheduleCase):
+    """Four slots, and no spacing between the launches of new research, so it fills every slot it may use."""
+
+    def runner(self, **options):
+        engine = super().runner(**options)
+        engine.settings['launch_interval'] = 0
         self.hosts(engine)
-        pid = self.waiting_peer(engine)
-        fresh = engine.state['jobs'][engine.producer('attempt')]
-        pipelines = set(engine.state['pipelines'])
+        return engine
+
+    def research(self, engine):
+        return [role for role in self.roles(engine) if role in ('attempt', 'explore')]
+
+    def check_waiting_peers(self, peers):
+        engine = self.runner(peer_blocked=True)
+        for _ in range(peers):
+            self.waiting_peer(engine)
         engine.schedule()
-        # Nothing new is made and the waiting attempt stays where it is; the peer cannot launch either.
-        self.assertEqual(engine.active(), [])
-        self.assertEqual(set(engine.state['pipelines']), pipelines)
-        self.assertEqual((fresh['status'], engine.held(fresh)), ('pending', 'backlog'))
-        self.assertEqual(backlog(engine.state), [pid + ':peer'])
-        shown = status(self.instance)
-        self.assertEqual(shown['research_paused'], [pid + ':peer'])
-        self.assertEqual(shown['deferred_peers'], [])
-        # The block ends: the peer is launched first, and with it the pause.
+        self.assertEqual(len(self.research(engine)), 4 - peers)
+        self.assertEqual(len(engine.active()), 4 - peers)
+        # The block ends, and the peers take the slots they kept.
         engine.state['blocks'].clear()
         engine.schedule()
-        self.assertEqual(engine.state['jobs'][pid + ':peer']['status'], 'running')
-        self.assertEqual(backlog(engine.state), [])
-        self.assertEqual(fresh['status'], 'running')
-        self.assertEqual(status(self.instance)['research_paused'], [])
+        self.assertEqual(self.roles(engine).count('peer'), peers)
+        self.assertEqual(len(engine.active()), 4)
 
-    def test_a_task_that_goes_on_is_not_paused(self):
+    def test_new_research_fills_every_slot_while_no_peer_waits(self):
+        self.check_waiting_peers(0)
+
+    def test_a_peer_that_waits_for_its_model_keeps_one_slot_from_new_research(self):
+        self.check_waiting_peers(1)
+
+    def test_two_waiting_peers_keep_two_slots(self):
+        self.check_waiting_peers(2)
+
+    def test_as_many_waiting_peers_as_slots_leave_none_to_new_research(self):
         engine = self.runner(peer_blocked=True)
-        self.hosts(engine)
+        engine.settings['max_sessions'] = 1
         self.waiting_peer(engine)
+        fresh = engine.state['jobs'][engine.producer('attempt')]
+        engine.schedule()
+        self.assertEqual((engine.active(), fresh['status']), ([], 'pending'))
+        # A task that goes on in a further session can use the slot.
         job = self.continuing(engine)
-        engine.dispatch_pending()
-        self.assertEqual(job['status'], 'running')
-        self.assertIsNone(engine.held(job))
+        engine.schedule()
+        self.assertEqual((job['status'], fresh['status']), ('running', 'pending'))
 
-    def test_a_peer_that_waits_out_a_retry_delay_and_a_waiting_review_pause_as_well(self):
+    def test_a_peer_that_waits_out_a_retry_delay_keeps_one_slot_and_not_two(self):
         engine = self.runner()
-        self.hosts(engine)
         pid = self.waiting_peer(engine)
         engine.state['jobs'][pid + ':peer']['not_before'] = time.time() + 3600
         engine.schedule()
-        self.assertEqual(engine.active(), [])
-        engine.state['jobs'][pid + ':peer']['status'] = 'cancelled'  # out of the way, as if it had been dealt with
-        review = engine.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})
-        self.block(engine)
+        self.assertEqual(len(self.research(engine)), 3)
+
+    def test_a_new_formalizer_waits_as_the_other_producers_do(self):
+        self.direct()  # the root has an accepted written proof, which a formalizer is due to make formal
+        engine = self.runner(peer_blocked=True)
+        engine.settings['max_sessions'] = 1
+        self.waiting_peer(engine)
         engine.schedule()
         self.assertEqual(engine.active(), [])
-        self.assertEqual(backlog(engine.state), [review])
-        # An organizer that waits pauses nothing.
-        engine.state['jobs'][review]['status'] = 'cancelled'
-        engine.enqueue('organizer', {})
-        engine.state['blocks'].clear()
+        engine.settings['max_sessions'] = 2
+        engine.schedule()
+        self.assertEqual(self.roles(engine), ['formalizer'])
+
+    def test_waiting_reviews_and_peers_add_up_and_a_waiting_organizer_does_not_count(self):
+        engine = self.runner(peer_blocked=True)
         engine.settings['roles']['organizer'] = [{'model': PEER_MODEL, 'effort': 'xhigh'}]
-        self.block(engine)
+        engine.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})
+        engine.enqueue('organizer', {})
+        self.waiting_peer(engine)
         engine.schedule()
-        self.assertIn('attempt', self.roles(engine))
+        self.assertEqual(len(self.research(engine)), 2)
+        self.assertEqual(len(engine.active()), 2)
 
 
 class ParentTests(ScheduleCase):
-    def test_waiting_parent_keeps_fresh_work_paused_but_leaves_slots_for_continuations(self):
+    def test_a_peer_that_waits_for_a_submission_keeps_a_slot_that_only_new_research_may_not_use(self):
         engine = self.runner()
+        engine.settings.update(max_sessions=2, launch_interval=0)
         self.hosts(engine)
         parent = self.waiting_peer(engine)
         child = self.submission(engine, parent)
-        engine.dispatch_pending()
-        self.assertEqual(engine.state['jobs'][child + ':peer']['status'], 'running')
         fresh = engine.state['jobs'][engine.producer('attempt')]
+        engine.schedule()
+        self.assertEqual(engine.state['jobs'][child + ':peer']['status'], 'running')
+        self.assertEqual((engine.held(fresh), fresh['status'], self.roles(engine)), (None, 'pending', ['peer']))
         continuing = self.continuing(engine)
         engine.schedule()
-        self.assertEqual(engine.held(fresh), 'backlog')
-        self.assertEqual(fresh['status'], 'pending')
-        self.assertEqual(continuing['status'], 'running')
-        self.assertEqual(backlog(engine.state), [parent + ':peer'])
-
+        self.assertEqual((continuing['status'], fresh['status']), ('running', 'pending'))
+        # With one more slot than the work under way and the waiting peer need, the new attempt starts.
+        engine.settings['max_sessions'] = 4
+        engine.schedule()
+        self.assertEqual(fresh['status'], 'running')
+        self.assertEqual(len(engine.active()), 3)
 
     def test_the_peer_of_a_task_waits_without_a_slot_for_the_end_of_its_submissions(self):
         engine = self.runner()
@@ -172,7 +194,6 @@ class ParentTests(ScheduleCase):
         child = self.submission(engine, parent)
         peer = engine.state['jobs'][parent + ':peer']
         self.assertEqual(awaited_submissions(engine.state, peer), [child])
-        self.assertEqual(backlog(engine.state), [parent + ':peer', child + ':peer'])
         engine.dispatch_pending()
         # The one slot goes to the submission's peer; in the order of roles the parent's peer comes first, and a
         # wait in its slot would leave the work it waits for without one.
@@ -180,7 +201,6 @@ class ParentTests(ScheduleCase):
         self.assertEqual((peer['status'], engine.held(peer)), ('pending', 'submission'))
         self.assertEqual(status(self.instance)['deferred_peers'],
                          [{'job': parent + ':peer', 'pipeline': parent, 'awaits': [child]}])
-        self.assertEqual(backlog(engine.state), [peer['id']])
         # A runner that starts again holds it back in the same way: the wait is read from the state.
         self.assertEqual(Runner(self.instance, self.skill).held(peer), 'submission')
         # The submission's review left a repair, which is a submission of that pipeline (Runner.queue_repairs) and is
