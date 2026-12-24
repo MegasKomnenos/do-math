@@ -10,14 +10,16 @@ that resumes a conversation (`--resume <id>` for Claude, `resume <id> -` for Cod
 `request`, if it has one, occurs in the prompt and the text of `model`, if it has one, occurs in the model the
 call was given; with `times` it applies only to the first so many calls it matches. The first rule that applies
 says what the call does:
-    "answer": <text>      the final message is this text
+    "answer": <text>      the final message is this text, and so is the text it writes
+    "unwritten": true     the call ends with its final message and writes no file
     "new_id": true        announce a different conversation despite a request to resume
     "refuse": <reason>    usage_limit for the account, model_limit for Claude Fable, or model_capacity for Codex
     "exit": <code>        the CLI announces its conversation and ends with this exit code, without a final message
     "hold": <file name>   the CLI announces its conversation and waits until that file is there under the scenario
                           folder (up to two minutes); it then answers as a call with no rule does
 A call that no rule applies to is answered with the text "A stand-in report.", followed by the call's number in
-its conversation.
+its conversation. A call that ends with a final message also writes that text to the file its prompt asks for,
+report.md or understanding.md in its working folder, unless the file is there already.
 
 Each call leaves <scenario>/calls/<time>-<pid>.json: the arguments, the working folder, the provider, the
 model, the conversation and whether the call resumed it, the prompt, and the rule that applied."""
@@ -99,6 +101,9 @@ def main():
                   'session_id': conversation})
         return 1
     text = rule.get('answer', f'A stand-in report. {turns}')
+    for name in ('understanding.md', 'report.md'):
+        if f'/{name}`' in prompt and not rule.get('unwritten') and not Path(name).exists():
+            Path(name).write_text(text, encoding='utf-8')
     if provider == 'codex':
         emit({'type': 'item.completed', 'item': {'id': 'item_0', 'type': 'agent_message', 'text': text}})
         emit({'type': 'turn.completed', 'usage': {key: value * turns for key, value in USAGE['codex'].items()}})

@@ -47,7 +47,7 @@ Describe the claims without including your verdict, your suspicions or a list of
 
 If you received user instructions after launch that apply during the independent study, the examiner needs them before doing any work. Save them in a separate file under `work/` and append `--conditions <path>` to `commands.examine`. Give the scope of each instruction. Keep your proposal and your own judgments out of that file.
 
-On the next turn of the same conversation, the examiner sees your proposal and any briefing. Use the briefing for instructions specific to examining the proposal and for any additional context. Leave the examiner free to judge what deserves attention.
+Later in the same conversation, the examiner sees your proposal and any briefing. Use the briefing for instructions specific to examining the proposal and for any additional context. Leave the examiner free to judge what deserves attention.
 
 The examiner compares your account of the whole problem with the research and checks the rest of the proposal, including changes to the library, its descriptions and the questions.
 
@@ -57,7 +57,7 @@ Write any briefing outside `output/`. In `commands.examine`, replace `<file>` wi
 
 Each call without `--resume` creates a numbered folder under `work/examinations/` in this session. Leave the proposal unchanged until the examiner finishes. If the wait ends early, follow [Waiting, interruptions and retries](#waiting-interruptions-and-retries).
 
-The command tries the models listed in `settings.adversarial_models` in order, each at its configured effort. The default is GPT-6.2-Sol at `xhigh`. If a model is blocked, fails to start, refuses or returns no final message, the command can try the next model.
+The command tries the models listed in `settings.adversarial_models` in order, each at its configured effort. The default is GPT-6.2-Sol at `xhigh`. If a model is blocked, fails to start, refuses or leaves no report, the command can try the next model.
 
 As a last resort, the command tries your own model and effort in a fresh conversation, unless it already tried that combination. If none of the choices produces a report, you still need an examination.
 
@@ -90,7 +90,7 @@ Give both readers the root in words and in Lean, or point them to those sections
 
 Explain how to distinguish an implicit step the author has already justified from a missing argument. Also explain how to distinguish a gap in the proof from a check the reader couldn’t complete. Give both acceptance settings and explain how the computation criterion applies to results established in the literature.
 
-Point out complete Lean proofs. Ask each reader to identify the versions they examined and distinguish a proposal from the published proof under the same name. Require a self-contained final message. It must give a judgment on each item, the grounds for that judgment and the precise location of each defect. It must also say what the reader reproduced, couldn’t check or left unfinished.
+Point out complete Lean proofs. Ask each reader to identify the versions they examined and distinguish a proposal from the published proof under the same name. Require a self-contained report. It must give a judgment on each item, the grounds for that judgment and the precise location of each defect. It must also say what the reader reproduced, couldn’t check or left unfinished.
 
 ### Give each reader the means to check the work
 
@@ -108,7 +108,7 @@ Pass on the guidance in [Tools and working files](tools.md) on weighing computat
 
 ### Obtain the reports
 
-If your CLI’s native tool can start a fresh conversation with the required model and effort, give the reader the briefing and the path to their working folder. The reader’s final message serves as the report. Save it under your `work/` so a successor can read it even if the transcript is incomplete.
+If your CLI’s native tool can start a fresh conversation with the required model and effort, give the reader the briefing and the path to their working folder. Ask for the report in the final message. Make that request outside the shared briefing, since `commands.subreview` asks its reader to write a file. Save the report under your `work/` so a successor can read it even if the transcript is incomplete.
 
 Otherwise, use `commands.subreview` from `input.json` for that report. Replace the four placeholders as shown below.
 
@@ -121,7 +121,7 @@ Otherwise, use `commands.subreview` from `input.json` for that report. Replace t
 
 The command runs only the model you name, at the effort you give.
 
-The reader works in a numbered subfolder. Look for the results directly in the folder you passed to `--folder`. The command records its status and the details of each attempt in `examination.json`. It saves the reader’s final message in `report.md`.
+The command tells the reader to write `report.md` in a numbered subfolder. When the reader finishes, the command copies the report to the folder you passed to `--folder`. Look for the results there. The command records its status and the details of each attempt in `examination.json`.
 
 Check both reports against the frozen candidate or comprehensive assignment and any intervening publications. Verify the models, effort and coverage yourself. The command can’t ensure that both readers examined the entire assignment.
 
@@ -129,15 +129,17 @@ Check both reports against the frozen candidate or comprehensive assignment and 
 
 Both `commands.examine` and `commands.subreview` wait for the result and can take hours. Allow the longest suitable shell timeout. In Claude, follow the output of the background command. In Codex, save the output and wait for the running command during the same turn. You can work independently in the meantime. Check whether the command itself is still running before you retry.
 
+After a reader’s turn ends, the command resumes the conversation once to ask whether the report is written. A reader who forgot can still write it then. An organizer’s examiner is asked after each stage. If there’s still no file, the attempt fails, even if the reader gave the findings in a message. If a report looks incomplete, look for the rest in the attempt’s `turns/` folder.
+
 On success, both commands print JSON with `ok: true`, the `examination` folder, `report` and `examiner`. For an organizer, `understanding` points to the first stage. Open the returned files and read them in full.
 
 If the command exits with code 1, read `error` and any reasons listed in `tried`. If the provider gives a reset time, wait until then before retrying that model.
 
 If a command stops before printing a result, check the top-level `status` in `examination.json`. For an advisory examination, look in `work/examinations/<number>/`. For an official sub-review, look in the folder you passed to `--folder`.
 
-The command writes `report.md` before recording completion, so you may find a report even after an interruption. Check the briefing and the recorded attempts. If the status is `completed`, read the report in the same folder. Otherwise, follow the recovery procedure below.
+The command copies `report.md` beside `examination.json` before recording completion, so you may find a report there even after an interruption. The reader’s own copy in the numbered folder may still be a draft. Check the briefing and the recorded attempts. If the status is `completed`, read the report in the same folder. Otherwise, follow the recovery procedure below.
 
-If a completed examination has a missing, empty or unreadable report, check the final messages in the successful attempt’s `turns/` folder. For an organizer, check the initial account as well. Preserve the original files. If the required texts are unavailable, request a new examination. For an advisory examination, omit `--resume`. For an official sub-review, use a new folder and the same required model.
+If a completed examination has a missing, empty or unreadable report, look for the reader’s own copy in the successful attempt’s numbered folder. For an organizer, check `understanding.md` as well. If a copy is missing there too, check the final messages under `turns/` in the same folder. Preserve the original files. If the required texts are unavailable, request a new examination. For an advisory examination, omit `--resume`. For an official sub-review, use a new folder and the same required model.
 
 ### Recover an advisory examination
 

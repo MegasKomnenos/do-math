@@ -92,7 +92,7 @@ Read the account with only the background a new session has. Can the reader expl
 
 ### Check the account against an independent reading
 
-The [advisory examination](examinations.md) begins with an independent study of the research. On the next turn of the same conversation, the examiner reads your proposed account before opening your decision. The examiner can then compare what you emphasized with what stood out in the independent study.
+The [advisory examination](examinations.md) begins with an independent study of the research. Later in the same conversation, the examiner reads your proposed account before opening your decision. The examiner can then compare what you emphasized with what stood out in the independent study.
 
 If you kept the published account, the examiner considers whether it still serves readers. In either case, the examiner checks the claims against their sources. No official review follows.
 

@@ -28,8 +28,9 @@ from settings import stored_prices
 
 # Each attempt is one conversation on one model. The numbered turns preserve its CLI
 # inputs and outputs. A new attempt starts fresh, including both stages for an organizer.
-# The shared record retains the briefing, choices and attempts. The final message of
-# the successful attempt becomes the report alongside the record.
+# The shared record retains the briefing, choices and attempts. The examiner writes its
+# report in the attempt's folder, and the command copies the report of the successful
+# attempt alongside the record (collect).
 # Where a session's adversarial examinations stand, each in a numbered folder: under work/, with the rest of the
 # session's own files, and kept with them when the session's work is archived.
 EXAMINATIONS = Path('work') / 'examinations'
@@ -166,13 +167,16 @@ applies now. Even when Lean accepts a proof, compare the statement with the inte
 
 REPORT_FORM = '''# Your report
 
-Your report is your final message. The command saves it for the author. Explain what you checked, \
-how you checked it and what you couldn’t verify or finish. Make the limits of your conclusions clear.
+Write your report in `{report}`. The author works from this file and may never see your messages. \
+Explain what you checked, how you checked it and what you couldn’t verify or finish. Make the limits \
+of your conclusions clear.
 
 For each issue, even a minor one, identify the file and line or the element. Explain why the issue \
 matters, give the evidence and say how confident you are. Distinguish demonstrated errors from doubts \
 and suggestions. Make the report understandable on its own. If you found no issue, say so and describe \
-the scope of your checks.'''
+the scope of your checks.
+
+If a check finishes after you write the report and changes a finding, revise the file.'''
 
 PEER_TASK = '''# The candidate
 
@@ -236,7 +240,7 @@ Before seeing the proposal, form your own understanding of the research. An inde
 help you spot omissions even if everything the organizer wrote is accurate. Leave the organizer's \
 proposals, working notes, briefing and examination records unopened.
 
-The next message will supply the proposal and any briefing. Apply any later user conditions in that \
+A later message will supply the proposal and any briefing. Apply any later user conditions in that \
 briefing when you examine the proposal.
 
 Choose how best to study the research as a whole. Use `frontier` and `list --remaining` to see what the \
@@ -250,9 +254,9 @@ Explain what a solution still needs, why the remaining steps are difficult and h
 Assess whether researchers can find and reuse the results. Distinguish what the arguments establish from \
 your judgment about promising directions.
 
-Give your account in your final message for this stage. Name the elements you rely on, identify \
-limits on what you examined and explain what a new session needs to learn from an account of the whole \
-problem.'''
+Write your account in `{account}`. The organizer will read it alongside your report on the proposal. \
+Name the elements you rely on, identify limits on what you examined and explain what a new session needs \
+to learn from an account of the whole problem. Finish the account before you end the turn.'''
 
 ORGANIZER_TASK = '''# Now examine the proposal
 
@@ -331,18 +335,25 @@ you read.
 If the briefing or a source leaves something unclear, explain what you could establish and which \
 decisions the gap affects. Continue with the rest of the assignment.
 
-Your report is your final message. The command saves it for the lead reviewer. Make the report \
-self-contained. Give the evidence for each judgment, identify the precise location of each defect and \
-say what you reproduced or couldn’t assess. If you found no defect, state the scope of your checks.
+Write your report in `{report}`. The lead reviewer works from this file and may never see your \
+messages. Make the report self-contained. Give the evidence for each judgment, identify the precise \
+location of each defect and say what you reproduced or couldn’t assess. If you found no defect, state \
+the scope of your checks. If a check finishes after you write the report and changes a judgment, \
+revise the file.
 
 # The lead reviewer's briefing
 
 {brief}'''
 
-CONTINUATION = ('Your previous turn ended before you gave your final message{why}. You still have your files and '
-                'the earlier conversation. Pick up {task} where you left off and give {ending} in your final message.')
-PHASES = {'investigate': ('your independent study', 'your account of the research'),
-          'examine': ('your examination', 'your complete report')}
+CONTINUATION = ('Your previous turn ended early because the command was interrupted. You still have your files and '
+                'the earlier conversation. Pick up {task} where you left off and write {text} in `{path}`.')
+# What the examiner is asked once, in the same conversation, after the CLI of a phase has exited (carry_attempt).
+FOLLOW_UP = ('You’re back in the same conversation and working folder. Have you written {text} in `{path}`?\n\n'
+             'If you have, you can end the turn now. If you haven’t, finish {task} and write it there before '
+             'you end the turn.')
+# For each phase, what the messages call the work and its text, and the file in the attempt's folder that holds it.
+PHASES = {'investigate': ('your independent study', 'your account of the research', UNDERSTANDING),
+          'examine': ('your examination', 'your complete report', REPORT)}
 
 
 # ----------------------------------------------------------------------------- the session and its settings
@@ -437,13 +448,14 @@ def opening(session, inp, record, folder):
     """The first message of an attempt: the frame and the task of its first phase."""
     output = Path(record['material']['folder']) if record['material'] else None
     if record['purpose'] == 'subreview':
-        return SUBREVIEW_FRAME.format(folder=Path(folder).as_posix(), brief=brief_text(record))
+        return SUBREVIEW_FRAME.format(folder=Path(folder).as_posix(), report=(Path(folder) / REPORT).as_posix(),
+                                      brief=brief_text(record))
     if inp['role'] == 'peer':
         head = frame(session, inp, folder, 'A peer has asked you to examine a proposed contribution to a shared '
                      'mathematical library. Assess what the work establishes, how others could use it and '
                      'what remains uncertain. After the tool instructions you’ll find the path to the proposal and the peer’s briefing.')
         return head + '\n' + PEER_TASK.format(output=output.as_posix(), listing=listing(output),
-                                              brief=brief_text(record))
+                                              report=(Path(folder) / REPORT).as_posix(), brief=brief_text(record))
     head = frame(session, inp, folder, 'An organizer has asked you to examine a proposal for making the '
                  'research easier to find, understand and use. First study the research independently and '
                  'explain what a new researcher needs to understand. Leave the proposal and briefing unopened '
@@ -457,16 +469,18 @@ def opening(session, inp, record, folder):
             'Use `log <change>` for each ID. Give earlier work the same consideration.'
             if batch else '')
     board = (Path(inp['instance']) / 'knowledge' / 'board.md').as_posix()
-    return head + '\n' + ORGANIZER_INVESTIGATION.format(batch=said, board=board)
+    return head + '\n' + ORGANIZER_INVESTIGATION.format(batch=said, board=board,
+                                                        account=(Path(folder) / UNDERSTANDING).as_posix())
 
 
-def phase_message(inp, record, phase):
+def phase_message(record, folder):
     """The message that opens a later phase of the conversation: for an organizer's examiner, its output."""
     output = Path(record['material']['folder'])
     brief = brief_text(record)
     said = ('\nThe organizer supplied this briefing for the second stage. Check its claims against '
             'the evidence.\n\n<briefing>\n' + brief + '\n</briefing>\n') if brief else ''
-    return ORGANIZER_TASK.format(output=output.as_posix(), listing=listing(output), brief=said)
+    return ORGANIZER_TASK.format(output=output.as_posix(), listing=listing(output),
+                                 report=(Path(folder) / REPORT).as_posix(), brief=said)
 
 
 def brief_text(record):
@@ -553,7 +567,7 @@ def run_call(session, record, attempt, phase, prompt, resume):
     number, place = numbered_folder(folder / 'turns', len(attempt['turns']) + 1)
     turn = {'number': number, 'phase': phase, 'resumed': resume is not None, 'folder': place.relative_to(session).as_posix(),
             'started_at': time.time(), 'process': None, 'exit_code': None, 'launch_error': None, 'refusal': None,
-            'answered': False}
+            'completed': False, 'answered': False}
     attempt['turns'].append(turn)
     write_text(place / 'prompt.txt', prompt)
     settings = record['settings']
@@ -601,8 +615,8 @@ def run_call(session, record, attempt, phase, prompt, resume):
 
 def conclude(session, record, attempt, turn):
     """Read what the CLI of a turn wrote once it has ended: what it used, a refusal, the conversation it
-    announced, and the final message, which is kept as the examination's report, or as the understanding that the
-    organizer's examiner gives first."""
+    announced, and whether the turn was completed. No exit code is known for a CLI that outlived its command,
+    and its final message then shows that it completed the turn."""
     place, provider = Path(session) / turn['folder'], attempt['provider']
     stream = place / 'cli.stdout.jsonl'
     answer, used, identity, error = turn_result(stream, provider)
@@ -616,12 +630,30 @@ def conclude(session, record, attempt, turn):
         turn['launch_error'] = 'The resumed CLI announced a different conversation ID.'
     else:
         attempt['conversation'] = attempt['conversation'] or identity
-    if answer is not None and not (turn['launch_error'] or turn['refusal'] or turn['exit_code']):
-        turn['answered'] = True
-        write_text(Path(record['folder']) / (UNDERSTANDING if turn['phase'] == 'investigate' else REPORT),
-                   answer + '\n')
+    turn['completed'] = (not (turn['launch_error'] or turn['refusal'])
+                         and (answer is not None if turn['exit_code'] is None else turn['exit_code'] == 0))
     turn['ended_at'] = time.time()
     save(record)
+
+
+def collect(session, record, attempt, phase):
+    """Copy the text of a phase alongside the record; returns whether the examiner left one.
+
+    The examiner writes it to a file in its working folder. A message is never taken for it, since a message may
+    say no more than that the text is written or that the examiner could not finish."""
+    name = PHASES[phase][2]
+    if not any(turn['phase'] == phase and turn.get('completed') for turn in attempt['turns']):
+        return False
+    try:
+        text = (Path(session) / attempt['folder'] / name).read_text(encoding='utf-8-sig').strip()
+    except (OSError, UnicodeError):
+        return False
+    if not text:
+        return False
+    write_text(Path(record['folder']) / name, text + '\n')
+    attempt['turns'][-1]['answered'] = True
+    save(record)
+    return True
 
 
 # ----------------------------------------------------------------------------- an examination
@@ -667,48 +699,77 @@ def new_attempt(session, record, index):
     return attempt
 
 
+def unavailable(turn):
+    """Why the CLI, the model or its provider did not carry out a turn, or None."""
+    if turn['launch_error']:
+        return 'The CLI failed to start or returned no usable conversation ID. ' + turn['launch_error']
+    if turn['refusal']:
+        signal = turn['refusal']
+        return (f"The provider or model refused the request ({signal['reason']}). Retry after "
+                + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(signal['until'])))
+    return None
+
+
+def waiting(inp, record, attempt):
+    """Why no call can be made now on the model of an attempt, or None."""
+    until = blocked_until(inp['instance'], attempt['model'])
+    if until is not None:
+        return ('The runner has blocked the model or its provider until '
+                + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until)))
+    keys = {'provider:' + attempt['provider'], 'model:' + attempt['model']}
+    reset = max((signal['until'] for prior in record['attempts'] for call in prior['turns']
+                 if (signal := call.get('refusal')) and signal['key'] in keys
+                 and signal['reason'] == 'usage_limit' and signal['source'] == 'provider'), default=0)
+    if reset > time.time():
+        return ('A usage limit reported during this examination applies until '
+                + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(reset)))
+    return None
+
+
 def carry_attempt(session, inp, record, attempt):
     """Carry one attempt through its phases, from where it stands; returns (status, reason), the status being
     'completed', 'unavailable' or 'failed'.
 
     The first call of an attempt opens its conversation. Every later call resumes that conversation: with the
-    message that opens the next phase, or, where the call of a phase ended without the final message because the
-    command was ended, with a request to continue that phase."""
+    message that opens the next phase, or, where the command was ended before the call of a phase completed, with
+    a request to continue that phase. Once that call has ended, one more asks whether the text of the phase is
+    written, and the examiner can still write it then (FOLLOW_UP)."""
     for phase in phases(record, inp['role']):
         if any(turn['phase'] == phase and turn['answered'] for turn in attempt['turns']):
             continue
-        until = blocked_until(inp['instance'], attempt['model'])
-        if until is not None:
-            return 'unavailable', ('The runner has blocked the model or its provider until '
-                                   + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until)))
+        if (reason := waiting(inp, record, attempt)):
+            # The command may have been ended after the examiner wrote its text and before the follow-up.
+            if collect(session, record, attempt, phase):
+                continue
+            return 'unavailable', reason
+        folder = Path(session) / attempt['folder']
+        task, text, name = PHASES[phase]
+        path = (folder / name).as_posix()
         earlier = [turn for turn in attempt['turns'] if turn['phase'] == phase]
         if not attempt['turns']:
-            prompt, resume = opening(session, inp, record, Path(session) / attempt['folder']), None
+            prompt, resume = opening(session, inp, record, folder), None
+        elif any(turn.get('completed') for turn in earlier):
+            prompt = None  # the command was ended before the follow-up
         elif earlier:
-            task, ending = PHASES[phase]
-            prompt = CONTINUATION.format(why=' because the command was interrupted', task=task, ending=ending)
+            prompt = CONTINUATION.format(task=task, text=text, path=path)
             if phase == 'examine' and inp['role'] == 'organizer':
                 # The first call for this phase may have stopped before it delivered the proposal.
-                prompt += '\n\n' + phase_message(inp, record, phase)
+                prompt += '\n\n' + phase_message(record, folder)
             resume = attempt['conversation']
         else:
-            prompt, resume = phase_message(inp, record, phase), attempt['conversation']
-        keys = {'provider:' + attempt['provider'], 'model:' + attempt['model']}
-        reset = max((signal['until'] for prior in record['attempts'] for call in prior['turns']
-                     if (signal := call.get('refusal')) and signal['key'] in keys
-                     and signal['reason'] == 'usage_limit' and signal['source'] == 'provider'), default=0)
-        if reset > time.time():
-            return 'unavailable', ('A usage limit reported during this examination applies until '
-                                   + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(reset)))
-        turn = run_call(session, record, attempt, phase, prompt, resume)
-        if turn['launch_error']:
-            return 'unavailable', 'The CLI failed to start or returned no usable conversation ID. ' + turn['launch_error']
-        if turn['refusal']:
-            signal = turn['refusal']
-            return 'unavailable', (f"The provider or model refused the request ({signal['reason']}). Retry after "
-                                   + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(signal['until'])))
-        if not turn['answered']:
-            return 'failed', (f"The call ended without a final message (exit code {turn['exit_code']}). "
+            prompt, resume = phase_message(record, folder), attempt['conversation']
+        if prompt is not None:
+            turn = run_call(session, record, attempt, phase, prompt, resume)
+            if (reason := unavailable(turn)):
+                return 'unavailable', reason
+        if attempt['conversation']:
+            run_call(session, record, attempt, phase, FOLLOW_UP.format(task=task, text=text, path=path),
+                     attempt['conversation'])
+        if not collect(session, record, attempt, phase):
+            turn = attempt['turns'][-1]
+            if (reason := unavailable(turn)):
+                return 'unavailable', reason
+            return 'failed', (f"The examiner left no {name} (exit code {turn['exit_code']}). "
                               f"See {turn['folder']}/cli.stdout.jsonl for the CLI output.")
         if not attempt['conversation'] and phase != phases(record, inp['role'])[-1]:
             return 'failed', 'The CLI returned no conversation ID. The next stage requires the same conversation.'
@@ -730,12 +791,12 @@ def interrupted(session, record, attempt):
             except RuntimeError:
                 if alive(last['process']):
                     raise
-        # The CLI may have given its final message before the command was ended; it is read as at the end of
+        # The CLI may have completed the turn after the command was ended; what it wrote is read as at the end of
         # any call, and the conversation goes on from it.
         conclude(session, record, attempt, last)
-    # A saved final answer needs no further call, even without a conversation ID.
+    # A report, or a completed turn that may have left one, needs no further call, even without a conversation ID.
     return (last is None or attempt['conversation'] is not None
-            or (last['phase'] == 'examine' and last['answered']))
+            or (last['phase'] == 'examine' and (last['answered'] or last.get('completed'))))
 
 
 def carry_out(session, inp, record):
@@ -809,7 +870,8 @@ def summary(session, record):
         missing = missing_result(folder, record)
         if missing:
             return {**result, 'ok': False,
-                    'error': f'{missing} is missing, empty or unreadable. Check the saved turns. '
+                    'error': f'{missing} is missing, empty or unreadable. Check the examiner’s own copy in the '
+                             'numbered folder of the completed attempt and the saved turns. '
                              'If you cannot recover the text, request a new examination in a new folder.'}
         result.update(report=(folder / REPORT).as_posix(), examiner=record['examiner'])
         if (folder / UNDERSTANDING).is_file():
@@ -879,9 +941,8 @@ def examine(session, brief=None, resume=None, conditions=None):
 def subreview(session, model, folder, brief=None, effort=None):
     """The command `subreview`: the official sub-review in `folder` on exactly `model`, started or continued.
 
-    A new sub-review runs at `effort`, which the command has to be given: the effort that an official report
-    requires differs from model to model, and context/reference/examinations.md is the one place that states
-    it. A sub-review that is continued in its folder runs at the effort its record holds, so the command asks
+    A new sub-review runs at `effort`, which the command has to be given: context/reference/examinations.md is
+    the one place that states the effort an official report requires. A sub-review that is continued in its folder runs at the effort its record holds, so the command asks
     for none there and reads none."""
     session, inp = session_input(session, 'subreview')
     provider_for_model(model)
