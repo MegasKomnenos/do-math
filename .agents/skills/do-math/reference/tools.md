@@ -296,7 +296,7 @@ Follow [Examinations](examinations.md) for the briefing, reports and recovery co
 
 Before you finish, run `commands.check` on the output you intend to submit. What it checks depends on your role. You still need to judge whether the mathematics is correct, the explanation is clear and the assignment is complete.
 
-On success, the command prints `{"ok": true, "errors": []}` and exits with code 0. The check can stop at the first fault. The message identifies the unmet requirement and, where applicable, the file, field or element. Correct any errors and check again.
+On success, the command prints `{"ok": true, "errors": []}` and exits with code 0. For a peer or organizer, the result can also list [`overlaps`](change-format.md#compare-the-result-with-what-you-meant-to-submit) with other publications. The check can stop at the first fault. The message identifies the unmet requirement and, where applicable, the file, field or element. Correct any errors and check again.
 
 * For a producer, the check looks for filesystem links in `output/` and validates a `no_research` outcome and any availability report. An empty `output/` can pass. Check for yourself that you’ve left the report, evidence and outcome your role requires.
 * For a peer or organizer, it checks the proposed change or decision and requires a completed advisory examination report for the task.

@@ -931,8 +931,6 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                          if name in index['entries']},
                   written_bases=written_before,
                   text_bases=texts_before)
-    if command:
-        read_revision(instance, command, before, model)
     return result
 
 

@@ -3558,7 +3558,7 @@ class CandidateToolTests(InstanceCase):
         self.assertEqual(code, 1, summary)
         self.assertRegex(summary['errors'][0], r'^organization\.json is not JSON \(')
 
-    def test_candidate_commands_recheck_publication_after_the_build(self):
+    def test_candidate_commands_keep_their_result_when_the_canon_changes_during_the_build(self):
         wait = canon_tool.wait_build
 
         def publish_during_wait(instance, build, timeout):
@@ -3573,17 +3573,13 @@ class CandidateToolTests(InstanceCase):
         self.with_line(output, 'Small.Step')
         with patch('canon_tool.wait_build', side_effect=publish_during_wait):
             code, answer = self.tool('prepare', peer, '--timeout', 120)
-        self.assertEqual(code, 1)
-        self.assertIn('Run prepare again', answer['error'])
-        self.assertFalse((output / 'prepared.json').exists())
-        self.assertEqual(self.tool('prepare', peer, '--timeout', 120)[0], 0)
+        self.assertEqual(code, 0, answer)
+        self.assertTrue(read_json(output / 'prepared.json')['ok'])
         review = self.session('review', {'kind': 'candidate', 'candidate': str(output)})
         with patch('canon_tool.wait_build', side_effect=publish_during_wait):
             code, answer = self.tool('verify', review, '--timeout', 120)
-        self.assertEqual(code, 1)
-        self.assertIn('Run verify again', answer['error'])
-        self.assertFalse((review / 'work/verify/outcome.json').exists())
-        self.assertEqual(self.tool('verify', review, '--timeout', 120)[0], 0)
+        self.assertEqual(code, 0, answer)
+        self.assertTrue(read_json(review / 'work/verify/outcome.json')['ok'])
 
     def test_verify_compiles_the_changed_modules_afresh(self):
         folder = self.candidate(**self.induction())  # the peer's own preparation compiled the modules once

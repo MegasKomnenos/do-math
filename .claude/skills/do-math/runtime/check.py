@@ -12,8 +12,8 @@ from pathlib import Path
 import re
 
 from availability import no_research_outcome, reported_availability
-from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, load_candidate, load_change, name_path, relative_file,
-                   relationship_errors, remove_derived, tree_hash)
+from canon import (BESIDE_CANDIDATE, PREPARED, Canon, CanonError, load_candidate, load_change, name_path,
+                   publication_conflicts, relative_file, relationship_errors, remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
 from coordination import repair_round, submission_folder
 from examine import mandate_fault
@@ -1050,6 +1050,25 @@ def check_session(session, model=None):
     return []
 
 
+def overlaps(session):
+    """What other publications have changed, since `prepare`, among the items a candidate would replace.
+
+    The comparison is the one the runner makes at publication (canon.publication_conflicts). Made here, while the
+    session that prepared the candidate is still at work, it lets the author compare the two versions. It is a
+    report and no fault: the author judges what the other version changes for the candidate."""
+    session = Path(session)
+    inp, output = read_json(session / 'input.json'), session / 'output'
+    if inp['role'] not in ('peer', 'organizer') or not (output / 'change.json').is_file():
+        return []
+    canon = Canon(inp['instance'])
+    index = canon.load_index()
+    change, records, _ = load_candidate(output)
+    # A question merged since then has its account under the question that remains.
+    model = replay(inp['instance'], index) if change['understanding'] else None
+    return publication_conflicts(canon, change, records, read_json(output / PREPARED), index,
+                                 lambda qid: canonical_question(model, qid))
+
+
 def check_report(session):
     """What `commands.check` prints for a session: whether its output passed, and the faults that were found.
 
@@ -1057,12 +1076,18 @@ def check_report(session):
     (candidate_differences), so that the review which runs the command need not compare the folder with the
     identities in its input.json itself. The fault stays the one message by which the session host and the
     runner know it (CANDIDATE_CHANGED), and the files are compared for the list after check_session has
-    returned, a second time."""
+    returned, a second time.
+
+    Where the output of a peer or an organizer passes, `overlaps` lists what other publications have changed
+    under its candidate (overlaps). The key is there only where there is something to list."""
     errors = check_session(session)
     report = {'ok': not errors, 'errors': errors}
     if errors == [CANDIDATE_CHANGED]:
         task = read_json(Path(session) / 'input.json')['task']
         report['candidate'] = candidate_differences(task['candidate'], task['candidate_hashes'])
+    found = [] if errors else overlaps(session)
+    if found:
+        report['overlaps'] = found
     return report
 
 

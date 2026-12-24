@@ -4045,6 +4045,20 @@ class TransportCheckTests(PublicationCase):
             self.engine.save()
         return session
 
+    def test_the_check_lists_what_another_publication_changed_under_a_prepared_candidate(self):
+        # A peer still at work can act on an overlap. The check lists it and refuses nothing, and a publication
+        # that changed nothing the candidate replaces is not mentioned.
+        peer = self.install('speer', 'peer', {'source_role': 'attempt'}, self.induction())
+        self.note('Each term is odd.', engine=self.engine)
+        self.assertEqual(check_report(peer), {'ok': True, 'errors': []})
+        self.publish(self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD}),
+                     engine=self.engine)
+        report = check_report(peer)
+        self.assertEqual((report['ok'], report['errors']), (True, []))
+        self.assertEqual([item.get('declaration') or item['text'] for item in report['overlaps']],
+                         ['Small.root', 'records/Small/root.md'])
+        self.assertIn('was replaced by another publication', report['overlaps'][0]['reason'])
+
     def reviewed(self, proved=False):
         """A frozen candidate with every kind of element review judges: a definition, a statement without
         a proof, a statement proved in Lean, and the root with a new informal proof. With proved, the canon

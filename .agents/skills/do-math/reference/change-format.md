@@ -279,7 +279,7 @@ After any edit, addition or removal, repeat the applicable tests and prepare aga
 
 Once the proposal is substantially complete, follow [Examinations](examinations.md). Check the findings, correct the work and repeat preparation after any change.
 
-Before finishing, run `commands.check`. It checks the output requirements, including preparation, the peer’s obligations to preserve settlement and the required examination report. Correct any errors and check again.
+Before finishing, run `commands.check`. It checks the output requirements, including preparation, the peer’s obligations to preserve settlement and the required examination report. Correct any errors and check again. Once the output passes, the result can still list items under `overlaps`. Another publication has changed those items since you prepared the candidate. Compare your proposal with the current version, preserve what still applies and prepare again.
 
 ## What publication can change
 
