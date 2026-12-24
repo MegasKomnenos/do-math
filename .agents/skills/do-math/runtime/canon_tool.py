@@ -1057,6 +1057,32 @@ def checkout(session, target):
     return {'checked_out': str(target), 'revision': revision}
 
 
+def restore(session, archived, paths, target):
+    """Copies of files from another session's archived work/, or without a target the names of those files."""
+    import lzma
+    import tarfile
+    from restore_work import restore as restored
+    operator = (session / 'instance.json').is_file()
+    own, _, instance = context(session)
+    archived = instance / 'sessions' / archived
+    if not (archived / 'work.tar.xz').is_file():
+        raise CanonError(f'{archived} has no work.tar.xz. ' + (
+            'Its files are still in work/.' if (archived / 'work').is_dir() else 'Check the session ID or folder.'))
+    if target is not None:
+        target = target if operator or target.is_absolute() else own / target
+        if not operator and not target.resolve().is_relative_to(own):
+            raise CanonError('Choose a destination inside your session folder. A relative path starts there.')
+        if operator and target.resolve().is_relative_to(instance):
+            raise CanonError('Choose a destination outside the instance.')
+        if target.exists() and any(target.iterdir()):
+            raise CanonError(f'{target} is not empty. Choose a new folder to avoid overwriting your files.')
+    try:
+        names = restored(archived, target, paths)
+    except (OSError, ValueError, tarfile.TarError, lzma.LZMAError, EOFError) as exc:
+        raise CanonError(f'Could not restore the files from {archived}: {exc}') from exc
+    return names if target is None else {'restored': len(names), 'folder': str(target)}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -1070,6 +1096,7 @@ def main(argv=None):
         'log': 'inspect published changes and the organizer’s summaries',
         'bibliography': 'read a published bibliography entry with its hash, or replace the entry',
         'checkout': 'copy the Lean sources into your session folder',
+        'restore': 'recover files from the archived work folder of a finished session',
         'prepare': 'check your proposed change and save the receipt',
         'verify': 'check a frozen candidate in the reviewing session',
         'descent-test': 'check whether readers can find the mathematics from your proposed descriptions',
@@ -1133,6 +1160,13 @@ def main(argv=None):
         if name == 'checkout':
             p.add_argument('target', type=Path, help='new or empty destination inside your session folder. '
                                                        'Relative paths start in the session folder.')
+        if name == 'restore':
+            p.add_argument('archived', help='ID of the archived session or the full path to its folder')
+            p.add_argument('paths', nargs='*', help='archived files or folders, such as work/literature. '
+                                                    'Omit them to select everything.')
+            p.add_argument('--to', type=Path, metavar='FOLDER', dest='target',
+                           help='copy the selected files to this new or empty folder. A session’s relative path '
+                                'starts in its own folder. Without this option, the command only lists the files.')
         if name in ('prepare', 'verify'):
             p.add_argument('--expect-mb', type=int, default=None,
                            help='the peak private memory you expect the largest single compile to reach, as a '
@@ -1160,6 +1194,14 @@ def main(argv=None):
             return (prepare if args.command == 'prepare' else verify)(args.session, args.expect_mb, args.timeout)
         if args.command == 'checkout':
             print(json.dumps(checkout(args.session, args.target)))
+            return 0
+        if args.command == 'restore':
+            answer = restore(args.session, args.archived, args.paths, args.target)
+            if args.target is None:
+                sys.stdout.reconfigure(encoding='utf-8')
+                print('\n'.join(answer))
+            else:
+                print(json.dumps(answer))
             return 0
         if args.command == 'bibliography':
             return bibliography(args.session, args.key, args.sha256, args.replacement)

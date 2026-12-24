@@ -40,10 +40,10 @@ from knowledge import (ROOT_QUESTION, canonical_question, carry_events, concern_
                        root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
-from runtime_support import (INSTANCE_SCHEMA, EmergencyMemory, InstanceLock, alive, append_lines, archive_raw,
+from runtime_support import (INSTANCE_SCHEMA, EmergencyMemory, InstanceLock, Repeats, alive, append_lines, archive_raw,
                              archive_subagents, archive_work, available_memory,
                              copy_to_disk, file_stamp, first_commit, git, git_environment, out_of_memory,
-                             popen_options, process_identity, read_json, read_json_cached, remove_tree,
+                             popen_options, process_identity, raise_priority, read_json, read_json_cached, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
                              terminate_process, write_json, write_json_compact, write_text)
 from settings import PRODUCERS, defaults, load_settings, validate
@@ -3677,6 +3677,7 @@ def archive_finished(instance):
     import tarfile
     try:
         with InstanceLock(Path(instance) / 'runner/archive-lock', 'archiver'):
+            repeats = Repeats(instance)
             state = read_json(Path(instance) / 'runner/state.json')
             # One function says which sessions have finished processing, for this archiver and for `cleanup`, which
             # removes the folders of their compiles by the same answer (cleanup.finished_sessions).
@@ -3691,7 +3692,8 @@ def archive_finished(instance):
                     # folder in that same collection (retention.capture), and no program reads the copy.
                     for pack in (archive_work, archive_raw, archive_subagents):
                         try:
-                            pack(Path(instance) / 'sessions' / sid)
+                            session = Path(instance) / 'sessions' / sid
+                            pack(session, repeats) if pack is archive_work else pack(session)
                         except (OSError, ValueError, RuntimeError, tarfile.TarError, lzma.LZMAError, EOFError) as exc:
                             print(json.dumps({'session': sid, 'error': str(exc)}), file=sys.stderr, flush=True)
     except RuntimeError:
@@ -3909,6 +3911,7 @@ def main(argv=None):
         if args.command != 'init':
             instance_metadata(instance)
         if args.command == '_archive':
+            raise_priority()
             return archive_finished(instance)
         if args.command == 'init':
             result['protected_modules'] = initialize(

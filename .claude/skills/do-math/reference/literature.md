@@ -90,7 +90,7 @@ When [taking over a task](taking-over.md), put the full argument in your own not
 
 If you [submit part of the work separately](retained-work.md), include the relevant log entries, derivation and supporting files in that copy. The peer handling the submission must be able to check the result without consulting the rest of your task.
 
-As the peer for a separate submission, use the evidence in the submitted copy. For a whole investigation, follow the report’s references to the sessions that checked the sources. In each session folder, look under `work/literature/` or in `work.tar.xz` if the runner has archived the files. Extract working copies into your own folder.
+As the peer for a separate submission, use the evidence in the submitted copy. For a whole investigation, follow the report’s references to the sessions that checked the sources. In each session folder, look under `work/literature/`. If the runner has archived the files, [restore working copies](tools.md#restoring-archived-work) into your own folder.
 
 As a peer, include the mathematics, attribution and limits of the evidence in the [records](records.md) you propose for the canon. Later researchers and paper writers may never see the working log. For any claim of novelty, explain the scope of the search in the record itself.
 

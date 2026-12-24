@@ -1,6 +1,6 @@
 """Durable files and process supervision shared by the fresh-instance runtime."""
 
-import copy, ctypes, errno, gc, hashlib, json, os, shutil, signal, stat, subprocess, tarfile, time, uuid
+import copy, ctypes, errno, gc, hashlib, io, json, lzma, os, shutil, signal, stat, subprocess, tarfile, time, uuid
 from contextlib import AbstractContextManager
 from pathlib import Path
 
@@ -8,6 +8,8 @@ WRITE_BUFFER_BYTES = 64 * 1024  # the size of the buffer through which one write
 JSON_ENCODER = json.JSONEncoder(ensure_ascii=False, indent=2)
 COMPACT_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
 ARCHIVE_PRESET = 6
+SHARED_FILE_BYTES = 16 * 1024  # a repeated file of work/ is kept once for all sessions from this size on (Repeats)
+SHARED_LIST = "shared-files.json"
 LEAN_DEFAULTS = {"memory_budget_mb": 10240, "confidence": 1.3, "min_free_memory_mb": 2048, "cpu_threads_budget": 4, "threads": 2, "priority": "below_normal", "max_passes": 3, "calibration_expect_mb": 2048, "default_spread": 0.5}
 
 def memory_status():
@@ -736,13 +738,132 @@ def _tree_entries(session, folder):
 
 
 
-def _archive_entries(archive):
+def archive_store(instance):
+    """The folder that holds, once for all sessions of an instance, files that repeat in their archived work/.
+
+    Each file is kept as <first two digits>/<SHA-256>.xz. A work.tar.xz names the files it left here in its
+    member SHARED_LIST, and `restore` in canon_tool.py puts them back. Nothing may remove a file from this
+    folder while an archive names it. Repeats decides which files come here."""
+    return Path(instance) / "runner/archive-store"
+
+
+
+class Repeats:
+    """Which files of a session's work/ repeat, so that the archives of an instance keep them once.
+
+    Sessions copy the whole library into work/, so the same files stood in archive after archive. A file of
+    SHARED_FILE_BYTES or more counts as a repeat if it stands twice in the session, is in the store already or
+    was in an earlier archive (the list `seen`). Every other file stays in the archive of its own session."""
+
+    def __init__(self, instance):
+        self.store = archive_store(instance)
+        self.seen_path = Path(instance) / "runner/archive-seen.txt"
+        try:
+            lines = self.seen_path.read_text(encoding="ascii", errors="replace").split()
+        except FileNotFoundError:
+            lines = []
+        self.seen = {line for line in lines if len(line) == 64}  # a write cut short leaves a shorter line
+
+    def large(self, session, entries):
+        """The entries (name -> SHA-256, None for a directory) that are files of SHARED_FILE_BYTES or more."""
+        return {name: digest for name, digest in entries.items()
+                if digest and (session / name).stat().st_size >= SHARED_FILE_BYTES}
+
+    def choose(self, session, entries):
+        """The names of the files among `entries` that go to the store."""
+        large = self.large(session, entries)
+        digests = list(large.values())
+        repeats = {}
+        for name, digest in large.items():
+            if digest not in repeats:
+                repeats[digest] = (digest in self.seen or shared_file(self.store, digest).exists()
+                                   or digests.count(digest) > 1)
+        return [name for name, digest in large.items() if repeats[digest]]
+
+    def remember(self, session, entries):
+        """Add the larger files of an archive that is in place to the list `seen`."""
+        new = set(self.large(session, entries).values()) - self.seen
+        if new:
+            with self.seen_path.open("a", encoding="ascii", newline="\n") as stream:
+                stream.write("\n" + "\n".join(sorted(new)) + "\n")
+            self.seen |= new
+
+
+
+def shared_file(store, digest):
+    return Path(store) / digest[:2] / (digest + ".xz")
+
+
+
+def _keep_shared(store, stream, digest):
+    """Keep the content of `stream` in the store under its digest. An intact file that is there already stays.
+    A damaged one is replaced, since the content is at hand again.
+
+    A content that turns out not to have this digest is not kept. The read-back of the archive then misses it,
+    so the originals stay (_packed)."""
+    target = shared_file(store, digest)
+    if target.exists() and _shared_digest(store, digest) == digest:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f"{digest}.{os.getpid()}.part")
+    found = hashlib.sha256()
+    try:
+        with part.open("wb") as raw:
+            with lzma.open(raw, "wb", preset=ARCHIVE_PRESET) as packed:
+                while chunk := stream.read(1024 * 1024):
+                    found.update(chunk)
+                    packed.write(chunk)
+            raw.flush()
+            os.fsync(raw.fileno())
+        if found.hexdigest() == digest:
+            replace_file(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+
+_READ_BACK = {}  # stored file -> its size and time when this process last found its content intact
+
+
+def _shared_digest(store, digest):
+    """The digest of what the store holds under `digest`. One process reads an unchanged file only once."""
+    path = shared_file(store, digest)
+    try:
+        found = path.stat()
+        stamp = (found.st_size, found.st_mtime_ns)
+        if _READ_BACK.get(path) != stamp:
+            with lzma.open(path, "rb") as stream:
+                if _digest(stream) != digest:
+                    return "damaged in the shared store"
+            _READ_BACK[path] = stamp
+    except FileNotFoundError:
+        return "missing from the shared store"
+    except (EOFError, lzma.LZMAError):
+        return "damaged in the shared store"
+    return digest
+
+
+
+def _archive_entries(archive, store=None):
     entries = {}
     with tarfile.open(archive, "r|xz") as tar:
         for member in tar:
+            if member.name == SHARED_LIST:
+                for name, kept in json.load(tar.extractfile(member))["files"].items():
+                    entries[name] = _shared_digest(store, kept["sha256"]) if store else "in the shared store"
+                continue
             entries[member.name] = (_digest(tar.extractfile(member)) if member.isfile()
                                     else None if member.isdir() else "not a file or directory")
     return entries
+
+
+
+def shared_list(files):
+    """The member SHARED_LIST of an archive, as bytes. `files`: path -> SHA-256, size and time of change."""
+    note = ("The files listed here are not in this archive. They stand once for all sessions in "
+            "runner/archive-store/ of the instance. The restore command of runtime/canon_tool.py in the do-math "
+            "skill recovers complete copies.")
+    return json.dumps({"note": note, "files": files}, ensure_ascii=False, indent=1).encode("utf-8")
 
 
 
@@ -765,17 +886,21 @@ def remove_tree(path):
 
 
 
-def _packed(session, name, scan):
+def _packed(session, name, scan, repeats=None):
     """Whether the archive `name` of a session holds every entry intact; where there is no archive, it is written first.
 
     scan() returns the current contents of the session folder: archive name -> SHA-256 of a file, None for a
     directory. An existing archive is never overwritten. A new one is written beside its place, read back,
     and moved into its place only if it holds exactly the entries, so that no archive stands for files it
-    does not hold. The caller removes the originals only when this returns True."""
+    does not hold. The caller removes the originals only when this returns True.
+
+    With `repeats`, files that repeat go to the store and the archive lists them (Repeats). The read-back
+    covers these files too: it reads each of them from the store."""
+    store = repeats.store if repeats else None
     entries = scan()
     archive = session / name
     if archive.exists():
-        stored = _archive_entries(archive)
+        stored = _archive_entries(archive, store)
         if scan() != entries:
             return False
     else:
@@ -785,23 +910,52 @@ def _packed(session, name, scan):
             # each name as a file with its content. Left to its default, tarfile writes the second name as a
             # link to the first; the read-back below then finds no file under that name, the archive never
             # holds exactly the entries, and the originals would stay unarchived at every pass.
+            shared = {}
+            for entry in repeats.choose(session, entries) if repeats else ():
+                found = (session / entry).stat()
+                with (session / entry).open("rb") as stream:
+                    _keep_shared(store, stream, entries[entry])
+                shared[entry] = {"sha256": entries[entry], "size": found.st_size, "mtime": found.st_mtime}
             with tarfile.open(part, "w:xz", preset=ARCHIVE_PRESET, dereference=True) as tar:
+                if shared:
+                    listed = shared_list(shared)
+                    member = tarfile.TarInfo(SHARED_LIST)
+                    member.size = len(listed)
+                    tar.addfile(member, io.BytesIO(listed))
                 for entry in entries:
-                    tar.add(session / entry, arcname=entry, recursive=False)
-            stored = _archive_entries(part)
+                    if entry not in shared:
+                        tar.add(session / entry, arcname=entry, recursive=False)
+            stored = _archive_entries(part, store)
             if stored != entries or scan() != entries:
                 return False
             # Flush the verified archive before replacing the originals.
             with part.open("rb+") as stream:
                 os.fsync(stream.fileno())
             os.replace(part, archive)
+            if repeats:
+                repeats.remember(session, entries)
         finally:
             part.unlink(missing_ok=True)
     return all(stored.get(entry, "missing") == value for entry, value in entries.items())
 
 
-def archive_work(session):
+def raise_priority():
+    """Give this process the highest priority class that needs no administrator rights.
+
+    The archiver frees the disk that running sessions fill, so it must not wait behind their computations."""
+    if os.name == "nt":
+        ctypes.WinDLL("kernel32").SetPriorityClass(wintypes.HANDLE(-1), 0x80)  # HIGH_PRIORITY_CLASS
+        return
+    try:
+        os.nice(-10)
+    except OSError:
+        pass  # only a privileged process may go above the normal priority there
+
+
+def archive_work(session, repeats=None):
     """Replace a finished session's work/ with work.tar.xz, verified file by file.
+
+    With `repeats`, files that repeat go to the store that the sessions share (Repeats).
 
     work/ is removed only after every file in it is found intact in the archive.
     An existing archive is never overwritten: work/ left by an interrupted removal
@@ -813,8 +967,8 @@ def archive_work(session):
     if work.is_symlink() or work.is_junction() or work.resolve().parent != session.resolve():
         raise ValueError('The archiver requires work/ to be a directory inside its session folder. '
                          'It cannot follow a link to that directory.')
-    if not _packed(session, "work.tar.xz", lambda: _tree_entries(session, "work")):
-        raise RuntimeError(f"The work/ directory does not match work.tar.xz. "
+    if not _packed(session, "work.tar.xz", lambda: _tree_entries(session, "work"), repeats):
+        raise RuntimeError(f"work/ does not match work.tar.xz and its files in the shared store. "
                            f"The archiver kept the originals in {session}")
     remove_tree(work)
     return True

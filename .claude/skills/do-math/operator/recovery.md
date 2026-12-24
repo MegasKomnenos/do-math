@@ -263,7 +263,11 @@ For Claude, look for subagent reports in a turn’s `cli.stdout.jsonl` and trans
 
 Once processing finishes, the archiver may replace `work/` with `work.tar.xz`, raw streams and transcripts with `raw.tar.xz`, and Claude subagent conversations with `subagents.tar.xz`. It checks each archive separately. If originals remain, check `runner/archive.log` for unreadable files, links and verification failures.
 
-Extract the files into your own directory outside the session. The archiver can remove a copy restored in place. Retained session evidence belongs to the user.
+When a file of 16 KiB or more in `work/` repeats, within a session or across sessions, the archiver keeps one copy under `runner/archive-store/`. If `work.tar.xz` contains `shared-files.json`, that list identifies the files the session needs from the store. The archive alone can’t supply them, so include the store whenever you back up the sessions.
+
+To recover working files, run `python "$skill/runtime/canon_tool.py" restore $instance <session-ID> <path> --to <destination>` with a new folder outside the instance. You can name several files or folders, or omit the path to restore everything. Without `--to`, the command only lists the files. The [tools guide](../reference/tools.md#restoring-archived-work) explains the result.
+
+Extract the other archives into your own directory outside the session. The archiver can remove a copy extracted in place. Retained session evidence belongs to the user.
 
 ## Restart the runner
 
@@ -333,7 +337,7 @@ Inspect `removable`, `kept` and `cache_skipped` while the volume still has worki
 
 Cleanup can remove completed build and job folders and obsolete cache entries. It retains calibration evidence and material needed by unfinished sessions. If it can’t confirm the current module keys, it can skip the cache.
 
-Once the callers finish, cleanup can remove working files from completed searches and tests. The ledger and the answers under `runner/search/<search>/answers/` remain, but repeating a search or test can incur new model use. Preserve the canon, history, control files and session records.
+Once the callers finish, cleanup can remove working files from completed searches and tests. The ledger and the answers under `runner/search/<search>/answers/` remain, but repeating a search or test can incur new model use. Preserve the canon, history, control files, session records and `runner/archive-store/`.
 
 For an authorized cleanup, run `python $runner cleanup $instance`. The command can take several minutes. It suspends the broker service for this instance during removal, tries to restore it if it was active and asks Git to pack the repository.
 

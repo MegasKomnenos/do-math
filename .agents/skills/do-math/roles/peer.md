@@ -234,7 +234,7 @@ Read the final session’s `output/report.md` if it exists. Read the retained co
 
 Check `retention.json` to see what was captured and what limitations apply. Follow the instructions at the start of `conversation.md` to recover and verify the passages it refers to in other files.
 
-For the original events, consult the named streams or transcripts in the session folder or its `raw.tar.xz`. Look for archived working files in `work.tar.xz`. Use copies under your own `work/` for any extraction or calculation. If evidence is missing, say which checks you couldn’t make.
+For the original events, consult the named streams or transcripts in the session folder or its `raw.tar.xz`. If the runner has archived the working files, [restore the ones you need](../reference/tools.md#restoring-archived-work). Use copies under your own `work/` for any extraction or calculation. If evidence is missing, say which checks you couldn’t make.
 
 To find earlier sessions on the same investigation, look under `task.continues` in the final producer’s `input.json`. You don’t need to read every earlier conversation in full. Start with the final session’s files and use them to recover the work across sessions.
 

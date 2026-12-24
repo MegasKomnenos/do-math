@@ -21,11 +21,31 @@ Keep notes, calculations, working copies and caches under `work/`. Put the work 
 
 A search can lead you to an unpublished report or candidate. Read the passage it identifies. If that passage points to another task’s private notes, working files or conversation, open those originals only when your assignment calls for examining them. Otherwise, ask the researcher for the evidence or check the claim independently.
 
-Run the supplied tools in place. Before running another researcher’s code, copy the script and its inputs into your own `work/`. Running a script in a frozen candidate can create a file beside it and invalidate the review. If the runner has archived the earlier session’s `work/`, extract what you need from `work.tar.xz` into your own folder.
+Run the supplied tools in place. Before running another researcher’s code, copy the script and its inputs into your own `work/`. Running a script in a frozen candidate can create a file beside it and invalidate the review. If the runner has archived the earlier session’s `work/`, [restore the files you need](#restoring-archived-work) into your own folder.
 
 Keep results and evidence in your own files as you work, even if you’ve already described them in a message. The runner may be able to retain only part of the conversation. Readers of a published result may have no access to the session folder. The canon therefore needs to give the argument and include the supporting files or a stable citation.
 
 Leave the runner’s files untouched. These include `pack.md`, `input.json`, the guides under `context/`, launch and process files such as `GO`, `launch.json` and `process.json`, and any `external-usage.jsonl` file the examination commands write.
+
+### Restoring archived work
+
+Once the runner has finished processing a task, it can pack a session’s `work/` into `work.tar.xz`. Many sessions hold copies of the same large files, such as the Lean sources from a checkout. To save space, the runner keeps one copy of such a file in a store the whole instance shares. The archive lists the files it needs from there. If you unpack the archive yourself, the module or output you came for may be missing.
+
+Use `restore` in `commands.canon` to recover complete files. After your own session folder, give the ID of the archived session. The command then lists the archived files.
+
+```text
+python <canon-tool> restore <session-folder> <archived-session>
+```
+
+To copy files, name the ones you need from the list and use `--to` for a new or empty folder of your own. You can name a folder to get everything in it. If you name nothing, you get the entire archive, including every checkout the session made. A relative destination starts in your session folder. As a delegate, use the absolute path to a new folder inside your assigned area.
+
+The following command copies an earlier session’s literature log to `work/earlier`. Restored files keep their original paths, so you’ll find the log under `work/earlier/work/literature/`.
+
+```text
+python <canon-tool> restore <session-folder> <archived-session> work/literature --to work/earlier
+```
+
+On success, `restored` gives the number of files and `folder` tells you where they are. After an error, read the reason before relying on any files already copied. Restore what you still need into another new folder and say which evidence you couldn’t recover.
 
 ### Reading and writing long files
 
@@ -65,6 +85,7 @@ Your pack lists commands for several roles. Use the ones your assignment calls f
 |---|---|---|
 | Check what changed or contact another researcher | `updates`, `message` | “Current research and coordination” below |
 | Read the canon, follow dependencies or check out a working copy | `canon` | [The canon](canon.md) |
+| Recover working files from an archived session | `canon` with `restore` | [Restoring archived work](#restoring-archived-work) |
 | Read a published bibliography entry with its hash or replace the entry | `canon` with `bibliography` | [Correcting a published entry](literature.md#correcting-a-published-entry) |
 | Find published and unpublished work related to a mathematical question | `search` | [Searching the canon by meaning](canon.md#searching-the-canon-by-meaning) |
 | Compile Lean through the broker and recover the result | `lean` | [Lean](lean.md) |

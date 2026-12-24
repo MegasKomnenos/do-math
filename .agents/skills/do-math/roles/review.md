@@ -318,7 +318,7 @@ Report what you found for each assigned concern, even if the verdict needs no ch
 
 Start with the change that introduced the proof, even if the verdict points you first to a later review. For a reviewed change, `knowledge/changes/<id>/provenance.json` identifies the `producer_session` and `peer_session` folders under the instance’s `sessions/`. Follow `submission` and the relevant `task.continues` chains. For an organizer’s addition, consult `knowledge/organizations/<id>/`. Initial declarations may have no review. Check the history for a retired alternative or a superseded proof.
 
-You may inspect the originals relevant to this assignment, including `conversation.md` and the retained material identified in `retention.json`. Where available, look for archived work in `work.tar.xz`, raw streams or transcripts in `raw.tar.xz` and sub-agent transcripts in `subagents.tar.xz`.
+You may inspect the originals relevant to this assignment, including `conversation.md` and the retained material identified in `retention.json`. If the runner has archived a session’s `work/`, [restore the files you need](../reference/tools.md#restoring-archived-work). Where available, look for raw streams or transcripts in `raw.tar.xz` and sub-agent transcripts in `subagents.tar.xz`.
 
 Leave originals and archives unchanged. Extract working copies only into your `work/`. Unrelated private work remains outside your scope. If material is unavailable, say what you could establish from the published evidence alone.
 
