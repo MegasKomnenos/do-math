@@ -38,7 +38,7 @@ All commands below are given from the root of the repository.
 
 1. For each account, sign the browser in to that account and run `claude setup-token` in a terminal. The command prints a token that begins with `sk-ant-oat`.
 2. Put each token on a line of its own in `services/claude-rotate/data/tokens.txt`. A name before the token is optional, as in `work = sk-ant-oat01-...`; a token without one is shown as `acct-` and four characters. Where the file does not exist yet, `python services/claude-rotate/rotate.py status` creates it with these instructions in it.
-3. Run `python services/claude-rotate/rotate.py install`. This registers a scheduled task of the current user, `ClaudeRotate`, which starts the program at logon and looks every five minutes whether it still runs, and it starts the program at once.
+3. Run `python services/claude-rotate/rotate.py install`. This registers a scheduled task of the current user, `ClaudeRotate`, which starts the program at logon and looks every five minutes whether it still runs, and it starts the program at once. The task runs at normal priority, since the default for scheduled tasks is below normal.
 
 A login made in the ordinary way, with `/login` or `claude auth login`, needs no token. The program watches it as an account named `login` and leaves it in place until it reaches a threshold, or until its week resets and another account comes first. It then saves that login to `data/saved-login.json` and puts a token in its place.
 

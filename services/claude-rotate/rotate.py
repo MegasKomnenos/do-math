@@ -1034,11 +1034,14 @@ def command_install(arguments):
     python = Path(sys.executable).with_name('pythonw.exe')
     if not python.exists():
         python = Path(sys.executable)
+    # Priority 4 is the normal priority. A task's default, 7, is below normal, and the processes that the watcher
+    # starts inherit it. On a computer whose processors are all busy, its checks and searches would wait long.
     script = f"""
 $ErrorActionPreference = 'Stop'
 $action = New-ScheduledTaskAction -Execute '{python}' -Argument '"{Path(__file__).resolve()}" run' -WorkingDirectory '{ROOT}'
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-    -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+    -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -Priority 4
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
 try {{
     $logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\\$env:USERNAME"
