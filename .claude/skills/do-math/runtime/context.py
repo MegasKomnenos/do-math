@@ -98,7 +98,13 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     shutil.copyfile(skill / 'roles' / (role + '.md'), context / 'roles' / (role + '.md'))
     inputs = []
     for path in sorted((instance / 'control/inputs').glob('*.txt')):
-        inputs.append({'id': path.name, 'text': path.read_text(encoding='utf-8-sig')})
+        try:
+            text = path.read_text(encoding='utf-8-sig')
+        except FileNotFoundError:
+            # The operator can take an instruction out at any moment (operator/contributions.md), even after this
+            # launch has listed the files. The session then starts without it.
+            continue
+        inputs.append({'id': path.name, 'text': text})
     runtime = skill / 'runtime'
     commands = {
         'updates': [sys.executable, str(runtime / 'coordination.py'), 'updates', str(session)],

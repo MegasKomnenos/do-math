@@ -222,6 +222,26 @@ class ContextTests(InstanceCase):
         self.assertEqual([item['text'] for item in self.pack(later)['user_inputs']],
                          ['Write every record in English.'])
 
+    def test_a_session_launches_without_an_instruction_the_operator_takes_out_during_the_launch(self):
+        inputs, removed = self.instance / 'control/inputs', self.instance / 'control/inputs-removed'
+        lifted = inputs / '001.txt'
+        lifted.write_text('Use convention K in new work.', encoding='utf-8')
+        (inputs / '002.txt').write_text('Write every record in English.', encoding='utf-8')
+        removed.mkdir()
+        read_text = Path.read_text
+
+        def read_after_the_move(path, *args, **kwargs):
+            # The file is already listed when the operator moves it (operator/contributions.md).
+            if path == lifted:
+                lifted.rename(removed / lifted.name)
+            return read_text(path, *args, **kwargs)
+
+        folder = self.session('during')
+        with patch.object(Path, 'read_text', read_after_the_move):
+            given = self.pack(folder)['user_inputs']
+        self.assertTrue((removed / lifted.name).exists())
+        self.assertEqual([item['text'] for item in given], ['Write every record in English.'])
+
     def test_every_role_receives_the_root_the_frontier_the_understanding_the_folder_level_of_the_index_and_the_board(self):
         (self.instance / 'control/inputs/001.txt').write_text('Use convention K in new work.', encoding='utf-8')
         knowledge = self.instance / 'knowledge'

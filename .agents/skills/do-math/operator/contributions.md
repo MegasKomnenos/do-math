@@ -5,7 +5,7 @@ The user can set conditions on the research and contribute mathematics of their 
 | What the user wants | How to reach the researchers |
 |---|---|
 | Set or change a condition | [Save it for future sessions](#reach-the-right-sessions) and message affected sessions already under way. |
-| Lift a condition | [Decide whether later readers need its history](#lift-a-condition) and notify affected sessions. |
+| Lift a condition | [Move its file out](#lift-a-condition) so that new sessions start without it, unless one of the three cases listed there applies. Notify sessions already under way only if they are affected and there is need for them to be notified. |
 | Reach one current researcher | [Send a message](#message-a-current-session) to that session. |
 | Check a published argument | [Request a comprehensive review](../reference/operations.md#follow-a-request-to-its-effect) of the affected declarations. Submit any proposed correction separately with its evidence. |
 | Correct a published bibliography entry | [Replace the entry](#correct-a-published-bibliography-entry) yourself with the canon command. |
@@ -76,7 +76,7 @@ Check delivery in the session folder.
 
 A new session taking over the task receives the standing instructions in force at that point. Check its own pack. If you sent a message only to its predecessor, determine whether the instruction also applies to the successor before forwarding it.
 
-If an examination or sub-review is under way, tell the session that requested it which instruction changed and when. Check when the independent reader received it.
+If the condition affects an examination or sub-review under way, tell the session that requested it which instruction changed and when. Check when the independent reader received it.
 
 * For an advisory examination, `commands.examine` supplies the conditions in force when the peer or organizer launched. A peer includes later changes in the briefing. An organizer uses `--conditions` for changes that apply during the examiner’s independent study. The examiner receives the proposal and any briefing only in the second stage. [Resuming an examination](../reference/examinations.md) reuses the original conditions and briefing.
 * For each of the two official sub-reviews, the reviewer must include all applicable conditions in the briefing.
@@ -89,18 +89,17 @@ Check the resulting assessment before attributing any effect to the instruction.
 
 ### Lift a condition
 
-When the user lifts a condition, decide whether future sessions still need to understand why it once applied. Read the reasons for published judgments and the later inputs that refer to the condition.
+When the user lifts a condition, first check whether any of the following is true.
 
-* **Keep the original visible** if only part of it changes, if published judgments rely on it or if removing it would break a reference in an instruction that must stay. Use `input` to name the earlier file and specify exactly what the user lifted.
-* **Otherwise**, you can remove the whole input from future packs. The runner lists the files before it reads them. Moving one during a launch can interrupt the runner or leave a session with only part of the instructions.
+* The user lifted only part of what the file says.
+* Another input that stays in force refers to the file or its instruction.
+* A published verdict gives the instruction as a reason.
 
-  If the runner is live, use `input` to record the withdrawal now. A stop can leave a launch in progress. Wait until the runner has exited before moving files.
+**If none of them is true**, move the file from `control/inputs/` to `control/inputs-removed/`, along with any input that only corrects it. Create the folder if necessary. You can do this while the runner is live. New sessions then start without the instruction and need no note about it.
 
-  Before the next start, check again which instructions and judgments still need the original. If none do, move the file and any inputs that only correct or withdraw it to `control/inputs-removed/`. Create that directory if necessary. In its `README.md`, record what you moved, when and why.
+**If any of them is true**, don’t move the file. Use `input` to add a new instruction that names the file and specifies exactly what the user lifted.
 
-  If the user later restores the condition, check how subsequent instructions affect it before returning the files under their original names. If the new decision supersedes those instructions, record it in a new `input` so researchers see it in the right order.
-
-In either case, [message current sessions](#message-a-current-session) that still have the old instruction. Verify future launch snapshots separately.
+A session already under way keeps the instruction in its pack. Consider whether there is need for them to be notified. If so, [message the session](#message-a-current-session), naming the file and what the user lifted. If not, leave them be.
 
 ## Coordinate work on a publication
 
