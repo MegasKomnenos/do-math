@@ -100,7 +100,7 @@ For work that needs official review, such as a revision to an existing argument,
 
 Give `commands.submit` the folder path. The filename in `request` lets you [check whether the runner collected your copy](#did-the-runner-collect-the-request). Your submission has no parent pipeline, so earlier requests don’t hold it up. Your decision and any change proceed independently.
 
-For each accepted copy, the peer commissions an advisory examination and the reviewer obtains two independent sub-reviews. A repair or reconciliation can add another peer and review. While a peer or review job is pending, the runner starts no fresh attempts or explorations.
+For each accepted copy, the peer commissions an advisory examination and the reviewer obtains two independent sub-reviews. A repair or reconciliation can add another peer and review. The runner starts a fresh attempt, exploration or formalization when there are more slots remaining than there are pending peer and review jobs.
 
 ### Following a submission
 
