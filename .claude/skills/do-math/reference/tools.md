@@ -250,8 +250,11 @@ Reviewers judge what the calculation establishes and how it fits into the proof.
 
 For a long run, save progress reports and output under `work/` so you can recover the results if the shell stops waiting. Keep the command, code, inputs, range and process or job ID. Specify the arithmetic you used, such as exact integers or floating point at a stated precision.
 
+If you need to limit how long a computation runs, set a time limit in your program. You can also start the program from Python with `subprocess.run(..., timeout=<seconds>)`. On Windows, direct the output and errors to files under `work/`. If a child process inherits an output pipe, Python can wait for it to close the pipe before reporting the timeout.
+
 You can wait or work on something else. To keep CPU and memory use low, use a blocking wait or resume waiting through the tool. If the shell stops waiting, the job may still be running. Check its status and recover the exit code and output before deciding whether to start another copy.
 
+* **Your own computation.** Check how long the program ran and which processes are still running. On a busy Windows machine, Git Bash’s `timeout` can take minutes to stop the program, even with `-s KILL`. Exit code 124 alone won’t tell you when it stopped. If you used `subprocess.run`, the timeout stops the program you started, but its child processes can keep running.
 * **Canon search.** If the wait was interrupted, repeat the original request with the same questions in the same order and the same options. See [Getting the answers](canon.md#getting-the-answers).
 * **Lean compilation.** Use the broker’s `wait` with the job or build ID as described in the [Lean guide](lean.md). If `commands.prepare` or `commands.verify` timed out, repeat that command to finish the checks and obtain the receipt. Waiting on the broker alone won’t produce the receipt.
 * **Examination or sub-review.** Check whether the original command has ended before retrying. Follow the recovery procedure in [Examinations](examinations.md).
