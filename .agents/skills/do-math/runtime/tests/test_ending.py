@@ -278,6 +278,48 @@ class EndingTests(InstanceCase):
         two compare in a tree that is checked out with either line ending."""
         return (self.skill / 'resume' / (role + '.md')).read_text(encoding='utf-8-sig').strip()
 
+    def test_fast_mode_applies_to_new_codex_conversations_only(self):
+        # Let dispatch and the host build both commands. Stand in for the CLI only once the host has
+        # recorded the command it is about to run, so the test sees the actual options on each turn.
+        engine = Runner(self.instance, self.skill)
+        engine.settings['max_end_resumptions'] = 1
+        switch = self.instance / 'control/CODEX_FAST'
+
+        def scripted_turn(session, folder, command, state, provider):
+            self.assertEqual(command, read_json(folder / 'launch.json')['command'])
+            script = self.command(None, None, None, session)
+            return run_turn(session, folder, dict(command, argv=script.argv), state, provider)
+
+        for model, enabled in (('codex/gpt-6.1-sol', True), ('claude/opus', True), ('codex/gpt-6.1-sol', False)):
+            with self.subTest(model=model, enabled=enabled):
+                engine.settings['roles']['attempt'] = [{'model': model, 'effort': 'xhigh'}]
+                key = engine.producer('attempt')
+                with self.mock_launch(engine):
+                    self.assertTrue(engine.dispatch(key))
+                sid = engine.state['jobs'][key]['session']
+                folder = engine.session_dir(sid)
+                expected = read_json(folder / 'launch.json')['command']['argv']
+                self.assertNotIn('--service-tier', expected)
+                # The operator can change the switch after dispatch and before the host starts the CLI.
+                if enabled:
+                    switch.touch()
+                else:
+                    switch.unlink()
+                claude = model.startswith('claude/')
+                write_json(folder / 'work/ending-test.json', {'end_after': 1, 'claude_stream': claude})
+                with patch('ending.run_turn', side_effect=scripted_turn):
+                    self.assertEqual(session_host(folder), 0)
+                state = read_json(folder / 'end-check.json')
+                self.assertEqual((state['resumptions'], state['authorization']['basis']), (1, 'no_way_forward'))
+                first = read_json(folder / 'launch.json')['command']['argv']
+                resumed = read_json(folder / 'turns/0001/launch.json')['command']['argv']
+                self.assertNotIn('--service-tier', resumed)
+                if enabled and not claude:
+                    self.assertEqual(first, [*expected[:-1], '--service-tier', 'fast', '-'])
+                else:
+                    self.assertEqual(first, expected)
+                self.collected(engine, sid, folder)
+
     def test_worker_end_resumes_exact_conversation_and_preserves_context(self):
         for role in ('attempt', 'formalizer', 'explore', 'peer'):
             with self.subTest(role=role):
@@ -2283,7 +2325,7 @@ class SessionGateTests(unittest.TestCase):
         write_json(folder / 'launch.json', {'runner': runner, 'command': {
             'argv': [sys.executable, '-c', "open('started', 'w').close()"], 'cwd': str(folder)},
             'end_check': {'maximum': 0, 'role': 'attempt', 'provider': 'codex', 'model': 'stand-in',
-                          'retry_seconds': 60}})
+                          'instance': str(folder), 'retry_seconds': 60}})
         (folder / 'pack.md').write_bytes(b'')
 
     def test_host_without_go_exits_on_cancel_or_dead_runner_without_starting_a_cli(self):

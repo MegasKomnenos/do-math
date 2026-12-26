@@ -273,6 +273,8 @@ In `status`, look under `usage` for token counts and estimated costs. The totals
 
 The field `usage.cost_usd` adds up two kinds of estimate. Claude reports its own cost estimate with its usage, and the total uses that figure. Codex reports only token counts. Codex usage is recorded with a cost only if the settings [held a price](start.md#set-prices-for-estimating-costs) for the model at the time. That cost is calculated from the tokens. Usage recorded without a cost adds its tokens to the totals and nothing to `cost_usd`. The total therefore leaves that usage out, and a total of zero can mean that no usage was recorded with a cost. Either estimate can differ from what the provider charges, and neither sets a spending limit.
 
+If the run used [Fast mode](../reference/operations.md#request-fast-mode-for-codex-research-sessions), `usage.cost_usd` can’t tell you how much extra it cost. The runner looks up the price by model alone, so switching to Fast mode doesn’t change the rates it uses.
+
 A calculated cost applies the same rates to every token in a conversation. Some providers charge more for requests above a certain input size. If the stored price holds the standard rates, a conversation that made such requests gets an estimate below what the provider charges.
 
 Report `tokens` separately for each provider. Claude separates cache reads from `inputTokens`. Codex includes cached input in `input_tokens`. Adding the providers’ input counts would combine different measures.

@@ -95,7 +95,8 @@ class ContainmentTests(unittest.TestCase):
             write_json(folder / 'launch.json', {'runner': process_identity(os.getpid()),
                                                 'command': {'argv': argv, 'cwd': str(folder)},
                                                 'end_check': {'maximum': 0, 'role': 'attempt', 'provider': 'codex',
-                                                              'model': 'stand-in', 'retry_seconds': 60}})
+                                                              'instance': str(instance), 'model': 'stand-in',
+                                                              'retry_seconds': 60}})
             (folder / 'pack.md').write_bytes(b'')
             (folder / 'GO').write_bytes(b'go\n')
             argv = [sys.executable, '-B', str(RUNTIME / 'runner.py'), '_session', str(folder)]

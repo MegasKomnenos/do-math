@@ -557,6 +557,12 @@ def supervise(session, launch):
              'conversation_id': None, 'request': None, 'authorization': None}
     write_json(session / 'end-check.json', state)
     command = launch['command']
+    # The host checks the switch when the conversation starts. Codex keeps the tier on resume and
+    # refuses the option then. Put it before the stdin argument, as in launch.worker_command, and
+    # record the command the host actually runs.
+    if policy['provider'] == 'codex' and (Path(policy['instance']) / 'control/CODEX_FAST').is_file():
+        command['argv'][-1:-1] = ['--service-tier', 'fast']
+        write_json(session / 'launch.json', launch)
     while True:
         number = state['resumptions']
         folder = turn_directory(session, number)

@@ -185,6 +185,16 @@ For `review` and `organize`, the key in `state.jobs` is `operator:` followed by 
 
 If a comprehensive review calls for repairs, use the review session ID in the job’s `session` field to find the repair. Look in `state.pipelines` for a submission whose `submission.by` matches that ID and whose `submission.role` is `review`. A comprehensive review has no parent pipeline, so `submission.task` is null. [Follow the repair pipeline and its descendants](../operator/contributions.md#follow-a-pipeline-through-review-and-publication).
 
+## Request Fast mode for Codex research sessions
+
+Fast mode can use more of the user’s allowance or credits. Before enabling it, check that the user’s authorization covers the extra use. The [cost estimate](../operator/results.md#explain-usage-and-its-gaps) in `status` doesn’t adjust for Fast mode.
+
+To request Fast mode, create an empty file at `control/CODEX_FAST` in the instance. Remove it to return to the CLI default for new sessions. The switch leaves reasoning effort, Claude sessions, searches, examinations and sub-reviews unchanged.
+
+The host checks for the file once, just before the first turn. A conversation keeps its service tier when it resumes, even if you’ve added or removed the file in the meantime. When another session takes over the task, its host checks the file again.
+
+To see whether the host requested Fast mode, open `sessions/<id>/launch.json` once the first turn has started. Look for `--service-tier` followed by `fast` in `command.argv`. Codex rejects the option on resume, so you won’t see it in the launch records under `turns/`.
+
 ## Change settings or maintain the run
 
 To change settings after initialization, edit `settings.json` in the instance itself. Changes to the preparation files won’t reach the runner. See [Starting a run](../operator/start.md) for defaults, tool access and user decisions.
