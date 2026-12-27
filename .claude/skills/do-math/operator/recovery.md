@@ -70,11 +70,13 @@ Closing an attempt with `no_research` doesn’t by itself pause fresh attempts. 
 
 In `state.sessions`, check the reporting session’s `availability_report.status`. Only an accepted report can trigger a pause. Check `attempt_dispatch` to see whether it’s still in force.
 
-The runner can launch one fresh attempt at a time to reassess the available work. A new or reopened entry in `list --remaining` can prompt reassessment. If refuted premises now block every proposed proof of a statement already listed, the runner can reassess even when no new name appears (`all_proofs_blocked`). Other triggers include the end of a task tracked in the report, a change in its objective and an operator request through `reconsider-attempts`.
+The runner can launch one fresh attempt at a time to reassess the available work. Check `attempt_dispatch.reason` to see what prompted reassessment.
 
-Compare `work.objective` for the same pipeline across successive readings of the board. A change in `work.investigation` alone leaves the pause in place. So does a publication that opens no new work.
+Compare successive readings of `list --remaining`. A name may have appeared or reappeared on the list. If the reason is `all_proofs_blocked`, look for a statement that stayed on the list. A refutation can rule out the only remaining proof without adding a new name.
 
-The pause has no time limit. An attempt already running can end it by posting its first description. A peer’s first post can prompt reassessment if it changes an existing objective.
+A task covered by the report can prompt reassessment if it ends or changes its objective. Compare `work.objective` for the same pipeline across successive readings of the board, even when a peer takes over. A change in `work.investigation` alone leaves the pause in place. So does a publication that opens no new work.
+
+The pause has no time limit. Before reassessment begins, an attempt already running can end the pause by posting its first description. To request a fresh assessment yourself, use `reconsider-attempts`.
 
 ### Why a question can stay open without a new explorer
 

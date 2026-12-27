@@ -44,11 +44,11 @@ The statement stays fixed even if the proof changes. If you need a different hyp
 
 ### The problem as a whole
 
-The **frontier** in your pack shows what the proposed proofs of the root still need. It starts at the root and traces each proof back to its **premises**, the statements the proof relies on. The indentation shows which premises the proof needs together. A line marked `other proof` begins a separate route to the same statement.
+The **frontier** in your pack shows what the proposed proofs of the root still need. It starts at the root and traces each proof back to its **premises**, the statements the proof relies on. The indentation shows which premises the proof needs together. A line marked `other proof` or `blocked proof` begins a separate argument for the same statement.
 
 The frontier can skip intermediate deductions and show their premises directly. It stops following a branch when the statement is **settled**. An accepted written argument can settle a statement once all the premises it uses from the canon are themselves settled. A branch can therefore close while a formalizer still has work to do in Lean.
 
-Once the negation of a premise is settled, that premise blocks the proof that uses it. The frontier shows the refutation and stops there. The other premises can still appear under a different proof. Open the blocked proof with `view <element> --full` to see the complete argument.
+Suppose a proof needs two lemmas and one is still open. If the other lemma is refuted, proving the open one won’t complete the argument. The frontier shows only the refuted lemma under the **blocked** proof. You may still see the open lemma under a different proof that needs it.
 
 The questions listed with the frontier tell you what researchers want to understand. A question may ask for a definite answer or simply invite a closer look at an important part of the problem. It can span several proofs or concern a pattern nobody can yet express as a conjecture. Its account brings together what researchers have learned so far.
 

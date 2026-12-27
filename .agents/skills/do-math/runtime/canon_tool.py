@@ -21,9 +21,10 @@ from canon import (supporting_files, BESIDE_CANDIDATE, EXTRACTION, PREPARED, Can
                    required_pairs, REVIEW_SECTION, sha256_text, standing_pairs, start_build, statement_relations,
                    text_bases, tree_hash, update_index, wait_build, with_importers, with_review, written_base)
 from coordination import board
-from knowledge import (REMAINS, canonical_question, concern_targets, event_names, frontier_lines, frontier_notes, is_statement,
-                       library_counts, line_standing, proof_premises, proof_version, question_aliases, question_lines, question_outcome,
-                       question_proposal_lines, replay, resolved_question_lines, root_words, status_parts)
+from knowledge import (REMAINS, blocked_proof_issue, canonical_question, concern_targets, event_names, frontier_lines,
+                       frontier_notes, is_statement, library_counts, line_standing, proof_premises, proof_version,
+                       proposed_proof_count, question_aliases, question_lines, question_outcome, question_proposal_lines,
+                       replay, resolved_question_lines, root_words, status_parts)
 from runtime_support import read_json, require_current_instance, write_json
 from settings import allowed_axioms
 
@@ -83,11 +84,14 @@ def read_revision(instance, command, before=None, model=None):
     return count
 
 
-def head(element):
+def head(element, *, remaining=False):
     """One line for a view that passes over many elements: what the record says, with where the element stands
     as line_standing gives it."""
     proves = f" · another proof of {element['statement_of']}" if element['statement_of'] not in (None, element['name']) else ''
     state = f" · {line_standing(element)}" if is_statement(element) else ''  # a definition has no proof and no standing
+    if remaining and (issue := blocked_proof_issue(element)):
+        state += (' · its own proof: ' if element['proved'] or element['disproved'] or element['contested']
+                  else ' · ') + issue
     return f"{element['name']} · {element['kind']} · {element['weight']}{state}{proves} — {element['description']}"
 
 
@@ -452,9 +456,12 @@ def listing(model, names, units=False, *, remaining=False):
     blocked = model['blocked_proofs'] if remaining else {}
     lines = []
     for name in names:
-        line = head(model['elements'][name])
+        line = head(model['elements'][name], remaining=remaining)
         if name in blocked:
-            line += ' · needs another proof. ' + ' '.join(
+            total = proposed_proof_count(model, name)
+            count = len(blocked[name])
+            how_many = 'all' if count == total else f'{count} of {total}'
+            line += f' · {how_many} proposed proofs blocked. ' + ' '.join(
                 f"{proof} relies on " + ', '.join(model['elements'][proof]['names_refuted'])
                 + ' (refuted).' for proof in blocked[name])
         lines.append(line)

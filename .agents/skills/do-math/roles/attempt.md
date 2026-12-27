@@ -116,6 +116,4 @@ If you choose `no_research` because every worthwhile route would duplicate ongoi
 
 Before requesting a pause, check the live board and messages again. A researcher can switch methods without changing their objective or the token. Reassess any changes that affect what others are likely to contribute.
 
-The runner considers your request to pause new attempts separately from your decision to end this one. If `commands.check` rejects the optional report, correct it or omit it and check again. The runner ignores reports it finds stale or invalid. A valid `no_research` outcome can still close your task without a peer.
-
-If the runner accepts the report, it pauses new attempts. It can ask for a fresh assessment if a name appears or reappears in `list --remaining`, or if refuted premises now block every proposed proof of a statement already listed. The runner can also reassess if a task in the snapshot ends or changes its objective, or if the operator requests it. Before reassessment begins, a running attempt can end the pause by posting its first description of the task. Revising an existing description does not lift the pause. During reassessment the runner can launch one fresh attempt at a time until a reassessing attempt posts its objective and investigation.
+If `commands.check` rejects the optional report, correct it or omit it and check again. The runner pauses new attempts only if it accepts the report. If the report is stale or invalid, a valid `no_research` outcome can still close your task without a peer.

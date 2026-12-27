@@ -205,7 +205,7 @@ Use `list --uses <element>` to see what a proof depends on. To find arguments th
 | `list --used-by <element>` | Proofs and definition bodies that use this particular declaration. |
 | `list --used-by-statement <theorem>` | Users of any proof of this statement. You can start from any of its declarations. |
 | `list --about <element>` | Direct uses of this declaration plus references in statements and types. |
-| `list --remaining` | Conclusions that need another proof because a premise was refuted, plus individual declarations with missing, defective, unconfirmed or held proofs. |
+| `list --remaining` | [Work on the frontier](#following-the-research-as-it-changes), including conclusions with blocked proofs. |
 
 A theorem can mention a definition in its statement without using it in the proof body. For each definition on the `objects` line of `view <element>`, run `list --about <name>` and read the listing. It includes direct references in both places.
 
@@ -334,15 +334,15 @@ If you think you’ve found a new result, search for the result itself. Use the 
 
 ## Following the research as it changes
 
-Use `frontier` to trace proposed proofs from the root to the premises they still need. The indentation shows which premises belong to the same argument. Each line marked `other proof` begins a separate route. When a statement appears on several routes, `shown above` points you back to its first appearance.
+Use `frontier` to trace proposed proofs from the root to the premises they still need. When a statement appears on several routes, `shown above` points you back to its first appearance.
 
-A settled premise closes its branch. If a premise has a settled refutation, the frontier shows which premise failed and what refuted it. It stops following the other premises of that proof. For example, if a proof needs A and B together and A is refuted, proving B cannot complete that argument. Another proof can still bring B onto the frontier.
+The frontier can skip an accepted `step` with just one proof and show its premises directly. It keeps the step visible if the step has been refuted or uses a refuted premise. To trace the argument as written, run `view <element> --full` and follow the premises on the `rests on` line.
 
-The frontier can skip an accepted `step` with just one proof and show its premises directly. A step with a refuted premise stays visible. Use `view <element> --full` to see all the premises and the argument. Look under **Proposed refutations** for incomplete arguments against the root. Those additional lines don’t enter `list --remaining`.
+Use `list --remaining` to find work on the frontier. The list may show the open premises of an accepted deduction and omit the deduction itself. A gap, incomplete check or hold appears under the name of the proof it concerns.
 
-If a refuted premise blocks even one proof of a statement, `list --remaining` lists the conclusion once and identifies all its blocked proofs. Other proofs of that statement can still proceed. A gap, incomplete check or hold on a particular proof still appears under that proof’s name. An accepted deduction may be absent while its premises remain open.
+If a premise has been refuted, look under the conclusion for the proofs it blocks. For example, if you see `2 of 3 proposed proofs blocked`, follow the third proof in `frontier` to see what it still needs.
 
-An empty list doesn’t establish settlement. Check `root_state` in `commands.updates`. Solving the problem requires formal settlement of the root or its negation.
+For arguments against the root, see **Proposed refutations** in `frontier`. These additional lines don’t enter `list --remaining`. Even an empty list doesn’t establish settlement. Check `root_state` in `commands.updates`. Solving the problem requires formal settlement of the root or its negation.
 
 ### Questions and their accounts
 

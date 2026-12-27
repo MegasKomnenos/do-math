@@ -31,9 +31,13 @@ In `status`, `library_counts` gives separate counts of definitions, statements a
 
 ### Follow the proposed proofs
 
-Trace each proposed proof back to the premises it still needs. The indentation shows which premises a proof needs together. The frontier can skip intermediate steps and show their premises directly. A line marked `other proof` starts a separate route to the same statement. The separate **Proposed refutations** section traces incomplete arguments against the root. These additional lines don’t change `list --remaining`.
+Trace each proposed proof back to the premises it still needs. The frontier can skip intermediate steps and show their premises directly. A line marked `other proof` or `blocked proof` starts a separate route to the same statement.
 
-A branch ends when a statement is settled or refuted. Even after settlement, there may still be a Lean proof to write. For a blocked proof the frontier shows only its refuted premises. Open the proof with `view <element> --full` to see what else it used. Check the questions and outstanding concerns listed with the frontier.
+A branch ends when a statement is settled or refuted. Even after settlement, there may still be a Lean proof to write.
+
+If a premise has been refuted, explain which proofs it blocks and whether another proof avoids it. The frontier shows only the refuted premises of a blocked proof. To see what else the argument used, run `view <element> --full`.
+
+Check **Proposed refutations** for arguments against the root. Read the questions and outstanding concerns listed with the frontier.
 
 Read the root’s record, particularly `## Explanation`, alongside `root.md` and the Lean source. Check the change descriptions for discrepancies researchers found between the two formulations. If they differ, show the user a case that distinguishes them. Explain which version each result addresses and what remains open about the user’s problem. Changing the proposition requires [a new instance](start.md).
 
@@ -214,7 +218,7 @@ Use `python $canon <command> $instance <arguments>`. Read long outputs in consec
 |---|---|
 | `index` | Start with `knowledge/folders.md` or run `index`. Give a folder name to see its contents or a module name to see its declarations. The file `knowledge/index.md` lists the entire canon, including unrelated results. Use `index --due` to find missing, outdated and untested descriptions and reports of missed results. |
 | `view` | Give an element’s full name and `--full` to read its record and any approaches filed under that name. Use `--part source` for the Lean text, `--part history` for earlier versions or `--approach <key>` for a particular approach entry. |
-| `list` | Use `--module <prefix>` for a module or subtree. With `--remaining`, several proofs blocked by refuted premises give one entry for their conclusion. Missing proofs, gaps, incomplete checks and holds are listed by declaration. The `--units` option hides intermediate steps. |
+| `list` | Use `--module <prefix>` for a module or subtree. Use `--remaining` to find work on the frontier and see which proofs of each conclusion are blocked. The `--units` option hides intermediate steps. |
 | `question` | Give the ID to read the grounds and account. Add `--history` for earlier texts, including those filed under former IDs. |
 | `questions` | Use `--resolved` for resolved questions. Use `--proposals` to see which questions reviewers returned or declined and why. |
 | `log` | Give a change ID to read that change. Without an ID, the command shows the latest 20 changes by default. Use `--full --last <n>` for details and organizer summaries. |

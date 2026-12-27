@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 
+from knowledge import proposed_proof_count
 from runtime_support import read_json, write_json
 
 # The one status of an availability report: the attempt judged that no worthwhile work remains for it that would
@@ -27,10 +28,8 @@ def availability_view(model, rows, epoch):
     # A conclusion can already appear under its own name (for example, a
     # conjecture with only alternative proofs). Losing the last route to it
     # can leave the list unchanged. Older snapshots lack this optional field.
-    elements = model['elements']
     blocked = sorted(name for name, failed in model['blocked_proofs'].items()
-                     if all(p in failed or elements[p]['standing'] == 'no_proof'
-                            for p in elements[name]['proofs']))
+                     if len(failed) == proposed_proof_count(model, name))
     return {'epoch': epoch, 'remaining': sorted(model['remaining']),
             **({'all_blocked': blocked} if blocked else {}),
             'work': {row['pipeline']: {'objective': row['work']['objective'] if row['work'] else None,

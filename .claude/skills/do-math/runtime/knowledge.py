@@ -818,8 +818,7 @@ def settle(model, *, settlement_only=False):
         element['statement_settled'] = name not in excluded and any(p in settled for p in element['proofs'])
         element['statement_formal'] = name not in excluded and any(
             p in settled and elements[p]['formal'] for p in element['proofs'])
-        # A statement whose negation is settled is refuted: no work on it remains, and a proof that
-        # names it cannot become settled, so the statement that proof belongs to needs another one.
+        # A settled negation blocks proofs that use this statement as a premise.
         element['refuted_by'] = sorted(r for r in refuted.get(name, [])
                                        if elements[r]['statement_of'] not in excluded) if name not in excluded else []
     if settlement_only:
@@ -906,8 +905,7 @@ def settle_root(model):
     model['refutation_frontier'] = frontier(model, sorted(
         n for n in proposals if not elements[n]['statement_settled'] and not elements[n]['contested']
         and any(has_proof(elements[p]) for p in elements[n]['proofs'])))
-    # A failed use of a premise calls for another proof of the conclusion.
-    # Keep a separate entry for any defect or hold on the deduction itself.
+    # Group blocked proofs by conclusion. A proof can also have its own defect or hold.
     remaining, blocked = set(), {}
     for row in model['frontier']:
         if row['kind'] == 'repeat' or row['refuted_by'] or row['settled']:
@@ -921,6 +919,12 @@ def settle_root(model):
             remaining.add(conclusion)
     model['blocked_proofs'] = blocked
     model['remaining'] = sorted(remaining)
+
+
+def proposed_proof_count(model, statement):
+    """The statement's own declaration is in proofs even when it has no proof."""
+    elements = model['elements']
+    return sum(elements[p]['standing'] != 'no_proof' for p in elements[statement]['proofs'])
 
 
 def refuting_proofs(model, statement, formal=False):
@@ -1151,18 +1155,15 @@ WORDS = (PROVED, FORMAL, NOT_FORMAL, SOUGHT, SOUGHT_PART, PROVED_BY_OTHER, OPEN,
 # What status returns, in the order in which the dependency map lists the marks of its cards.
 STATUSES = ('proved', 'improvable', 'follows', 'open', 'uses_disproved', 'gap', 'unconfirmed', 'disproved', 'contested')
 # The frontier command explains its count with REMAINS. FRONTIER_HEAD introduces the same list in the pack.
-REMAINS = ('When a premise is refuted, the list names the conclusion once across all blocked proofs. '
-           'Missing proofs, gaps, incomplete checks and holds are listed by declaration.')
-FRONTIER_HEAD = ('The frontier shows what each proposed proof of the root still needs. '
-                 'Each proof relies on all the premises indented one level beneath it. '
-                 'A line marked “other proof” starts a separate argument for the statement one level above it. '
+REMAINS = ('The list covers work on the frontier for proofs of the root. It groups blocked proofs by '
+           'conclusion and lists missing proofs, gaps, incomplete checks and holds by declaration.')
+FRONTIER_HEAD = ('The first line for a statement gives its status across all proofs. '
+                 'It can also describe the proof under the statement’s own name. '
+                 'A line marked “other proof” or “blocked proof” starts a separate argument for the statement '
+                 'one level above it. Read the premises under each proof together. '
                  'The frontier stops at settled statements and settled refutations. '
-                 'It can skip intermediate deductions and show their premises directly. '
-                 'Under a blocked proof the frontier shows only the refuted premises and their refutations. '
-                 'Use `list --remaining` to find outstanding work. ' + REMAINS + ' '
-                 'An accepted deduction can be absent from the list even while its premises remain '
-                 'open. Use `view <element> --full` for the record and verdict and '
-                 '`view <element> --part source` for the Lean declaration.')
+                 'Under a blocked proof you’ll see only the refuted premises. '
+                 'Use `view <element> --full` for the whole argument and `list --remaining` for work on the frontier.')
 
 
 def status(element, own=None):
@@ -1282,18 +1283,31 @@ def root_words(model, mark='`'):
     return '; '.join(parts)
 
 
+def blocked_proof_issue(element):
+    """A blocked deduction can also need work of its own. Closed branches show only the outcome."""
+    if not element['names_refuted'] or element['statement_settled'] or element['refuted_by']:
+        return ''
+    if element['standing'] == 'held':
+        return SOUGHT
+    if element['standing'] == 'not_confirmed':
+        return GAP if (element['verdict'] or {}).get('correct') == 'not_confirmed' else UNCONFIRMED
+    return ''
+
+
 def describe(element, row):
     """The words of a line of the frontier after the short name: where it stands, review's reason where the proof
     of the line has one, and the approaches tried."""
     if row['kind'] == 'repeat':
         return 'shown above'
     text = '; '.join(status_parts(element, row['kind'] != 'proof', '`', row['premises']))
-    if row['names_refuted'] and row['standing'] in ('held', 'not_confirmed'):
-        text += ' · ' + (SOUGHT if row['standing'] == 'held' else
-                         GAP if (element['verdict'] or {}).get('correct') == 'not_confirmed' else UNCONFIRMED)
     if row['kind'] == 'statement' and element['statement_settled'] and not element['settled']:
         text += f" · settled by a different proof (view {element['name']})"
-    if row['reason'] and row['status'] not in ('proved', 'disproved', 'contested', 'open'):
+    issue = blocked_proof_issue(element)
+    if issue:
+        if row['status'] in ('disproved', 'contested'):
+            text += ' · its own proof: ' + '; '.join(status_parts(element, False, '`'))
+        text += ' · ' + issue
+    if row['reason'] and (issue or row['status'] not in ('proved', 'disproved', 'contested', 'open')):
         # The whole reason, on one line. An attempt chooses its work from this view, and what a reason says of the
         # proof and of where work on it begins can stand anywhere in it.
         text += ': ' + ' '.join(row['reason'].split())
@@ -1315,8 +1329,8 @@ def frontier_lines(model, board=()):
     for index, row in enumerate(model['frontier'] + proposals):
         if index == len(model['frontier']):
             lines += ['', '## Proposed refutations', '',
-                      'These arguments aim to disprove the root. Their missing steps are shown separately from '
-                      'the work counted by list --remaining.', '']
+                      'These arguments haven’t settled the negation of the root. '
+                      'This section adds no entries to list --remaining.', '']
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
         if row['kind'] == 'proof' and row['names_refuted']:
             label = 'blocked proof: '

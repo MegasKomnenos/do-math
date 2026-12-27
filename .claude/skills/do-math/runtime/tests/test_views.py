@@ -161,9 +161,10 @@ class ViewTests(ScenarioCase):
         # Small.monoB reached through the step Small.stepE, which the view passes through.
         self.assertTrue(view.startswith('# Frontier\n\nRevision: 2 · Root: `Small.root` · State: open; follows from '
                                         '`Small.colA` and `Small.monoB`\n'))
-        # The head says which lines are work that remains, in the words that the lines use.
+        # The statement's own proof and separate proofs are displayed at different depths.
         self.assertIn('The frontier stops at settled statements and settled refutations.', view)
-        self.assertIn('Use `list --remaining` to find outstanding work. ' + knowledge.REMAINS, view)
+        self.assertIn('“other proof” or “blocked proof”', view)
+        self.assertIn('`list --remaining` for work on the frontier', view)
         self.assertEqual(view.split('\n\n')[3] + '\n', FRONTIER)
         # Nothing the frontier passes over is listed: the settled unit, the accepted step, the unused statement.
         for name in ('unitG', 'stepE', 'strayS'):
@@ -1139,8 +1140,10 @@ class MathematicalWordsTests(unittest.TestCase):
         self.assertIn('Lib.only', knowledge.rests_on(model, 'Lib.root'))
         listing = canon_tool.listing(model, model['remaining'], remaining=True)
         self.assertEqual(listing.count('Lib.root · theorem'), 1)
-        self.assertIn('Lib.bad1', listing)
-        self.assertIn('Lib.bad2', listing)
+        self.assertIn('2 of 4 proposed proofs blocked', listing)
+        self.assertIn('Lib.bad1 relies on Lib.a, Lib.b (refuted)', listing)
+        self.assertIn('Lib.bad2 relies on Lib.a (refuted)', listing)
+        self.assertNotIn('needs another proof', listing)
 
     def test_blocked_own_proof_does_not_hide_a_later_use_or_a_review_reason(self):
         from test_depmap import statement
@@ -1157,6 +1160,60 @@ class MathematicalWordsTests(unittest.TestCase):
         text = '\n'.join(knowledge.frontier_lines(model))
         self.assertIn(self.SOUGHT + ': Read by review.', text)
         self.assertIn(knowledge.GAP + ': Read by review.', text)
+        listing = canon_tool.listing(model, model['remaining'], remaining=True)
+        gap, held, root, *_ = listing.splitlines()
+        self.assertIn('the proof has a gap or an error', gap)
+        self.assertIn(self.SOUGHT, held)
+        self.assertIn('3 of 4 proposed proofs blocked', root)
+
+    def test_a_closed_statement_does_not_inherit_a_warning_from_its_own_proof(self):
+        from test_depmap import statement
+        for standing in ('held', 'not_confirmed'):
+            with self.subTest(standing=standing):
+                rows = [statement('Lib.a', proof=None), statement('Lib.noA', refutes='Lib.a')]
+                refuted = self.model(rows + [
+                    statement('Lib.root', 'unit', uses=['Lib.p']),
+                    statement('Lib.p', 'unit', uses=['Lib.a'], standing=standing),
+                    statement('Lib.noP', refutes='Lib.p')])
+                self.assertEqual(knowledge.frontier_lines(refuted)[1],
+                                 '  - `Lib.p` — What Lib.p is. — disproved by `Lib.noP`')
+                proved = self.model(rows + [
+                    statement('Lib.root', 'unit', uses=['Lib.a'], standing=standing),
+                    statement('Lib.alt', proves='Lib.root')])
+                self.assertEqual(knowledge.frontier_lines(proved), [
+                    '- `Lib.root` — What Lib.root is. — proved; not yet formally verified in Lean'
+                    ' · settled by a different proof (view Lib.root)'])
+
+    def test_blocked_own_proof_keeps_its_verdict_when_another_proof_is_held(self):
+        from test_depmap import statement
+        model = self.model([statement('Lib.root', 'unit', uses=['Lib.a'], standing='not_confirmed'),
+                            statement('Lib.a', proof=None), statement('Lib.noA', refutes='Lib.a'),
+                            statement('Lib.alt', proves='Lib.root', standing='held')])
+        root = canon_tool.listing(model, model['remaining'], remaining=True).splitlines()[1]
+        self.assertIn('proved by another proof', root)
+        self.assertIn('the proof has a gap or an error', root)
+        self.assertIn('1 of 2 proposed proofs blocked', root)
+        self.assertIn('the proof has a gap or an error: Read by review.', knowledge.frontier_lines(model)[0])
+
+    def test_an_incomplete_check_on_a_blocked_proof_is_distinct_from_a_hold_on_the_negation(self):
+        from test_depmap import statement, write_canon
+        with tempfile.TemporaryDirectory() as tmp:
+            instance = write_canon(tmp, [
+                statement('Lib.root', 'unit', uses=['Lib.a']),
+                statement('Lib.a', proof=None), statement('Lib.noA', refutes='Lib.a'),
+                statement('Lib.noRoot', refutes='Lib.root', standing='held')])
+            path = instance / 'knowledge/changes/c1/assessment.json'
+            review = read_json(path)
+            review['elements'][0].update(correct='undetermined', accepted=False, reason='Check unfinished.')
+            write_json(path, review)
+            model = knowledge.replay(instance)
+        row = knowledge.frontier_lines(model)[0]
+        self.assertIn('proof of its negation is sought', row)
+        self.assertIn('its own proof: the proof uses `Lib.a`', row)
+        self.assertIn('the proof is not yet confirmed: Check unfinished.', row)
+        listing = canon_tool.listing(model, model['remaining'], remaining=True)
+        self.assertIn('its own proof: the proof is not yet confirmed', listing)
+        self.assertNotIn('gap or an error', listing)
 
     def test_last_blocked_route_reopens_attempts_even_if_the_name_was_listed(self):
         from availability import availability_view, opening_since
@@ -1169,6 +1226,9 @@ class MathematicalWordsTests(unittest.TestCase):
         self.assertEqual(before['remaining'], ['Lib.a', 'Lib.b', 'Lib.root'])
         self.assertEqual(after['remaining'], ['Lib.root'])
         self.assertEqual(after['root_state'], 'unresolved')
+        listing = canon_tool.listing(after, after['remaining'], remaining=True)
+        self.assertIn('all proposed proofs blocked', listing)
+        self.assertIn('Lib.alt relies on Lib.a (refuted)', listing)
         old, new = (availability_view(model, [], 0) for model in (before, after))
         self.assertEqual(opening_since(old, new), 'all_proofs_blocked')
         self.assertIsNone(opening_since(new, new))

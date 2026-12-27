@@ -28,7 +28,7 @@ Before deciding where to focus, [search the canon](../reference/canon.md) for re
 
 As you work, use `commands.search` again before tackling each new piece of mathematics. Someone may already have proved the correspondence you have in mind.
 
-For each proposed solution, identify the results it needs and work out how they fit together. Use `list --remaining` in `commands.canon` to find proofs that need work and conclusions that need another proof because a premise was refuted. An accepted deduction may be absent from the list even if one of its premises is open. The frontier itself can skip intermediate deductions.
+For each proposed solution, identify the results it needs and work out how they fit together. Use `list --remaining` in `commands.canon` to find missing steps and blocked proofs on the frontier.
 
 Run `view <element>` on the statement’s own declaration to identify its proofs. Open each proof you’re tracing under its own name. Read the argument to see how it uses each premise on the `rests on` line. Another proof of the same statement may avoid the difficulty you’re investigating.
 
