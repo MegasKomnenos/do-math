@@ -471,7 +471,7 @@ If the runner stops between saving an assignment and registering the session, th
 
 #### Are attempts or models on hold?
 
-An attempt that ends before beginning research can report that every worthwhile route would duplicate ongoing work. Check `attempt_dispatch` to see whether the runner has paused fresh attempts. A new or reopened statement, the end of a task covered by the report or a change in that task’s objective can prompt a fresh assessment.
+An attempt that ends before beginning research can report that every worthwhile route would duplicate ongoing work. Check `attempt_dispatch` to see whether the runner has paused fresh attempts. A new or reopened entry, the end of a task covered by the report or a change in that task’s objective can prompt a fresh assessment. The runner can also reassess when refuted premises now block every proposed proof of a statement already on the list.
 
 For a model or account limit, check `blocks`. A provider limit can affect all its models. A refusal specific to one model can leave alternatives available for a new session. An existing conversation still needs its original model to resume.
 
@@ -662,7 +662,9 @@ python $canon question $instance q0 --history
 python $canon log $instance --last 10 --full
 ```
 
-The **frontier** traces proposed proofs from the root to the statements that still need work. You can also read it in `knowledge/frontier.md`. A branch closes when the statement or its negation is settled. An accepted written argument can close a branch if all its premises are settled, leaving the Lean proof for a formalizer. See [how to read verdicts and conflicts](../../README.md#reading-the-verdicts).
+The **frontier** traces proposed proofs from the root to the statements that still need work. You can also read it in `knowledge/frontier.md`. An accepted written argument can close a branch if all its premises are settled, leaving the Lean proof for a formalizer. See [how to read verdicts and conflicts](../../README.md#reading-the-verdicts).
+
+If the negation of a premise is settled, the frontier shows the refutation and stops following the other premises of that proof. Other arguments can still use them. Run `python $canon list $instance --remaining` to see which conclusions need a different proof. The list names each such conclusion once, even if several proofs are blocked. It also identifies individual declarations with missing proofs, gaps, incomplete checks or holds.
 
 The question `q0` concerns the whole problem. The `question` command shows what prompted it and gives the organizer’s current account, if there is one. Add `--history` to read earlier accounts. Read the latest account alongside newer changes in the log, including work published through separate submissions.
 

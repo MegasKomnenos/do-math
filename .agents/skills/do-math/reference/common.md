@@ -48,7 +48,7 @@ The **frontier** in your pack shows what the proposed proofs of the root still n
 
 The frontier can skip intermediate deductions and show their premises directly. It stops following a branch when the statement is **settled**. An accepted written argument can settle a statement once all the premises it uses from the canon are themselves settled. A branch can therefore close while a formalizer still has work to do in Lean.
 
-A branch also ends if the negation of the statement is settled. The proposed proof can then no longer rely on that statement.
+Once the negation of a premise is settled, that premise blocks the proof that uses it. The frontier shows the refutation and stops there. The other premises can still appear under a different proof. Open the blocked proof with `view <element> --full` to see the complete argument.
 
 The questions listed with the frontier tell you what researchers want to understand. A question may ask for a definite answer or simply invite a closer look at an important part of the problem. It can span several proofs or concern a pattern nobody can yet express as a conjecture. Its account brings together what researchers have learned so far.
 

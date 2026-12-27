@@ -447,9 +447,18 @@ def proof_inventory(instance, index, model):
     return '\n'.join(lines if candidates else lines + ['  None found.'])
 
 
-def listing(model, names, units=False):
+def listing(model, names, units=False, *, remaining=False):
     names = [n for n in names if n in model['elements'] and (not units or model['elements'][n]['weight'] == 'unit')]
-    return '\n'.join([head(model['elements'][n]) for n in names] + [canon_index.plural(len(names), 'element') + '.'])
+    blocked = model['blocked_proofs'] if remaining else {}
+    lines = []
+    for name in names:
+        line = head(model['elements'][name])
+        if name in blocked:
+            line += ' · needs another proof. ' + ' '.join(
+                f"{proof} relies on " + ', '.join(model['elements'][proof]['names_refuted'])
+                + ' (refuted).' for proof in blocked[name])
+        lines.append(line)
+    return '\n'.join(lines + [canon_index.plural(len(names), 'element') + '.'])
 
 
 def select(model, args):
@@ -1129,7 +1138,7 @@ def main(argv=None):
             group.add_argument('--used-by', metavar='ELEMENT', help='proofs and definition bodies using this declaration')
             group.add_argument('--used-by-statement', metavar='ELEMENT', help='users of any proof of this statement')
             group.add_argument('--about', metavar='ELEMENT', help='declarations that refer directly to ELEMENT in a statement, type, proof or body')
-            group.add_argument('--remaining', action='store_true', help='frontier declarations whose own proofs need attention. An empty list alone cannot establish settlement.')
+            group.add_argument('--remaining', action='store_true', help=REMAINS + ' An empty list alone cannot establish settlement.')
             p.add_argument('--deep', action='store_true', help='follow body dependencies recursively after the initial selection')
             p.add_argument('--units', action='store_true', help='show only units. A deep traversal still follows dependencies through steps.')
         if name == 'question':
@@ -1211,8 +1220,7 @@ def main(argv=None):
         if args.command == 'frontier':
             text = '\n'.join([f"Root: {model['root']} · state: {root_words(model, '')} · revision {model['sequence']}", '']
                              + frontier_lines(model, board(instance, model=model)) + frontier_notes(model)
-                             + ['', f"Declarations in list --remaining: {len(model['remaining'])}. "
-                                    f'This counts each unresolved declaration {REMAINS}.']
+                             + ['', f"Declarations in list --remaining: {len(model['remaining'])}. {REMAINS}"]
                              + question_lines(model))
         elif args.command == 'view':
             if args.approach and (args.part or args.full):
@@ -1223,7 +1231,7 @@ def main(argv=None):
             for name in (args.uses, args.used_by, args.used_by_statement, args.about):
                 if name and name not in model['elements']:
                     raise no_such_element(model, name)
-            text = listing(model, select(model, args), args.units)
+            text = listing(model, select(model, args), args.units, remaining=args.remaining)
         elif args.command == 'index' and args.proofs:
             if args.name:
                 raise CanonError('index --proofs covers the whole library. Omit the folder or module name.')

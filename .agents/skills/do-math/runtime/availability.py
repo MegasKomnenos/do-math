@@ -24,7 +24,15 @@ def availability_view(model, rows, epoch):
     supplied the description (`by`). An attempt can inherit the text unchanged from its predecessor.
     Include formalizer pipelines with an assigned statement even before a peer posts a description.
     Until then, both `objective` and `by` are None."""
+    # A conclusion can already appear under its own name (for example, a
+    # conjecture with only alternative proofs). Losing the last route to it
+    # can leave the list unchanged. Older snapshots lack this optional field.
+    elements = model['elements']
+    blocked = sorted(name for name, failed in model['blocked_proofs'].items()
+                     if all(p in failed or elements[p]['standing'] == 'no_proof'
+                            for p in elements[name]['proofs']))
     return {'epoch': epoch, 'remaining': sorted(model['remaining']),
+            **({'all_blocked': blocked} if blocked else {}),
             'work': {row['pipeline']: {'objective': row['work']['objective'] if row['work'] else None,
                                        'by': row['work']['session'] if row['work'] else None}
                      for row in rows if row['work'] or row['element']}}
@@ -51,6 +59,8 @@ def opening_since(observed, current):
     which can lift the pause directly."""
     if set(current['remaining']) - set(observed['remaining']):
         return 'new_or_reopened_element'
+    if set(current.get('all_blocked', ())) - set(observed.get('all_blocked', ())):
+        return 'all_proofs_blocked'
     for pid, work in observed['work'].items():
         now = current['work'].get(pid)
         if now is None or (work['objective'] is not None and now['objective'] != work['objective']):

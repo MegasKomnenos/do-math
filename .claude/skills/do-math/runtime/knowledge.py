@@ -906,9 +906,21 @@ def settle_root(model):
     model['refutation_frontier'] = frontier(model, sorted(
         n for n in proposals if not elements[n]['statement_settled'] and not elements[n]['contested']
         and any(has_proof(elements[p]) for p in elements[n]['proofs'])))
-    model['remaining'] = sorted({row['name'] for row in model['frontier']
-                                 if row['kind'] != 'repeat' and not row['refuted_by'] and not row['settled']
-                                 and (row['standing'] in REMAINING or row['names_refuted'])})
+    # A failed use of a premise calls for another proof of the conclusion.
+    # Keep a separate entry for any defect or hold on the deduction itself.
+    remaining, blocked = set(), {}
+    for row in model['frontier']:
+        if row['kind'] == 'repeat' or row['refuted_by'] or row['settled']:
+            continue
+        proof = row['name']
+        if row['standing'] in REMAINING:
+            remaining.add(proof)
+        if row['names_refuted']:
+            conclusion = elements[proof]['statement_of']
+            blocked.setdefault(conclusion, []).append(proof)
+            remaining.add(conclusion)
+    model['blocked_proofs'] = blocked
+    model['remaining'] = sorted(remaining)
 
 
 def refuting_proofs(model, statement, formal=False):
@@ -1069,12 +1081,19 @@ def frontier(model, starts=None):
             # Nothing beneath a settled statement remains to be done, and what lies beneath a refuted
             # one is no longer work toward the root. Only the root reaches this line when settled.
             return
-        for proof in proofs:
+        # Keep the statement's own proof on its line. Group blocked alternatives
+        # after the other arguments for this same statement.
+        for proof in sorted(proofs, key=lambda p: p != statement and bool(elements[p]['names_refuted'])):
             row = own
             if proof != statement:
                 row = line(proof, depth + 1, 'proof')
                 rows.append(row)
-            if has_proof(elements[proof]):
+            if row['names_refuted']:
+                # Show every refutation but do not visit the other premises here.
+                # A later proof can still open them, even through a folded step.
+                for failed in row['names_refuted']:
+                    open_statement(failed, row['depth'] + 1)
+            elif has_proof(elements[proof]):
                 descend(proof, depth + (1 if proof == statement else 2), set(), row)
 
     def descend(proof, depth, met, row):
@@ -1132,17 +1151,16 @@ WORDS = (PROVED, FORMAL, NOT_FORMAL, SOUGHT, SOUGHT_PART, PROVED_BY_OTHER, OPEN,
 # What status returns, in the order in which the dependency map lists the marks of its cards.
 STATUSES = ('proved', 'improvable', 'follows', 'open', 'uses_disproved', 'gap', 'unconfirmed', 'disproved', 'contested')
 # The frontier command explains its count with REMAINS. FRONTIER_HEAD introduces the same list in the pack.
-REMAINS = ('whose own proof is missing, has a gap or error, awaits confirmation, uses a refuted premise '
-           'or is held for a simpler or more explanatory argument')
+REMAINS = ('When a premise is refuted, the list names the conclusion once across all blocked proofs. '
+           'Missing proofs, gaps, incomplete checks and holds are listed by declaration.')
 FRONTIER_HEAD = ('The frontier shows what each proposed proof of the root still needs. '
                  'Each proof relies on all the premises indented one level beneath it. '
                  'A line marked “other proof” starts a separate argument for the statement one level above it. '
                  'The frontier stops at settled statements and settled refutations. '
                  'It can skip intermediate deductions and show their premises directly. '
-                 'Use `list --remaining` to find unresolved declarations on the frontier that need work on their '
-                 'own proofs. A proof may be missing, have a gap or error, or still await confirmation. The list '
-                 'also includes proofs that rely on a refuted premise or are held for a simpler or more explanatory '
-                 'argument. An accepted deduction can be absent from the list even while its premises remain '
+                 'Under a blocked proof the frontier shows only the refuted premises and their refutations. '
+                 'Use `list --remaining` to find outstanding work. ' + REMAINS + ' '
+                 'An accepted deduction can be absent from the list even while its premises remain '
                  'open. Use `view <element> --full` for the record and verdict and '
                  '`view <element> --part source` for the Lean declaration.')
 
@@ -1270,6 +1288,9 @@ def describe(element, row):
     if row['kind'] == 'repeat':
         return 'shown above'
     text = '; '.join(status_parts(element, row['kind'] != 'proof', '`', row['premises']))
+    if row['names_refuted'] and row['standing'] in ('held', 'not_confirmed'):
+        text += ' · ' + (SOUGHT if row['standing'] == 'held' else
+                         GAP if (element['verdict'] or {}).get('correct') == 'not_confirmed' else UNCONFIRMED)
     if row['kind'] == 'statement' and element['statement_settled'] and not element['settled']:
         text += f" · settled by a different proof (view {element['name']})"
     if row['reason'] and row['status'] not in ('proved', 'disproved', 'contested', 'open'):
@@ -1297,6 +1318,8 @@ def frontier_lines(model, board=()):
                       'These arguments aim to disprove the root. Their missing steps are shown separately from '
                       'the work counted by list --remaining.', '']
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
+        if row['kind'] == 'proof' and row['names_refuted']:
+            label = 'blocked proof: '
         held = holders.get(row['name'])
         tail = f" · listed on the board in {held} pipeline{'s' if held != 1 else ''}" if held else ''
         step = ' (step)' if row['weight'] == 'step' and row['kind'] != 'repeat' else ''

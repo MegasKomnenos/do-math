@@ -70,7 +70,7 @@ Closing an attempt with `no_research` doesn’t by itself pause fresh attempts. 
 
 In `state.sessions`, check the reporting session’s `availability_report.status`. Only an accepted report can trigger a pause. Check `attempt_dispatch` to see whether it’s still in force.
 
-The runner can launch one fresh attempt at a time to reassess the available work. A new or reopened statement on the list of remaining work can prompt reassessment. So can the end of a task tracked in the report, a change in its objective or an operator request through `reconsider-attempts`.
+The runner can launch one fresh attempt at a time to reassess the available work. A new or reopened entry in `list --remaining` can prompt reassessment. If refuted premises now block every proposed proof of a statement already listed, the runner can reassess even when no new name appears (`all_proofs_blocked`). Other triggers include the end of a task tracked in the report, a change in its objective and an operator request through `reconsider-attempts`.
 
 Compare `work.objective` for the same pipeline across successive readings of the board. A change in `work.investigation` alone leaves the pause in place. So does a publication that opens no new work.
 

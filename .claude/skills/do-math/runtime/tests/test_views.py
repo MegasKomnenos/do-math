@@ -163,10 +163,7 @@ class ViewTests(ScenarioCase):
                                         '`Small.colA` and `Small.monoB`\n'))
         # The head says which lines are work that remains, in the words that the lines use.
         self.assertIn('The frontier stops at settled statements and settled refutations.', view)
-        self.assertIn('Use `list --remaining` to find unresolved declarations on the frontier that need work on their '
-                      'own proofs. A proof may be missing, have a gap or error, or still await confirmation. The list '
-                      'also includes proofs that rely on a refuted premise or are held for a simpler or more explanatory '
-                      'argument.', view)
+        self.assertIn('Use `list --remaining` to find outstanding work. ' + knowledge.REMAINS, view)
         self.assertEqual(view.split('\n\n')[3] + '\n', FRONTIER)
         # Nothing the frontier passes over is listed: the settled unit, the accepted step, the unused statement.
         for name in ('unitG', 'stepE', 'strayS'):
@@ -357,9 +354,7 @@ class CanonToolTests(ScenarioCase):
         expected = FRONTIER.splitlines()
         expected[8] += ' · listed on the board in 1 pipeline'
         self.assertEqual(lines[2:12], expected)
-        count = ('Declarations in list --remaining: 7. This counts each unresolved declaration whose own proof is missing, '
-                 'has a gap or error, awaits confirmation, uses a refuted premise or is held for a simpler or '
-                 'more explanatory argument.')
+        count = 'Declarations in list --remaining: 7. ' + knowledge.REMAINS
         self.assertIn(count, lines)
         # The questions follow, as in frontier.md: what the list shows, then each open question with its
         # statement, its state and its source.
@@ -899,14 +894,11 @@ class CanonToolTests(ScenarioCase):
         self.assertIn('- `Small.root` — odd numbers sum to a square — open; the proof uses `Small.sumZero`, which has been '
                       'disproved\n', text)
         self.assertIn('  - `Small.sumZero` — The empty sum is zero. — disproved by `Small.notZero`\n', text)
-        self.assertIn('\nDeclarations in list --remaining: 1. This counts each unresolved declaration whose own proof is missing, '
-                      'has a gap or error, awaits confirmation, uses a refuted premise or is held for a simpler or '
-                      'more explanatory argument.\n\n# Questions\n', text)
+        self.assertIn('\nDeclarations in list --remaining: 1. ' + knowledge.REMAINS + '\n\n# Questions\n', text)
 
-    def test_a_step_that_names_a_refuted_statement_and_a_refuted_step_are_not_passed_through(self):
-        # The view passes through a step whose proof is accepted. Two such steps are shown all the same. The
-        # proof of `midS` names `leafR`, which is refuted, so `midS` needs another proof and is work that
-        # remains. `midT` is refuted itself: its line says by which element, and `leafQ` beneath it is not shown.
+    def test_a_refuted_step_closes_its_argument_including_the_other_step(self):
+        # midT blocks the whole root proof. Even the failure of midS belongs
+        # only to that argument and remains available in the canon.
         chain = [theorem('leafR', ': oddSum 1 = 1'), theorem('midS', ': oddSum 2 = 4', uses=['leafR']),
                  theorem('leafQ', ': oddSum 3 = 9'), theorem('midT', ': oddSum 4 = 16', uses=['leafQ'])]
         against = [theorem('notR', ': ¬ (oddSum 1 = 1)'), theorem('notT', ': ¬ (oddSum 4 = 16)')]
@@ -924,14 +916,13 @@ class CanonToolTests(ScenarioCase):
                                                   proof='A miscount of the four terms.', refutes='Small.midT'),
                      'Small/root.md': self.root_record()})
         self.publish(folder)
-        self.assertEqual(self.tool('frontier').splitlines()[2:7], [
+        self.assertEqual(self.tool('frontier').splitlines()[2:5], [
             '- `Small.root` — odd numbers sum to a square — open; the proof uses `Small.midT`, which has been disproved',
-            '  - `Small.midS` (step) — The first two odd numbers sum to four. — open; the proof uses `Small.leafR`, '
-            'which has been disproved',
-            '    - `Small.leafR` — The first odd number is one. — disproved by `Small.notR`',
             '  - `Small.midT` (step) — The first four odd numbers sum to sixteen. — disproved by `Small.notT`',
             ''])
-        self.assertEqual(self.listed('--remaining'), ['midS', 'root'])
+        self.assertEqual(self.listed('--remaining'), ['root'])
+        self.assertIn('Small.leafR', self.tool('view', 'Small.midS'))
+        self.assertIn('Small.midS', self.tool('list', '--uses', 'Small.root'))
 
     def test_a_statement_that_several_passed_steps_name_takes_one_line(self):
         # The root names the accepted steps `midS` and `midT`, `midT` names `midS` and `leafR`, and `midS` names
@@ -1124,6 +1115,74 @@ class MathematicalWordsTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         return knowledge.replay(write_canon(temp.name, rows))
+
+    def test_blocked_alternatives_leave_one_conclusion_and_preserve_independent_uses(self):
+        from test_depmap import statement
+        model = self.model([
+            statement('Lib.root', 'unit', uses=['Lib.shared']),
+            statement('Lib.bad1', proves='Lib.root', uses=['Lib.a', 'Lib.b', 'Lib.only']),
+            statement('Lib.bad2', proves='Lib.root', uses=['Lib.a', 'Lib.shared']),
+            statement('Lib.ok', proves='Lib.root', uses=['Lib.live']),
+            statement('Lib.a', proof=None), statement('Lib.b', proof=None),
+            statement('Lib.noA', refutes='Lib.a'), statement('Lib.noB', refutes='Lib.b'),
+            statement('Lib.only', 'unit', proof=None), statement('Lib.shared', 'unit', proof=None),
+            statement('Lib.live', 'unit', proof=None)])
+        self.assertEqual(model['remaining'], ['Lib.live', 'Lib.root', 'Lib.shared'])
+        self.assertEqual(model['blocked_proofs'], {'Lib.root': ['Lib.bad1', 'Lib.bad2']})
+        self.assertEqual([r['name'] for r in model['frontier']],
+                         ['Lib.root', 'Lib.shared', 'Lib.ok', 'Lib.live',
+                          'Lib.bad1', 'Lib.a', 'Lib.b', 'Lib.bad2', 'Lib.a'])
+        text = '\n'.join(knowledge.frontier_lines(model))
+        self.assertIn('blocked proof: `Lib.bad1`', text)
+        self.assertIn('disproved by `Lib.noA`', text)
+        self.assertIn('disproved by `Lib.noB`', text)
+        self.assertIn('Lib.only', knowledge.rests_on(model, 'Lib.root'))
+        listing = canon_tool.listing(model, model['remaining'], remaining=True)
+        self.assertEqual(listing.count('Lib.root · theorem'), 1)
+        self.assertIn('Lib.bad1', listing)
+        self.assertIn('Lib.bad2', listing)
+
+    def test_blocked_own_proof_does_not_hide_a_later_use_or_a_review_reason(self):
+        from test_depmap import statement
+        model = self.model([
+            statement('Lib.root', 'unit', uses=['Lib.a', 'Lib.shared']),
+            statement('Lib.a', proof=None), statement('Lib.noA', refutes='Lib.a'),
+            statement('Lib.shared', 'unit', proof=None),
+            statement('Lib.other', proves='Lib.root', uses=['Lib.shared']),
+            statement('Lib.held', proves='Lib.root', uses=['Lib.a'], standing='held'),
+            statement('Lib.gap', proves='Lib.root', uses=['Lib.a'], standing='not_confirmed')])
+        self.assertEqual(model['remaining'], ['Lib.gap', 'Lib.held', 'Lib.root', 'Lib.shared'])
+        self.assertEqual([(r['name'], r['depth']) for r in model['frontier'][:4]],
+                         [('Lib.root', 0), ('Lib.a', 1), ('Lib.other', 1), ('Lib.shared', 2)])
+        text = '\n'.join(knowledge.frontier_lines(model))
+        self.assertIn(self.SOUGHT + ': Read by review.', text)
+        self.assertIn(knowledge.GAP + ': Read by review.', text)
+
+    def test_last_blocked_route_reopens_attempts_even_if_the_name_was_listed(self):
+        from availability import availability_view, opening_since
+        from test_depmap import statement
+        rows = [statement('Lib.root', 'unit', proof=None),
+                statement('Lib.alt', proves='Lib.root', uses=['Lib.a', 'Lib.b']),
+                statement('Lib.a', proof=None), statement('Lib.b', proof=None)]
+        before = self.model(rows + [statement('Lib.noA', refutes='Lib.a', standing='held')])
+        after = self.model(rows + [statement('Lib.noA', refutes='Lib.a')])
+        self.assertEqual(before['remaining'], ['Lib.a', 'Lib.b', 'Lib.root'])
+        self.assertEqual(after['remaining'], ['Lib.root'])
+        self.assertEqual(after['root_state'], 'unresolved')
+        old, new = (availability_view(model, [], 0) for model in (before, after))
+        self.assertEqual(opening_since(old, new), 'all_proofs_blocked')
+        self.assertIsNone(opening_since(new, new))
+        self.assertEqual(opening_since(new, old), 'new_or_reopened_element')
+
+    def test_blocked_refutation_does_not_add_positive_work(self):
+        from test_depmap import statement
+        model = self.model([statement('Lib.root', 'unit', proof=None),
+                            statement('Lib.noRoot', refutes='Lib.root', uses=['Lib.a', 'Lib.b']),
+                            statement('Lib.a', proof=None), statement('Lib.b', proof=None),
+                            statement('Lib.noA', refutes='Lib.a')])
+        self.assertEqual([r['name'] for r in model['refutation_frontier']], ['Lib.noRoot', 'Lib.a'])
+        self.assertEqual(model['remaining'], ['Lib.root'])
+        self.assertFalse(model['blocked_proofs'])
 
     def test_stored_evidence_counts_for_settlement_but_type_mentions_do_not(self):
         from test_depmap import statement, definition

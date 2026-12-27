@@ -389,6 +389,36 @@ class AvailabilityTests(ScenarioCase):
         self.assertEqual(session['availability_report']['status'], 'stale')
         self.assertIsNone(self.runner.state['attempt_dispatch_gate'])
 
+    def test_losing_the_last_alternative_allows_a_fresh_attempt_after_restart(self):
+        from support import ROOT_STATEMENTS
+        engine = self.runner
+        route = self.candidate(
+            modules={'Small/Route.lean': module_text('\n\n'.join([
+                theorem('sumZero', SUM_ZERO),
+                theorem('rootAlt', ROOT_STATEMENTS[self.root_variant], uses=['sumZero'])]))},
+            records={'Small/sumZero.md': record_text('The empty sum is zero.', weight='unit'),
+                     'Small/rootAlt.md': record_text('Alternative proof.', proof='From the empty sum.',
+                                                     proves='Small.root')})
+        self.publish(route, engine=engine)
+        self.assertEqual(engine.model['remaining'], ['Small.root', 'Small.sumZero'])
+        engine.finish(*self.report()[:2])
+        self.assertFalse(engine.attempt_dispatch_ready())
+
+        against = self.candidate(
+            modules={'Small/Against.lean': module_text(theorem('notZero', ': ¬ (oddSum 0 = 0)'))},
+            records={'Small/notZero.md': record_text('The empty sum is nonzero.', proof='Test refutation.',
+                                                     refutes='Small.sumZero')})
+        self.publish(against, engine=engine)
+        self.runner = engine = Runner(self.instance, self.skill)
+        self.assertEqual(engine.model['remaining'], ['Small.root'])
+        self.assertTrue(engine.attempt_dispatch_ready())
+        self.assertEqual(engine.state['attempt_dispatch_gate']['reason'], 'all_proofs_blocked')
+        engine.settings.update(launch_interval=0, explore_every=100)
+        engine.state['explore_requested'] = False
+        with self.mock_launch(engine):
+            engine.schedule_research()
+        self.assertEqual([s['role'] for _, s in engine.active()], ['attempt'])
+
     def test_operator_reconsideration_rejects_older_reports_and_preserves_stop(self):
         self.underway()
         sid, session, _ = self.report()
