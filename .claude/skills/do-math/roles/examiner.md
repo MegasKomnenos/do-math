@@ -126,7 +126,9 @@ Before seeing the proposal, form your own understanding of the research. An inde
 
 A later message will supply the proposal and any briefing. Apply any later user conditions in that briefing when you examine the proposal.
 
-Choose how best to study the research as a whole. Use `frontier` and `list --remaining` to see what the proposed arguments still need. Read the questions, follow the mathematics through the index, proofs and approaches, and consult the change log.{{batch}}
+Choose how best to study the research as a whole. Use `frontier` and `list --remaining` to see what the proposed arguments still need. Read the questions, follow the mathematics through the index, proofs and approaches, and consult the change log.
+
+In the log, the organizer’s decision will be grouped with these changes: {{batch}}. Use `log <change>` to read each one and give earlier work the same consideration.
 
 The board at {{board}} shows work in progress. Once you’ve formed your own view of what deserves attention, you can consult the published account of the whole problem, if available, with `question q0`.
 

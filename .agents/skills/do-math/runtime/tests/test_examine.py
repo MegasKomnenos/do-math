@@ -92,7 +92,7 @@ class AdversarialTests(ExaminationCase):
                      (session / 'context/reference/canon.md').as_posix(), 'Write your report in',
                      'canon_tool.py view ' + session.as_posix() + ' <element> --full'):
             self.assertIn(text, prompt)
-        self.assertNotIn('{{', prompt)  # every field of roles/examiner.md is filled
+        self.assertNotIn('{{', prompt)  # every field of the guides is filled
         record = read_json(folder / 'examination.json')
         self.assertEqual((record['status'], record['material']['file'], [a['status'] for a in record['attempts']]),
                          ('completed', 'change.json', ['completed']))
@@ -534,6 +534,7 @@ class SubreviewTests(ExaminationCase):
         calls = self.calls()
         self.assertEqual([(c['model'], c['resumed']) for c in calls], [('gpt-6.2-sol', False)] * 2 + [('gpt-6.2-sol', True)])
         self.assertIn('Examine the candidate. The commands are in the briefing.', calls[1]['prompt'])
+        self.assertFalse([call for call in calls if '{{' in call['prompt']])
         self.assertIn(folder.as_posix(), calls[1]['prompt'])
         self.assertEqual(read_json(folder / 'examination.json')['choices'][0]['effort'], 'medium')
         self.assertEqual(result['examiner'], {'model': 'codex/gpt-6.2-sol', 'effort': 'medium'})
