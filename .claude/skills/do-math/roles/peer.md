@@ -184,7 +184,7 @@ For each new module, check the [blind descent test](../reference/change-format.m
 
 Once the candidate is substantially complete and preparation succeeds, commission an advisory examination with `commands.examine` if one is still due. Follow [Examinations](../reference/examinations.md) to brief the examiner or judge whether an earlier examination of this task covers the current candidate. Pay particular attention to arguments you’ve added or changed since the earlier reading.
 
-Check each issue at its source. If an objection is mistaken, keep the work the evidence supports. Verify any corrections and prepare the revised candidate again. Explain unresolved issues and the reasons for your uncertainty in the change description.
+Check each issue at its source. If an objection is mistaken, keep the work the evidence supports. If the examiner suggests a simpler argument, work through it yourself and decide whether to adopt it. Verify any corrections and prepare the revised candidate again. Explain unresolved issues and the reasons for your uncertainty in the change description.
 
 ## When your work is done
 

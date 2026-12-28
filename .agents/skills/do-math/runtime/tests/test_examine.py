@@ -92,6 +92,7 @@ class AdversarialTests(ExaminationCase):
                      (session / 'context/reference/canon.md').as_posix(), 'Write your report in',
                      'canon_tool.py view ' + session.as_posix() + ' <element> --full'):
             self.assertIn(text, prompt)
+        self.assertNotIn('{{', prompt)  # every field of roles/examiner.md is filled
         record = read_json(folder / 'examination.json')
         self.assertEqual((record['status'], record['material']['file'], [a['status'] for a in record['attempts']]),
                          ('completed', 'change.json', ['completed']))
@@ -271,6 +272,7 @@ class AdversarialTests(ExaminationCase):
                       first['prompt'])
         self.assertIn('c1, c2', first['prompt'])
         self.assertIn('form your own understanding', first['prompt'])
+        self.assertNotIn('{{', first['prompt'] + second['prompt'])
         # The output follows in the same conversation, with the organizer's briefing.
         self.assertEqual((second['resumed'], second['conversation']), (True, first['conversation']))
         self.assertIn(output, second['prompt'])
